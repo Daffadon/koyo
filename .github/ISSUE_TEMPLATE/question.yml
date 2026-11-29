@@ -1,0 +1,21 @@
+name: Question
+description: Ask how to use Koyo or clarify documented behavior.
+title: "[Question]: "
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: Search the README and existing issues first. Do not include credentials or private database data.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know?
+      description: Include the Koyo version, operating system, and database engine when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      validations:
+        required: false

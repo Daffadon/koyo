@@ -247,6 +247,8 @@ cargo check --workspace
 cargo test --workspace
 ```
 
+Pull requests and pushes to `main` run the same three checks in CI.
+
 ### Tests
 
 The database integration tests are ignored by default. Point them at disposable databases.
@@ -323,3 +325,5 @@ Builds are unsigned. macOS may require right-click **Open**; Windows SmartScreen
 
 - [Architecture decision records](docs/adr) — engine boundaries, sessions, GPUI migration, result views, and theme decisions.
 - [Glossary](docs/glossary.md) — product terms used by the UI and docs.
+- [Contributing](CONTRIBUTING.md) — issue reports, local development, and pull requests.
+- [Report a bug, request a feature, or ask a question](https://github.com/Daffadon/koyo/issues/new/choose).
