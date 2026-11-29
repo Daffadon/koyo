@@ -990,6 +990,111 @@ impl KoyoApp {
         );
     }
 
+    /// Select a connection in the sidebar. Reuses an open tab when one exists,
+    /// wakes a parked session in a new tab, or connects a profile that has no
+    /// session yet.
+    pub(crate) fn select_sidebar_profile(
+        &mut self,
+        profile_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open_tab = self
+            .tabs
+            .iter()
+            .find(|tab| {
+                tab.connection
+                    .as_ref()
+                    .is_some_and(|connection| connection.profile.id == profile_id)
+                    || tab
+                        .profile
+                        .as_ref()
+                        .is_some_and(|profile| profile.id == profile_id)
+            })
+            .map(|tab| (tab.id, tab.connection.is_some()));
+        if let Some((tab_id, live)) = open_tab {
+            self.sidebar_tab = Some(tab_id);
+            if live {
+                let pane = if self.primary_tabs.contains(&tab_id) {
+                    Pane::Primary
+                } else {
+                    Pane::Secondary
+                };
+                self.focus_pane(pane, cx);
+            }
+            cx.notify();
+            return;
+        }
+
+        if let Some(index) = self
+            .parked_connections
+            .iter()
+            .position(|parked| parked.profile.id == profile_id)
+        {
+            let parked = self.parked_connections.remove(index);
+            let catalog = CatalogSnapshot {
+                tables: parked.tables,
+                schema_objects: parked.schema_objects,
+                metadata_groups: parked.metadata_groups,
+                columns: parked.columns,
+            };
+            let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
+            tab.connection = Some(parked.connection);
+            tab.tables = catalog.tables.clone();
+            tab.schema_objects = catalog.schema_objects.clone();
+            tab.metadata_groups = catalog.metadata_groups.clone();
+            tab.columns = catalog.columns.clone();
+            if let TabBody::Query(query) = &mut tab.body {
+                query.completion.borrow_mut().replace(
+                    &catalog.tables,
+                    &catalog.schema_objects,
+                    &catalog.columns,
+                );
+            }
+            let tab_id = self.add_tab(tab, self.focus);
+            self.sidebar_tab = Some(tab_id);
+            self.load_tables(tab_id, cx);
+            self.persist_state(cx);
+            cx.notify();
+            return;
+        }
+
+        let Some(profile) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .cloned()
+        else {
+            return;
+        };
+        let tab = self.make_query_tab(Some(profile), window, cx);
+        let tab_id = self.add_tab(tab, self.focus);
+        self.sidebar_tab = Some(tab_id);
+        self.connect_profile(profile_id, Some(tab_id), false, window, cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Drop a parked session that has no open tab. Nothing is staged there, so
+    /// this needs no confirmation.
+    pub(crate) fn disconnect_parked_profile(&mut self, profile_id: Uuid, cx: &mut Context<Self>) {
+        let sessions = self
+            .parked_connections
+            .iter()
+            .filter(|parked| parked.profile.id == profile_id)
+            .map(|parked| parked.connection.session_id)
+            .collect::<Vec<_>>();
+        if sessions.is_empty() {
+            return;
+        }
+        self.parked_connections
+            .retain(|parked| parked.profile.id != profile_id);
+        for session_id in sessions {
+            self.disconnect_session(session_id);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn close_tabs_for_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ids = self
             .tabs
