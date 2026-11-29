@@ -1011,18 +1011,21 @@ impl KoyoApp {
                         .as_ref()
                         .is_some_and(|profile| profile.id == profile_id)
             })
-            .map(|tab| (tab.id, tab.connection.is_some()));
-        if let Some((tab_id, live)) = open_tab {
+            .map(|tab| tab.id);
+        if let Some(tab_id) = open_tab {
+            // The row and the visible editor should name the same connection:
+            // select the explorer owner, then bring its tab forward.
             self.sidebar_tab = Some(tab_id);
-            if live {
-                let pane = if self.primary_tabs.contains(&tab_id) {
-                    Pane::Primary
-                } else {
-                    Pane::Secondary
-                };
-                self.focus_pane(pane, cx);
+            let pane = if self.primary_tabs.contains(&tab_id) {
+                Pane::Primary
+            } else {
+                Pane::Secondary
+            };
+            if let Some(index) = self.pane_tab_ids(pane).iter().position(|id| *id == tab_id) {
+                self.switch_tab(pane, index, window, cx);
+            } else {
+                cx.notify();
             }
-            cx.notify();
             return;
         }
 
