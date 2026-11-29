@@ -1,0 +1,74 @@
+name: Bug report
+description: Report behavior that does not match what Koyo should do.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Search existing issues first. Do not include passwords, connection strings,
+        API keys, private SQL, database rows, or unredacted logs. Report security
+        vulnerabilities privately, not in a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Koyo version
+      description: Find this in Settings > About.
+      placeholder: e.g. 0.3.19
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Database engine
+      description: Choose Not applicable if the issue is unrelated to a database connection.
+      options:
+        - Not applicable
+        - PostgreSQL
+        - SQLite
+        - MySQL
+        - MariaDB
+        - SQL Server
+        - Oracle
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give a short, numbered sequence. Use a disposable database when sharing a reproduction.
+      placeholder: |
+        1. Open ...
+        2. Choose ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Redact credentials, hostnames, local paths, query text, and private data before attaching.
+    validations:
+      required: false
