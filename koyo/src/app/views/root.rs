@@ -103,8 +103,7 @@ impl Render for KoyoApp {
             .bg(palette.sidebar_gradient)
             .border_color(palette.sidebar_border)
             .child(
-                div()
-                    .flex()
+                h_flex()
                     .items_center()
                     .gap_2()
                     .h_full()
@@ -116,47 +115,42 @@ impl Render for KoyoApp {
                             .child("Koyo"),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.muted)
-                            .child("Database client"),
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .ml_2()
+                            .child(widgets::button_tooltip(
+                                Button::new("titlebar-connection")
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::Plus)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_connection_dialog(None, window, cx);
+                                    })),
+                                "New connection",
+                            ))
+                            .child(widgets::button_tooltip(
+                                Button::new("titlebar-settings")
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::Settings2)
+                                    .accessibility_label("Open settings")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_settings(window, cx);
+                                    })),
+                                "Settings",
+                            ))
+                            .child(widgets::button_tooltip(
+                                Button::new("titlebar-hide-sidebar")
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::PanelLeftClose)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_sidebar(cx);
+                                    })),
+                                "Hide sidebar",
+                            )),
                     ),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(widgets::button_tooltip(
-                        Button::new("titlebar-connection")
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Plus)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_connection_dialog(None, window, cx);
-                            })),
-                        "New connection",
-                    ))
-                    .child(widgets::button_tooltip(
-                        Button::new("titlebar-settings")
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Settings2)
-                            .accessibility_label("Open settings")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_settings(window, cx);
-                            })),
-                        "Settings",
-                    ))
-                    .child(widgets::button_tooltip(
-                        Button::new("titlebar-hide-sidebar")
-                            .ghost()
-                            .compact()
-                            .icon(IconName::PanelLeftClose)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_sidebar(cx);
-                            })),
-                        "Hide sidebar",
-                    )),
             );
 
         div()
