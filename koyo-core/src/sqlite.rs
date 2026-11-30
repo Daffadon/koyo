@@ -1,11 +1,11 @@
 use crate::common::{
-    self, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT, TableMeta, ensure_filter_operator,
-    ensure_writable, find_column, quote_identifier,
+    self, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT, TableMeta, ensure_writable, find_column,
+    quote_identifier,
 };
 use crate::models::{
-    ApplySummary, ColumnCatalogEntry, ColumnInfo, FilterOperator, ForeignKeyInfo, GridChange,
-    GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
-    SchemaObjectKind, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
+    ApplySummary, ColumnCatalogEntry, ColumnInfo, ForeignKeyInfo, GridChange, GridRow,
+    MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject, SchemaObjectKind,
+    TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use rusqlite::{
     Connection, InterruptHandle, OptionalExtension, TransactionBehavior, params_from_iter,
@@ -772,44 +772,29 @@ fn build_filter_predicate(
     filters: &[TableFilter],
     params: &mut Vec<String>,
 ) -> Result<Option<String>, String> {
-    let mut predicates = Vec::with_capacity(filters.len());
-    for filter in filters {
-        let column = find_column(&meta.columns, &filter.column)?;
-        ensure_filter_operator(column, filter.operator)?;
-        let identifier = quote_identifier(&column.name);
-        let value = filter.value.as_deref().filter(|value| !value.is_empty());
-        let predicate = match filter.operator {
-            FilterOperator::Contains => {
-                let value = value
-                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
+    common::build_filter_predicate(
+        &meta.columns,
+        filters,
+        params,
+        common::FilterDialect {
+            quote: quote_identifier,
+            bind: |params: &mut Vec<String>, value: &str| {
                 params.push(value.to_string());
-                format!("instr(lower(CAST({identifier} AS TEXT)), lower(?)) > 0")
-            }
-            FilterOperator::Equals
-            | FilterOperator::NotEquals
-            | FilterOperator::LessThan
-            | FilterOperator::LessThanOrEqual
-            | FilterOperator::GreaterThan
-            | FilterOperator::GreaterThanOrEqual => {
-                let value = value
-                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
-                let operator =
-                    common::comparison_sql(filter.operator).expect("comparison operator");
-                params.push(value.to_string());
-                format!("{identifier} {operator} ?")
-            }
-            FilterOperator::IsNull => format!("{identifier} IS NULL"),
-            FilterOperator::IsNotNull => format!("{identifier} IS NOT NULL"),
-            FilterOperator::IsTrue => {
-                format!("({identifier} IS 1 OR lower(CAST({identifier} AS TEXT)) = 'true')")
-            }
-            FilterOperator::IsFalse => {
-                format!("({identifier} IS 0 OR lower(CAST({identifier} AS TEXT)) = 'false')")
-            }
-        };
-        predicates.push(predicate);
-    }
-    Ok((!predicates.is_empty()).then(|| predicates.join(" AND ")))
+                "?".to_string()
+            },
+            contains: |identifier: &str, placeholder: &str| {
+                format!("instr(lower(CAST({identifier} AS TEXT)), lower({placeholder})) > 0")
+            },
+            boolean: |identifier: &str, is_true: bool| {
+                if is_true {
+                    format!("({identifier} IS 1 OR lower(CAST({identifier} AS TEXT)) = 'true')")
+                } else {
+                    format!("({identifier} IS 0 OR lower(CAST({identifier} AS TEXT)) = 'false')")
+                }
+            },
+            wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+        },
+    )
 }
 
 fn build_order_by(
@@ -1489,7 +1474,7 @@ mod tests {
 #[cfg(test)]
 mod truncation_predicate_tests {
     use super::*;
-    use crate::models::FilterKind;
+    use crate::models::{FilterKind, FilterOperator};
 
     fn column(name: &str, primary_key: bool) -> ColumnInfo {
         ColumnInfo {

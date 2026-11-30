@@ -1,5 +1,10 @@
 use super::super::widgets;
+use super::super::widgets::{control_focus, is_activation_key};
 use super::*;
+use crate::app::{QueryHistoryEntry, unix_seconds};
+use gpui_kit::InteractiveElement;
+use gpui_kit::component::Icon;
+use gpui_kit::component::input::Input;
 
 const HISTORY_ROW_HEIGHT: f32 = 40.0;
 const HISTORY_OVERSCAN: usize = 4;

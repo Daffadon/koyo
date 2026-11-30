@@ -284,6 +284,15 @@ impl KoyoApp {
             self.tabs[index].connecting = false;
             self.tabs[index].connection_attempt = None;
             self.tabs[index].catalog_loading = false;
+            // The catalog belongs to the session that just closed. Keeping it
+            // would leave the explorer showing another server's objects.
+            self.tabs[index].tables.clear();
+            self.tabs[index].schema_objects.clear();
+            self.tabs[index].metadata_groups.clear();
+            self.tabs[index].columns.clear();
+            if let TabBody::Query(query) = &mut self.tabs[index].body {
+                query.completion.borrow_mut().clear();
+            }
             self.tabs[index].notice = if had_staged && !keep_staged {
                 format!("{notice} Staged edits in this tab were discarded.")
             } else {
@@ -312,6 +321,22 @@ impl KoyoApp {
                     table.selected_keys.clear();
                 }
             }
+        }
+        if self.sidebar_tab.is_some_and(|tab_id| ids.contains(&tab_id)) {
+            // The explorer owner just disconnected. Follow a live connection
+            // so the sidebar does not show stale objects.
+            let focused = self.pane_active_id(self.focus).filter(|tab_id| {
+                self.tab_index(*tab_id)
+                    .is_some_and(|index| self.tabs[index].connection.is_some())
+            });
+            self.sidebar_tab = focused
+                .or_else(|| {
+                    self.tabs
+                        .iter()
+                        .find(|tab| tab.connection.is_some())
+                        .map(|tab| tab.id)
+                })
+                .or_else(|| self.tabs.first().map(|tab| tab.id));
         }
         for session_id in &sessions {
             self.catalog_generations.remove(session_id);

@@ -16,6 +16,13 @@ use crate::{
 const AI_DIVIDER_WIDTH: f32 = 6.0;
 const SIDEBAR_DIVIDER_WIDTH: f32 = 6.0;
 
+/// Which full-page view fills the area under the title bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainView {
+    Workspace,
+    Settings,
+}
+
 impl Render for KoyoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_workspace_tab(window, cx);
@@ -24,6 +31,12 @@ impl Render for KoyoApp {
         table::prune_scroll_handles(self);
         widgets::prune_control_focus(self, window);
         self.apply_pending_starters(window, cx);
+
+        let main_view = if self.settings_open {
+            MainView::Settings
+        } else {
+            MainView::Workspace
+        };
 
         let palette = palette(self.theme_choice, cx);
         let aurora = (self.theme_choice == ThemeChoice::Kimi).then(|| {
@@ -64,14 +77,11 @@ impl Render for KoyoApp {
             .export
             .as_ref()
             .map(|dialog| super::export::render_export(dialog, &palette, cx));
-        let settings = self
-            .settings_open
-            .then(|| super::settings::render_settings(self, &palette, cx));
         let quick_open = self
             .quick_open
             .as_ref()
             .map(|_| widgets::render_quick_open(self, &palette, cx));
-        let ai = (self.ai_open && !self.settings_open).then(|| {
+        let ai = (self.ai_open && main_view == MainView::Workspace).then(|| {
             let divider = div()
                 .id("ai-divider")
                 .w(px(AI_DIVIDER_WIDTH))
@@ -173,47 +183,51 @@ impl Render for KoyoApp {
             .text_color(palette.foreground)
             .when_some(aurora, |this, aurora| this.child(aurora))
             .when(show_custom_titlebar, |this| this.child(titlebar))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .when(self.sidebar_open && !self.settings_open, |this| {
-                        this.child(self.render_sidebar(&palette, !show_custom_titlebar, cx))
-                            .child(
-                                div()
-                                    .id("sidebar-divider")
-                                    .w(px(SIDEBAR_DIVIDER_WIDTH))
-                                    .h_full()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor(CursorStyle::ResizeLeftRight)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            this.sidebar_resizing = true;
-                                            this.set_sidebar_width(
-                                                f32::from(event.position.x)
-                                                    - SIDEBAR_DIVIDER_WIDTH / 2.0,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .child(
-                                        div().w(px(1.0)).h_full().bg(palette.comet_border_vertical),
-                                    ),
-                            )
-                    })
-                    .when(!self.settings_open, |this| {
-                        this.child(self.render_workspace(window, &palette, cx))
-                    })
-                    .when_some(settings, |this, page| this.child(page))
-                    .when_some(ai, |this, (divider, panel)| {
-                        this.child(divider).child(panel)
-                    })
+            .child({
+                let page = div().flex().flex_1().min_h(px(0.0));
+                let content = match main_view {
+                    MainView::Workspace => page
+                        .when(self.sidebar_open, |this| {
+                            this.child(self.render_sidebar(&palette, !show_custom_titlebar, cx))
+                                .child(
+                                    div()
+                                        .id("sidebar-divider")
+                                        .w(px(SIDEBAR_DIVIDER_WIDTH))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor(CursorStyle::ResizeLeftRight)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.sidebar_resizing = true;
+                                                this.set_sidebar_width(
+                                                    f32::from(event.position.x)
+                                                        - SIDEBAR_DIVIDER_WIDTH / 2.0,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px(1.0))
+                                                .h_full()
+                                                .bg(palette.comet_border_vertical),
+                                        ),
+                                )
+                        })
+                        .child(self.render_workspace(window, &palette, cx))
+                        .when_some(ai, |this, (divider, panel)| {
+                            this.child(divider).child(panel)
+                        }),
+                    MainView::Settings => {
+                        page.child(super::settings::render_settings(self, &palette, cx))
+                    }
+                };
+                content
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         if !event.dragging()
                             && (this.ai_resizing || this.sidebar_resizing || this.split_resizing)
@@ -247,8 +261,8 @@ impl Render for KoyoApp {
                                 this.persist_state(cx);
                             }
                         }),
-                    ),
-            )
+                    )
+            })
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
                 if this.workspace_shortcuts_blocked() {
                     return;

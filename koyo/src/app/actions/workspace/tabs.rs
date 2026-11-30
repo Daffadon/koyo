@@ -1,5 +1,6 @@
 use gpui_kit::component::input::InputEvent;
 
+use super::super::planning::{CloseSessionAction, close_session_action};
 use super::*;
 
 impl KoyoApp {
@@ -558,45 +559,51 @@ impl KoyoApp {
         {
             abort.abort();
         }
-        if let Some(connection) = self.tabs[index].connection.clone()
-            && !self.session_in_use(connection.session_id, Some(tab_id))
-        {
+        if let Some(connection) = self.tabs[index].connection.clone() {
             let busy = self.session_transaction_open(connection.session_id)
                 || self.session_is_busy(connection.session_id);
-            if busy || self.idle_pool_size == 0 {
-                self.disconnect_session(connection.session_id);
-            } else {
-                let profile = self.tabs[index]
-                    .profile
-                    .clone()
-                    .unwrap_or_else(|| connection.profile.clone());
-                let pooled_session_id = connection.session_id;
-                // Idle connections are pooled for reuse. Keep one per profile
-                // so session state cannot leak between two profiles, and cap
-                // the pool so closed tabs cannot leave hidden sessions forever.
-                let previous = std::mem::take(&mut self.parked_connections);
-                for parked in previous {
-                    if parked.profile.id == profile.id {
-                        self.disconnect_session(parked.connection.session_id);
-                    } else {
-                        self.parked_connections.push(parked);
+            match close_session_action(
+                self.session_in_use(connection.session_id, Some(tab_id)),
+                busy,
+                self.idle_pool_size,
+            ) {
+                CloseSessionAction::Keep => {}
+                CloseSessionAction::Disconnect => {
+                    self.disconnect_session(connection.session_id);
+                }
+                CloseSessionAction::Park => {
+                    let profile = self.tabs[index]
+                        .profile
+                        .clone()
+                        .unwrap_or_else(|| connection.profile.clone());
+                    let pooled_session_id = connection.session_id;
+                    // Idle connections are pooled for reuse. Keep one per profile
+                    // so session state cannot leak between two profiles, and cap
+                    // the pool so closed tabs cannot leave hidden sessions forever.
+                    let previous = std::mem::take(&mut self.parked_connections);
+                    for parked in previous {
+                        if parked.profile.id == profile.id {
+                            self.disconnect_session(parked.connection.session_id);
+                        } else {
+                            self.parked_connections.push(parked);
+                        }
                     }
+                    self.parked_connections.push(LiveConnection {
+                        profile,
+                        connection,
+                        tables: self.tabs[index].tables.clone(),
+                        schema_objects: self.tabs[index].schema_objects.clone(),
+                        metadata_groups: self.tabs[index].metadata_groups.clone(),
+                        columns: self.tabs[index].columns.clone(),
+                        parked_at: std::time::Instant::now(),
+                    });
+                    let limit = self.idle_pool_size.min(MAX_IDLE_POOL_SIZE);
+                    while self.parked_connections.len() > limit {
+                        let evicted = self.parked_connections.remove(0);
+                        self.disconnect_session(evicted.connection.session_id);
+                    }
+                    self.spawn_pool_probe(pooled_session_id, cx);
                 }
-                self.parked_connections.push(LiveConnection {
-                    profile,
-                    connection,
-                    tables: self.tabs[index].tables.clone(),
-                    schema_objects: self.tabs[index].schema_objects.clone(),
-                    metadata_groups: self.tabs[index].metadata_groups.clone(),
-                    columns: self.tabs[index].columns.clone(),
-                    parked_at: std::time::Instant::now(),
-                });
-                let limit = self.idle_pool_size.min(MAX_IDLE_POOL_SIZE);
-                while self.parked_connections.len() > limit {
-                    let evicted = self.parked_connections.remove(0);
-                    self.disconnect_session(evicted.connection.session_id);
-                }
-                self.spawn_pool_probe(pooled_session_id, cx);
             }
         }
         self.tabs[index].connection = None;
