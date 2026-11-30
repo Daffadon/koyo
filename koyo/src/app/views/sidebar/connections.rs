@@ -1,14 +1,11 @@
-use koyo_core::models::{ConnectionInfo, ConnectionProfile};
+use koyo_core::models::ConnectionProfile;
 use uuid::Uuid;
 
 /// One row in the sidebar connection list.
 pub(super) struct ConnectionEntry {
     pub(super) profile: ConnectionProfile,
-    pub(super) tab_id: Option<u64>,
     pub(super) session_id: Option<Uuid>,
     pub(super) connecting: bool,
-    pub(super) object_count: usize,
-    pub(super) server: Option<String>,
 }
 
 impl ConnectionEntry {
@@ -56,29 +53,15 @@ fn entry_rank(entry: &ConnectionEntry) -> u8 {
     }
 }
 
-pub(super) fn server_summary(connection: &ConnectionInfo) -> String {
-    let version = connection
-        .server_version
-        .split(' ')
-        .next()
-        .unwrap_or_default();
-    format!("{} · {}", connection.current_user, version)
-}
-
-pub(super) fn connection_target(profile: &ConnectionProfile) -> String {
-    if profile.engine.is_sqlite() {
-        profile.sqlite_path.clone()
-    } else {
-        format!("{}@{}:{}", profile.username, profile.host, profile.port)
+/// Target shown on the row: host and port, or the SQLite file name.
+pub(super) fn connection_host(profile: &ConnectionProfile) -> String {
+    if !profile.engine.is_sqlite() {
+        return format!("{}:{}", profile.host, profile.port);
     }
-}
-
-pub(super) fn connection_database(profile: &ConnectionProfile) -> String {
-    if profile.engine.is_sqlite() {
-        "SQLite file".to_string()
-    } else {
-        profile.database.clone()
-    }
+    std::path::Path::new(&profile.sqlite_path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| profile.sqlite_path.clone())
 }
 
 #[cfg(test)]
@@ -104,15 +87,11 @@ mod tests {
         profile: ConnectionProfile,
         session_id: Option<Uuid>,
         connecting: bool,
-        tab_id: Option<u64>,
     ) -> ConnectionEntry {
         ConnectionEntry {
             profile,
-            tab_id,
             session_id,
             connecting,
-            object_count: 0,
-            server: None,
         }
     }
 
@@ -123,9 +102,9 @@ mod tests {
         let live_session = Uuid::new_v4();
         let rows = merge_connection_entries(
             vec![
-                entry(alpha.clone(), None, false, Some(1)),
-                entry(alpha.clone(), Some(live_session), false, Some(2)),
-                entry(beta.clone(), Some(Uuid::new_v4()), false, None),
+                entry(alpha.clone(), None, false),
+                entry(alpha.clone(), Some(live_session), false),
+                entry(beta.clone(), Some(Uuid::new_v4()), false),
             ],
             &[beta.id, alpha.id],
         );
@@ -133,7 +112,6 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].profile.id, beta.id);
         assert!(rows[0].is_live());
-        assert_eq!(rows[1].tab_id, Some(2));
         assert_eq!(rows[1].session_id, Some(live_session));
     }
 
@@ -142,14 +120,23 @@ mod tests {
         let alpha = profile("alpha");
         let rows = merge_connection_entries(
             vec![
-                entry(alpha.clone(), None, false, Some(1)),
-                entry(alpha.clone(), None, true, Some(2)),
+                entry(alpha.clone(), None, false),
+                entry(alpha.clone(), None, true),
             ],
             &[alpha.id],
         );
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].connecting);
-        assert_eq!(rows[0].tab_id, Some(2));
+    }
+
+    #[test]
+    fn rows_show_the_host_or_the_sqlite_file_name() {
+        let mut postgres = profile("alpha");
+        assert_eq!(connection_host(&postgres), "127.0.0.1:5432");
+
+        postgres.engine = Engine::Sqlite;
+        postgres.sqlite_path = "data/koyo.db".into();
+        assert_eq!(connection_host(&postgres), "koyo.db");
     }
 }

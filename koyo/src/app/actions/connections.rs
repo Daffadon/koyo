@@ -1078,26 +1078,6 @@ impl KoyoApp {
         cx.notify();
     }
 
-    /// Drop a parked session that has no open tab. Nothing is staged there, so
-    /// this needs no confirmation.
-    pub(crate) fn disconnect_parked_profile(&mut self, profile_id: Uuid, cx: &mut Context<Self>) {
-        let sessions = self
-            .parked_connections
-            .iter()
-            .filter(|parked| parked.profile.id == profile_id)
-            .map(|parked| parked.connection.session_id)
-            .collect::<Vec<_>>();
-        if sessions.is_empty() {
-            return;
-        }
-        self.parked_connections
-            .retain(|parked| parked.profile.id != profile_id);
-        for session_id in sessions {
-            self.disconnect_session(session_id);
-        }
-        cx.notify();
-    }
-
     pub(crate) fn close_tabs_for_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ids = self
             .tabs

@@ -129,21 +129,15 @@ impl KoyoApp {
             };
             candidates.push(ConnectionEntry {
                 profile,
-                tab_id: Some(tab.id),
                 session_id: tab.connection.as_ref().map(|info| info.session_id),
                 connecting: tab.connecting,
-                object_count: tab.schema_objects.len(),
-                server: tab.connection.as_ref().map(server_summary),
             });
         }
         for parked in &self.parked_connections {
             candidates.push(ConnectionEntry {
                 profile: parked.profile.clone(),
-                tab_id: None,
                 session_id: Some(parked.connection.session_id),
                 connecting: false,
-                object_count: parked.schema_objects.len(),
-                server: Some(server_summary(&parked.connection)),
             });
         }
         let saved_order = self
@@ -837,7 +831,6 @@ impl KoyoApp {
                             .overflow_y_scroll()
                             .children(connection_rows.iter().map(|entry| {
                                 let profile_id = entry.profile.id;
-                                let entry_tab_id = entry.tab_id;
                                 let selected = selected_profile == Some(profile_id);
                                 let live = entry.is_live();
                                 let status_color = if live {
@@ -917,33 +910,26 @@ impl KoyoApp {
                                                 .text_color(palette.muted),
                                             )
                                             .child(
-                                                v_flex()
-                                                    .flex_1()
+                                                div()
                                                     .min_w(px(0.0))
-                                                    .gap_1()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .overflow_hidden()
-                                                            .whitespace_nowrap()
-                                                            .text_ellipsis()
-                                                            .child(profile_name),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(palette.muted)
-                                                            .overflow_hidden()
-                                                            .whitespace_nowrap()
-                                                            .text_ellipsis()
-                                                            .child(format!(
-                                                                "{} · {} objects",
-                                                                connection_database(
-                                                                    &entry.profile
-                                                                ),
-                                                                entry.object_count
-                                                            )),
-                                                    ),
+                                                    .flex_shrink(1.0)
+                                                    .text_sm()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .child(profile_name),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w(px(0.0))
+                                                    .flex_shrink(1.0)
+                                                    .text_xs()
+                                                    .text_color(palette.muted)
+                                                    .text_right()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .child(connection_host(&entry.profile)),
                                             )
                                             .child(
                                                 div()
@@ -953,96 +939,6 @@ impl KoyoApp {
                                                     .bg(status_color),
                                             ),
                                     )
-                                    .when(selected, |this| {
-                                        this.child(
-                                            v_flex()
-                                                .gap_1()
-                                                .px_2()
-                                                .pb_2()
-                                                .pl_7()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(palette.muted)
-                                                        .whitespace_normal()
-                                                        .child(connection_target(&entry.profile)),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap_2()
-                                                        .when_some(
-                                                            entry.server.clone(),
-                                                            |this, server| {
-                                                                this.child(
-                                                                    div()
-                                                                        .flex_1()
-                                                                        .min_w(px(0.0))
-                                                                        .text_xs()
-                                                                        .text_color(palette.muted)
-                                                                        .overflow_hidden()
-                                                                        .whitespace_nowrap()
-                                                                        .text_ellipsis()
-                                                                        .child(server),
-                                                                )
-                                                            },
-                                                        )
-                                                        .when(live, |this| {
-                                                            this.child(
-                                                                super::widgets::button_tooltip(
-                                                                    Button::new(SharedString::from(
-                                                                        format!(
-                                                                            "connection-disconnect-{profile_id}"
-                                                                        ),
-                                                                    ))
-                                                                    .ghost()
-                                                                    .compact()
-                                                                    .icon(IconName::CircleX)
-                                                                    .label("Disconnect")
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, window, cx| {
-                                                                            match entry_tab_id {
-                                                                                Some(tab_id) => this.request_disconnect(tab_id, window, cx),
-                                                                                None => this.disconnect_parked_profile(profile_id, cx),
-                                                                            }
-                                                                        },
-                                                                    )),
-                                                                    "Disconnect",
-                                                                ),
-                                                            )
-                                                        })
-                                                        .when(!live, |this| {
-                                                            this.child(
-                                                                super::widgets::button_tooltip(
-                                                                    Button::new(SharedString::from(
-                                                                        format!(
-                                                                            "connection-reconnect-{profile_id}"
-                                                                        ),
-                                                                    ))
-                                                                    .ghost()
-                                                                    .compact()
-                                                                    .icon(IconName::RefreshCw)
-                                                                    .label("Reconnect")
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, window, cx| {
-                                                                            if let Some(tab_id) = entry_tab_id {
-                                                                                this.connect_profile(
-                                                                                    profile_id,
-                                                                                    Some(tab_id),
-                                                                                    false,
-                                                                                    window,
-                                                                                    cx,
-                                                                                );
-                                                                            }
-                                                                        },
-                                                                    )),
-                                                                    "Reconnect",
-                                                                ),
-                                                            )
-                                                        }),
-                                                ),
-                                        )
-                                    })
                                     .into_any_element()
                             })),
                     ),
@@ -1098,6 +994,18 @@ impl KoyoApp {
                                                 this.refresh_tables(tab_id, cx);
                                             })),
                                         "Refresh tables",
+                                    ))
+                                })
+                                .when(live, |this| {
+                                    this.child(super::widgets::button_tooltip(
+                                        Button::new("disconnect-connection")
+                                            .ghost()
+                                            .compact()
+                                            .icon(IconName::CircleX)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.request_disconnect(tab_id, window, cx);
+                                            })),
+                                        "Disconnect",
                                     ))
                                 }),
                         )
