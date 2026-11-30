@@ -14,7 +14,7 @@ body:
     attributes:
       label: Koyo version
       description: Find this in Settings > About.
-      placeholder: e.g. 0.3.19
+      placeholder: e.g. 0.3.20
     validations:
       required: true
   - type: dropdown
