@@ -830,7 +830,9 @@ impl KoyoApp {
                         v_flex()
                             .id("connection-list")
                             .gap_1()
-                            .max_h(px(240.0))
+                            .min_h(px(0.0))
+                            // Keep the list from crowding the schema tree; it scrolls.
+                            .max_h(px(200.0))
                             .overflow_y_scroll()
                             .children(connection_rows.iter().map(|entry| {
                                 let profile_id = entry.profile.id;
