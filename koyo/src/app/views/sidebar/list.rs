@@ -159,8 +159,8 @@ impl KoyoApp {
                                     )
                                     .child(
                                         div()
+                                            .flex_1()
                                             .min_w(px(0.0))
-                                            .flex_shrink(1.0)
                                             .text_xs()
                                             .text_color(palette.muted)
                                             .text_right()
