@@ -25,20 +25,45 @@ impl Render for PaneSplitDrag {
 struct TabDrag {
     tab_id: u64,
     title: SharedString,
+    engine: Option<koyo_core::models::Engine>,
+    table: bool,
 }
 
 impl Render for TabDrag {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
+        let theme = cx.theme();
+        let icon = match self.engine {
+            Some(engine) => super::connection::engine_icon(engine),
+            None => Icon::new(if self.table {
+                IconName::LayoutDashboard
+            } else {
+                IconName::SquareTerminal
+            }),
+        };
+        h_flex()
+            .items_center()
+            .gap_2()
+            .px_2()
             .py_1()
+            .max_w(px(240.0))
             .rounded_md()
             .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .text_sm()
-            .child(self.title.clone())
+            .border_color(theme.border)
+            .bg(theme.secondary)
+            .text_color(theme.foreground)
+            .child(
+                icon.with_size(Size::Small)
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .text_sm()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.title.clone()),
+            )
     }
 }
 
@@ -499,6 +524,8 @@ impl KoyoApp {
                 let drag = TabDrag {
                     tab_id,
                     title: title.clone(),
+                    engine: tab.profile.as_ref().map(|profile| profile.engine),
+                    table: matches!(tab.body, TabBody::Table(_)),
                 };
                 Some(
                     BarTab::new()

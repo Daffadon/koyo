@@ -931,13 +931,35 @@ impl KoyoApp {
                                                     .text_ellipsis()
                                                     .child(connection_host(&entry.profile)),
                                             )
-                                            .child(
-                                                div()
+                                            .child({
+                                                let dot = div()
                                                     .w(px(6.0))
                                                     .h(px(6.0))
                                                     .rounded_full()
-                                                    .bg(status_color),
-                                            ),
+                                                    .bg(status_color);
+                                                if entry.connecting {
+                                                    dot.with_animation(
+                                                        SharedString::from(format!(
+                                                            "connection-pulse-{profile_id}"
+                                                        )),
+                                                        Animation::new(
+                                                            std::time::Duration::from_millis(1000),
+                                                        )
+                                                        .repeat()
+                                                        .with_max_fps(2.0),
+                                                        |el, delta| {
+                                                            el.opacity(if delta < 0.5 {
+                                                                1.0
+                                                            } else {
+                                                                0.25
+                                                            })
+                                                        },
+                                                    )
+                                                    .into_any_element()
+                                                } else {
+                                                    dot.into_any_element()
+                                                }
+                                            }),
                                     )
                                     .into_any_element()
                             })),
