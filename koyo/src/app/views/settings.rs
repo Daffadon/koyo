@@ -728,13 +728,15 @@ pub(super) fn render_settings(
                 ),
         );
 
-    div()
-        .id("settings-overlay")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
+    h_flex()
+        .id("settings-page")
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .overflow_hidden()
+        .bg(palette.background)
+        .track_focus(&app.settings_focus)
+        .focus_trap("settings-focus-trap", &app.settings_focus)
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if let Some(action) = this.shortcut_capture {
                 if event.keystroke.key == "escape" {
@@ -748,35 +750,7 @@ pub(super) fn render_settings(
                 this.close_settings(window, cx);
             }
         }))
-        .child(
-            div()
-                .id("settings-backdrop")
-                .absolute()
-                .inset_0()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_settings(window, cx);
-                })),
-        )
-        .child(
-            h_flex()
-                .id("settings-card")
-                .relative()
-                .occlude()
-                .w(px(760.0))
-                .h(px(560.0))
-                .max_w(relative(0.94))
-                .max_h(relative(0.92))
-                .overflow_hidden()
-                .track_focus(&app.settings_focus)
-                .focus_trap("settings-focus-trap", &app.settings_focus)
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .shadow_lg()
-                .child(sidebar)
-                .child(content),
-        )
+        .child(sidebar)
+        .child(content)
         .into_any_element()
 }

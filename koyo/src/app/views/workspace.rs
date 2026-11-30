@@ -318,6 +318,7 @@ impl KoyoApp {
             .when(split != Some(SplitAxis::Horizontal), |this| this.h_full())
             .when(split == Some(SplitAxis::Horizontal), |this| this.w_full())
             .relative()
+            .overflow_hidden()
             .bg(palette.canvas)
             .on_mouse_down(
                 MouseButton::Left,

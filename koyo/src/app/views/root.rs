@@ -71,7 +71,7 @@ impl Render for KoyoApp {
             .quick_open
             .as_ref()
             .map(|_| widgets::render_quick_open(self, &palette, cx));
-        let ai = self.ai_open.then(|| {
+        let ai = (self.ai_open && !self.settings_open).then(|| {
             let divider = div()
                 .id("ai-divider")
                 .w(px(AI_DIVIDER_WIDTH))
@@ -178,7 +178,7 @@ impl Render for KoyoApp {
                     .flex()
                     .flex_1()
                     .min_h(px(0.0))
-                    .when(self.sidebar_open, |this| {
+                    .when(self.sidebar_open && !self.settings_open, |this| {
                         this.child(self.render_sidebar(&palette, !show_custom_titlebar, cx))
                             .child(
                                 div()
@@ -207,7 +207,10 @@ impl Render for KoyoApp {
                                     ),
                             )
                     })
-                    .child(self.render_workspace(window, &palette, cx))
+                    .when(!self.settings_open, |this| {
+                        this.child(self.render_workspace(window, &palette, cx))
+                    })
+                    .when_some(settings, |this, page| this.child(page))
                     .when_some(ai, |this, (divider, panel)| {
                         this.child(divider).child(panel)
                     })
@@ -359,7 +362,6 @@ impl Render for KoyoApp {
             .when_some(dialog, |this, dialog| this.child(dialog))
             .when_some(cell_edit, |this, editor| this.child(editor))
             .when_some(export, |this, export| this.child(export))
-            .when_some(settings, |this, settings| this.child(settings))
             .when_some(quick_open, |this, quick_open| this.child(quick_open))
             .when_some(confirm, |this, confirm| this.child(confirm))
     }
