@@ -14,12 +14,14 @@ impl ConnectionEntry {
     }
 }
 
-/// Collapse tabs and parked sessions into one row per profile. A live session
-/// outranks a pending connect, which outranks a disconnected tab.
+/// Collapse live sessions and in-flight connects into one row per profile.
+/// A disconnected tab is not a connection, so it keeps its reconnect control
+/// in the workspace instead of a grey row here.
 pub(super) fn merge_connection_entries(
-    entries: Vec<ConnectionEntry>,
+    mut entries: Vec<ConnectionEntry>,
     order: &[Uuid],
 ) -> Vec<ConnectionEntry> {
+    entries.retain(|entry| entry.is_live() || entry.connecting);
     let mut merged: Vec<ConnectionEntry> = Vec::new();
     for entry in entries {
         match merged
@@ -44,13 +46,7 @@ pub(super) fn merge_connection_entries(
 }
 
 fn entry_rank(entry: &ConnectionEntry) -> u8 {
-    if entry.session_id.is_some() {
-        0
-    } else if entry.connecting {
-        1
-    } else {
-        2
-    }
+    if entry.session_id.is_some() { 0 } else { 1 }
 }
 
 /// Target shown on the row: host and port, or the SQLite file name.
@@ -116,7 +112,14 @@ mod tests {
     }
 
     #[test]
-    fn a_connecting_tab_outranks_a_disconnected_one() {
+    fn disconnected_tabs_are_not_listed() {
+        let alpha = profile("alpha");
+        let rows = merge_connection_entries(vec![entry(alpha.clone(), None, false)], &[alpha.id]);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn a_connecting_profile_is_listed_once() {
         let alpha = profile("alpha");
         let rows = merge_connection_entries(
             vec![
@@ -128,6 +131,7 @@ mod tests {
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].connecting);
+        assert!(!rows[0].is_live());
     }
 
     #[test]
