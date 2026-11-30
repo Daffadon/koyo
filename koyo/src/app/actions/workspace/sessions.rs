@@ -33,18 +33,18 @@ impl KoyoApp {
 
     pub(crate) fn fail_task(&mut self, tab_id: u64, error: String, cx: &mut Context<Self>) {
         let Some(index) = self.tab_index(tab_id) else {
-            if let Some(dialog) = self.dialog.as_mut() {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = error.clone();
             }
-            self.status = error;
+            self.workspace.status = error;
             cx.notify();
             return;
         };
-        self.tabs[index].connecting = false;
-        self.tabs[index].connection_attempt = None;
-        self.tabs[index].notice = error.clone();
-        match &mut self.tabs[index].body {
+        self.workspace.tabs[index].connecting = false;
+        self.workspace.tabs[index].connection_attempt = None;
+        self.workspace.tabs[index].notice = error.clone();
+        match &mut self.workspace.tabs[index].body {
             TabBody::Query(query) => {
                 query.running = false;
                 query.cancelling = false;
@@ -62,17 +62,17 @@ impl KoyoApp {
                 table.export_generation = table.export_generation.wrapping_add(1);
             }
         }
-        if let Some(dialog) = self.dialog.as_mut() {
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = false;
             dialog.error = error.clone();
         }
-        self.status = error;
+        self.workspace.status = error;
         cx.notify();
     }
 
     pub(crate) fn disconnect_session(&mut self, session_id: Uuid) {
-        self.catalog_generations.remove(&session_id);
-        self.session_transactions.remove(&session_id);
+        self.workspace.catalog_generations.remove(&session_id);
+        self.workspace.session_transactions.remove(&session_id);
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
             if let Err(error) = database::disconnect(&manager, session_id).await {
@@ -95,7 +95,7 @@ impl KoyoApp {
 
     pub(super) fn session_in_use(&self, session_id: Uuid, except_tab: Option<u64>) -> bool {
         Self::session_is_used(
-            self.tabs.iter().map(|tab| {
+            self.workspace.tabs.iter().map(|tab| {
                 (
                     tab.id,
                     tab.connection
@@ -119,7 +119,7 @@ impl KoyoApp {
     }
 
     pub(super) fn tab_catalog(&self, index: usize) -> Arc<CatalogSnapshot> {
-        Arc::clone(&self.tabs[index].catalog)
+        Arc::clone(&self.workspace.tabs[index].catalog)
     }
 
     /// One live session per profile is reused across panes. A reconnect from
@@ -129,7 +129,7 @@ impl KoyoApp {
         &mut self,
         profile: &ConnectionProfile,
     ) -> Option<(ConnectionInfo, Arc<CatalogSnapshot>)> {
-        if let Some((index, tab)) = self.tabs.iter().enumerate().find(|(_, tab)| {
+        if let Some((index, tab)) = self.workspace.tabs.iter().enumerate().find(|(_, tab)| {
             tab.connection.as_ref().is_some_and(|connection| {
                 connection.profile.id == profile.id
                     && same_connection_target(&connection.profile, profile)
@@ -139,11 +139,17 @@ impl KoyoApp {
             return Some((connection, self.tab_catalog(index)));
         }
         loop {
-            let parked = self.parked_connections.iter().position(|parked| {
-                parked.profile.id == profile.id && same_connection_target(&parked.profile, profile)
-            })?;
-            let parked = self.parked_connections.remove(parked);
-            if parked.parked_at.elapsed() > std::time::Duration::from_secs(self.idle_pool_ttl_secs)
+            let parked = self
+                .workspace
+                .parked_connections
+                .iter()
+                .position(|parked| {
+                    parked.profile.id == profile.id
+                        && same_connection_target(&parked.profile, profile)
+                })?;
+            let parked = self.workspace.parked_connections.remove(parked);
+            if parked.parked_at.elapsed()
+                > std::time::Duration::from_secs(self.settings.idle_pool_ttl_secs)
             {
                 self.disconnect_session(parked.connection.session_id);
                 continue;
@@ -153,7 +159,8 @@ impl KoyoApp {
     }
 
     pub(crate) fn profile_tab_ids(&self, profile_id: Uuid) -> Vec<u64> {
-        self.tabs
+        self.workspace
+            .tabs
             .iter()
             .filter(|tab| {
                 tab.profile
@@ -170,6 +177,7 @@ impl KoyoApp {
 
     fn profile_session_ids(&self, profile_id: Uuid) -> Vec<Uuid> {
         let mut sessions = self
+            .workspace
             .tabs
             .iter()
             .filter_map(|tab| {
@@ -179,7 +187,8 @@ impl KoyoApp {
                     .map(|connection| connection.session_id)
             })
             .chain(
-                self.parked_connections
+                self.workspace
+                    .parked_connections
                     .iter()
                     .filter(|parked| parked.profile.id == profile_id)
                     .map(|parked| parked.connection.session_id),
@@ -191,7 +200,8 @@ impl KoyoApp {
     }
 
     fn profile_needs_disconnect_confirm(&self, profile_id: Uuid) -> bool {
-        self.tabs
+        self.workspace
+            .tabs
             .iter()
             .filter(|tab| {
                 tab.profile
@@ -237,29 +247,34 @@ impl KoyoApp {
         let ids = self.profile_tab_ids(profile_id);
         let sessions = self.profile_session_ids(profile_id);
         let had_parked = self
+            .workspace
             .parked_connections
             .iter()
             .any(|parked| parked.profile.id == profile_id);
         if ids.is_empty() && !had_parked && sessions.is_empty() {
             return;
         }
-        self.parked_connections
+        self.workspace
+            .parked_connections
             .retain(|parked| parked.profile.id != profile_id);
         if self
+            .workspace
             .cell_edit
             .as_ref()
             .is_some_and(|edit| ids.contains(&edit.tab_id))
         {
-            self.cell_edit = None;
+            self.workspace.cell_edit = None;
         }
         if self
+            .workspace
             .export
             .as_ref()
             .is_some_and(|dialog| ids.contains(&dialog.tab_id))
         {
-            self.export = None;
+            self.workspace.export = None;
         }
         let dialog_target_in_group = self
+            .workspace
             .dialog
             .as_ref()
             .and_then(|dialog| dialog.target_tab)
@@ -268,26 +283,26 @@ impl KoyoApp {
             let Some(index) = self.tab_index(*tab_id) else {
                 continue;
             };
-            let had_staged = self.tabs[index]
+            let had_staged = self.workspace.tabs[index]
                 .body
                 .table()
                 .is_some_and(|table| !table.staged.is_empty());
-            self.tabs[index].connection = None;
-            self.tabs[index].connecting = false;
-            self.tabs[index].connection_attempt = None;
-            self.tabs[index].catalog_loading = false;
+            self.workspace.tabs[index].connection = None;
+            self.workspace.tabs[index].connecting = false;
+            self.workspace.tabs[index].connection_attempt = None;
+            self.workspace.tabs[index].catalog_loading = false;
             // The catalog belongs to the session that just closed. Keeping it
             // would leave the explorer showing another server's objects.
-            self.tabs[index].catalog = Arc::default();
-            if let TabBody::Query(query) = &mut self.tabs[index].body {
+            self.workspace.tabs[index].catalog = Arc::default();
+            if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
                 query.completion.borrow_mut().clear();
             }
-            self.tabs[index].notice = if had_staged && !keep_staged {
+            self.workspace.tabs[index].notice = if had_staged && !keep_staged {
                 format!("{notice} Staged edits in this tab were discarded.")
             } else {
                 notice.to_string()
             };
-            match &mut self.tabs[index].body {
+            match &mut self.workspace.tabs[index].body {
                 TabBody::Query(query) => {
                     query.running = false;
                     query.cancelling = false;
@@ -311,33 +326,38 @@ impl KoyoApp {
                 }
             }
         }
-        if self.sidebar_tab.is_some_and(|tab_id| ids.contains(&tab_id)) {
+        if self
+            .workspace
+            .sidebar_tab
+            .is_some_and(|tab_id| ids.contains(&tab_id))
+        {
             // The explorer owner just disconnected. Follow a live connection
             // so the sidebar does not show stale objects.
-            let focused = self.pane_active_id(self.focus).filter(|tab_id| {
+            let focused = self.pane_active_id(self.workspace.focus).filter(|tab_id| {
                 self.tab_index(*tab_id)
-                    .is_some_and(|index| self.tabs[index].connection.is_some())
+                    .is_some_and(|index| self.workspace.tabs[index].connection.is_some())
             });
-            self.sidebar_tab = focused
+            self.workspace.sidebar_tab = focused
                 .or_else(|| {
-                    self.tabs
+                    self.workspace
+                        .tabs
                         .iter()
                         .find(|tab| tab.connection.is_some())
                         .map(|tab| tab.id)
                 })
-                .or_else(|| self.tabs.first().map(|tab| tab.id));
+                .or_else(|| self.workspace.tabs.first().map(|tab| tab.id));
         }
         for session_id in &sessions {
-            self.catalog_generations.remove(session_id);
-            self.session_transactions.remove(session_id);
+            self.workspace.catalog_generations.remove(session_id);
+            self.workspace.session_transactions.remove(session_id);
             self.disconnect_session(*session_id);
         }
-        if dialog_target_in_group && let Some(dialog) = self.dialog.as_mut() {
+        if dialog_target_in_group && let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = false;
             dialog.error = notice.to_string();
         }
         if !ids.is_empty() {
-            self.status = notice.to_string();
+            self.workspace.status = notice.to_string();
             let toast = match reason {
                 DisconnectReason::Manual => {
                     Notification::info(notice.to_string()).title("Disconnected")
@@ -363,18 +383,18 @@ impl KoyoApp {
     /// the idle pool. The connection dialog uses this to show the row as
     /// connected instead of offering a duplicate Connect action.
     pub(crate) fn profile_is_connected(&self, target: &ConnectionProfile) -> bool {
-        self.tabs.iter().any(|tab| {
+        self.workspace.tabs.iter().any(|tab| {
             tab.connection.as_ref().is_some_and(|connection| {
                 connection.profile.id == target.id
                     && same_connection_target(&connection.profile, target)
             })
-        }) || self.parked_connections.iter().any(|parked| {
+        }) || self.workspace.parked_connections.iter().any(|parked| {
             parked.profile.id == target.id && same_connection_target(&parked.profile, target)
         })
     }
 
     pub(crate) fn profile_is_connecting(&self, target: &ConnectionProfile) -> bool {
-        self.tabs.iter().any(|tab| {
+        self.workspace.tabs.iter().any(|tab| {
             tab.connecting
                 && tab.profile.as_ref().is_some_and(|profile| {
                     profile.id == target.id && same_connection_target(profile, target)
@@ -392,25 +412,25 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return false;
         };
-        if self.tabs[index].connection.is_some() {
+        if self.workspace.tabs[index].connection.is_some() {
             return false;
         }
-        let preserve_staged = self.tabs[index]
+        let preserve_staged = self.workspace.tabs[index]
             .profile
             .as_ref()
             .is_some_and(|profile| same_connection_target(profile, &connection.profile));
-        let had_staged = self.tabs[index]
+        let had_staged = self.workspace.tabs[index]
             .body
             .table()
             .is_some_and(|table| !table.staged.is_empty());
         let profile = connection.profile.clone();
-        self.tabs[index].connection = Some(connection);
-        self.tabs[index].connecting = false;
-        self.tabs[index].connection_attempt = None;
-        self.tabs[index].profile = Some(profile);
-        self.tabs[index].notice.clear();
-        self.tabs[index].catalog = Arc::clone(&catalog);
-        match &mut self.tabs[index].body {
+        self.workspace.tabs[index].connection = Some(connection);
+        self.workspace.tabs[index].connecting = false;
+        self.workspace.tabs[index].connection_attempt = None;
+        self.workspace.tabs[index].profile = Some(profile);
+        self.workspace.tabs[index].notice.clear();
+        self.workspace.tabs[index].catalog = Arc::clone(&catalog);
+        match &mut self.workspace.tabs[index].body {
             TabBody::Query(query) => {
                 query.completion.borrow_mut().replace(
                     &catalog.tables,
@@ -445,34 +465,43 @@ impl KoyoApp {
             }
         }
         if had_staged {
-            self.tabs[index].notice = if preserve_staged {
+            self.workspace.tabs[index].notice = if preserve_staged {
                 "Reconnected. Staged edits kept; review before applying.".into()
             } else {
                 "Reconnected. Staged edits discarded because the connection target changed.".into()
             };
         }
         if self
+            .workspace
             .cell_edit
             .as_ref()
             .is_some_and(|edit| edit.tab_id == tab_id)
         {
-            self.cell_edit = None;
+            self.workspace.cell_edit = None;
         }
         if self
+            .workspace
             .export
             .as_ref()
             .is_some_and(|dialog| dialog.tab_id == tab_id)
         {
-            self.export = None;
+            self.workspace.export = None;
         }
-        if self.dialog.as_ref().and_then(|dialog| dialog.attempt_tab) == Some(tab_id) {
-            self.dialog = None;
+        if self
+            .workspace
+            .dialog
+            .as_ref()
+            .and_then(|dialog| dialog.attempt_tab)
+            == Some(tab_id)
+        {
+            self.workspace.dialog = None;
         }
         true
     }
 
     pub(crate) fn session_transaction_open(&self, session_id: Uuid) -> bool {
-        self.session_transactions
+        self.workspace
+            .session_transactions
             .get(&session_id)
             .copied()
             .unwrap_or(false)
@@ -484,13 +513,13 @@ impl KoyoApp {
         open: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.session_transactions.insert(session_id, open) != Some(open) {
+        if self.workspace.session_transactions.insert(session_id, open) != Some(open) {
             cx.notify();
         }
     }
 
     pub(crate) fn session_is_busy(&self, session_id: Uuid) -> bool {
-        self.tabs.iter().any(|tab| {
+        self.workspace.tabs.iter().any(|tab| {
             tab.connection
                 .as_ref()
                 .is_some_and(|connection| connection.session_id == session_id)
@@ -509,11 +538,12 @@ impl KoyoApp {
     }
 
     fn session_is_tracked(&self, session_id: Uuid) -> bool {
-        self.tabs.iter().any(|tab| {
+        self.workspace.tabs.iter().any(|tab| {
             tab.connection
                 .as_ref()
                 .is_some_and(|connection| connection.session_id == session_id)
         }) || self
+            .workspace
             .parked_connections
             .iter()
             .any(|parked| parked.connection.session_id == session_id)
@@ -521,7 +551,7 @@ impl KoyoApp {
 
     fn probe_connections(&mut self, cx: &mut Context<Self>) {
         let mut sessions = Vec::new();
-        for tab in &self.tabs {
+        for tab in &self.workspace.tabs {
             if let Some(connection) = &tab.connection
                 && !self.session_is_busy(connection.session_id)
                 && !self.session_transaction_open(connection.session_id)
@@ -530,7 +560,7 @@ impl KoyoApp {
                 sessions.push(connection.session_id);
             }
         }
-        for parked in &self.parked_connections {
+        for parked in &self.workspace.parked_connections {
             if !sessions.contains(&parked.connection.session_id) {
                 sessions.push(parked.connection.session_id);
             }
@@ -581,11 +611,12 @@ impl KoyoApp {
 
     pub(super) fn handle_window_activation(&mut self, active: bool, cx: &mut Context<Self>) {
         if !active {
-            self.inactive_since
+            self.workspace
+                .inactive_since
                 .get_or_insert_with(std::time::Instant::now);
             return;
         }
-        let Some(inactive_since) = self.inactive_since.take() else {
+        let Some(inactive_since) = self.workspace.inactive_since.take() else {
             return;
         };
         if inactive_since.elapsed() >= INACTIVE_CONNECTION_RECHECK {
@@ -603,6 +634,7 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         let profile_id = self
+            .workspace
             .tabs
             .iter()
             .find(|tab| {
@@ -615,11 +647,12 @@ impl KoyoApp {
             self.disconnect_profile(profile_id, notice, DisconnectReason::Lost, true, cx);
             return;
         }
-        self.parked_connections
+        self.workspace
+            .parked_connections
             .retain(|parked| parked.connection.session_id != session_id);
-        self.catalog_generations.remove(&session_id);
+        self.workspace.catalog_generations.remove(&session_id);
         self.disconnect_session(session_id);
-        self.status = notice.to_string();
+        self.workspace.status = notice.to_string();
         cx.notify();
     }
 
@@ -634,6 +667,7 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         let profile_id = self
+            .workspace
             .tabs
             .iter()
             .find(|tab| {
@@ -656,11 +690,12 @@ impl KoyoApp {
             );
             return;
         }
-        self.parked_connections
+        self.workspace
+            .parked_connections
             .retain(|parked| parked.connection.session_id != session_id);
-        self.catalog_generations.remove(&session_id);
+        self.workspace.catalog_generations.remove(&session_id);
         self.disconnect_session(session_id);
-        self.status = notice.to_string();
+        self.workspace.status = notice.to_string();
         cx.notify();
     }
 
@@ -677,7 +712,7 @@ impl KoyoApp {
             .find(|profile| profile.id == profile_id)
             .cloned()
             .or_else(|| {
-                self.tabs.iter().find_map(|tab| {
+                self.workspace.tabs.iter().find_map(|tab| {
                     tab.connection
                         .as_ref()
                         .map(|connection| connection.profile.clone())
@@ -685,7 +720,8 @@ impl KoyoApp {
                 })
             })
             .or_else(|| {
-                self.parked_connections
+                self.workspace
+                    .parked_connections
                     .iter()
                     .find(|parked| parked.profile.id == profile_id)
                     .map(|parked| parked.profile.clone())
@@ -733,7 +769,8 @@ impl KoyoApp {
                     .await;
                 let parked = this
                     .update(cx, |this, _| {
-                        this.parked_connections
+                        this.workspace
+                            .parked_connections
                             .iter()
                             .any(|parked| parked.connection.session_id == session_id)
                     })
@@ -751,18 +788,19 @@ impl KoyoApp {
                 }
                 let keep = this.update(cx, |this, cx| {
                     let Some(index) = this
+                        .workspace
                         .parked_connections
                         .iter()
                         .position(|parked| parked.connection.session_id == session_id)
                     else {
                         return false;
                     };
-                    let expired = this.parked_connections[index].parked_at.elapsed()
-                        > std::time::Duration::from_secs(this.idle_pool_ttl_secs);
+                    let expired = this.workspace.parked_connections[index].parked_at.elapsed()
+                        > std::time::Duration::from_secs(this.settings.idle_pool_ttl_secs);
                     if alive && !expired {
                         return true;
                     }
-                    let parked = this.parked_connections.remove(index);
+                    let parked = this.workspace.parked_connections.remove(index);
                     this.disconnect_session(parked.connection.session_id);
                     cx.notify();
                     false

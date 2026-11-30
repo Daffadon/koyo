@@ -70,16 +70,17 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
 
 impl KoyoApp {
     pub(crate) fn ai_messages(&self) -> &[AiMessage] {
-        self.ai_threads
+        self.ai
+            .threads
             .iter()
-            .find(|thread| thread.id == self.ai_active_thread)
+            .find(|thread| thread.id == self.ai.active_thread)
             .map(|thread| thread.messages.as_slice())
             .unwrap_or(&[])
     }
 
     pub(crate) fn ai_schema_context(&self) -> Option<String> {
         let index = self.sidebar_index().or_else(|| self.focused_index())?;
-        let tab = self.tabs.get(index)?;
+        let tab = self.workspace.tabs.get(index)?;
         let profile = tab.profile.as_ref()?;
         tab.connection.as_ref()?;
         let (foreign_keys, open_table) = match &tab.body {
@@ -104,19 +105,20 @@ impl KoyoApp {
     }
 
     fn active_ai_thread_mut(&mut self) -> Option<&mut AiThread> {
-        self.ai_threads
+        self.ai
+            .threads
             .iter_mut()
-            .find(|thread| thread.id == self.ai_active_thread)
+            .find(|thread| thread.id == self.ai.active_thread)
     }
 
     pub(crate) fn toggle_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai_open = !self.ai_open;
-        if !self.ai_open {
-            self.ai_settings_open = false;
+        self.ai.open = !self.ai.open;
+        if !self.ai.open {
+            self.ai.settings_open = false;
             // Closing removes the focused composer. Put focus back on the
             // workspace so the global shortcut can reopen the panel.
             self.root_focus.focus(window, cx);
-        } else if !self.ai_settings_open {
+        } else if !self.ai.settings_open {
             self.focus_ai_input(window, cx);
         }
         self.persist_state(cx);
@@ -124,8 +126,8 @@ impl KoyoApp {
     }
 
     pub(crate) fn close_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai_open = false;
-        self.ai_settings_open = false;
+        self.ai.open = false;
+        self.ai.settings_open = false;
         self.root_focus.focus(window, cx);
         self.persist_state(cx);
         cx.notify();
@@ -133,28 +135,28 @@ impl KoyoApp {
 
     pub(crate) fn set_ai_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let width = width.clamp(MIN_AI_WIDTH, MAX_AI_WIDTH);
-        if (self.ai_width - width).abs() > 0.5 {
-            self.ai_width = width;
-            self.ai_resizing = true;
+        if (self.ai.width - width).abs() > 0.5 {
+            self.ai.width = width;
+            self.ai.resizing = true;
             cx.notify();
         }
     }
 
     pub(crate) fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ai_settings_open {
-            self.ai_settings_open = true;
+        if !self.ai.settings_open {
+            self.ai.settings_open = true;
             self.load_ai_config_input(window, cx);
         }
-        self.ai_config_input.update(cx, |input, cx| {
+        self.ai.config_input.update(cx, |input, cx| {
             input.focus(window, cx);
         });
         cx.notify();
     }
 
     pub(crate) fn cancel_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai_settings_open = false;
+        self.ai.settings_open = false;
         self.load_ai_config_input(window, cx);
-        self.ai_config_error = AiConfig::parse(&self.ai_config_json)
+        self.ai.config_error = AiConfig::parse(&self.ai.config_json)
             .err()
             .unwrap_or_default();
         self.focus_ai_input(window, cx);
@@ -162,72 +164,73 @@ impl KoyoApp {
     }
 
     pub(crate) fn save_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let json = self.ai_config_input.read(cx).value().to_string();
+        let json = self.ai.config_input.read(cx).value().to_string();
         match AiConfig::parse(&json) {
             Ok(config) => {
-                self.ai_config_json = json;
-                self.ai_config_error.clear();
-                self.ai_model = config.model;
-                self.ai_settings_open = false;
+                self.ai.config_json = json;
+                self.ai.config_error.clear();
+                self.ai.model = config.model;
+                self.ai.settings_open = false;
                 self.persist_state(cx);
                 self.focus_ai_input(window, cx);
             }
-            Err(error) => self.ai_config_error = error,
+            Err(error) => self.ai.config_error = error,
         }
         cx.notify();
     }
 
     pub(crate) fn new_ai_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ai_pending {
+        if self.ai.pending {
             return;
         }
         if self.ai_messages().is_empty() {
             self.focus_ai_input(window, cx);
             return;
         }
-        if self.ai_threads.len() >= AI_THREAD_LIMIT {
-            self.status =
+        if self.ai.threads.len() >= AI_THREAD_LIMIT {
+            self.workspace.status =
                 format!("Chat thread limit ({AI_THREAD_LIMIT}) reached. Delete a thread first.");
             cx.notify();
             return;
         }
-        let id = self.next_ai_thread_id;
-        self.next_ai_thread_id = self.next_ai_thread_id.wrapping_add(1).max(1);
-        self.ai_threads.push(AiThread::new(id));
-        self.ai_active_thread = id;
-        self.ai_error.clear();
-        self.ai_settings_open = false;
-        self.ai_scroll.scroll_to_bottom();
+        let id = self.ai.next_thread_id;
+        self.ai.next_thread_id = self.ai.next_thread_id.wrapping_add(1).max(1);
+        self.ai.threads.push(AiThread::new(id));
+        self.ai.active_thread = id;
+        self.ai.error.clear();
+        self.ai.settings_open = false;
+        self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         self.focus_ai_input(window, cx);
         cx.notify();
     }
 
     pub(crate) fn switch_ai_thread(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.ai_pending || self.ai_threads.len() < 2 {
+        if self.ai.pending || self.ai.threads.len() < 2 {
             return;
         }
         let Some(index) = self
-            .ai_threads
+            .ai
+            .threads
             .iter()
-            .position(|thread| thread.id == self.ai_active_thread)
+            .position(|thread| thread.id == self.ai.active_thread)
         else {
             return;
         };
-        let next = (index as isize + delta).rem_euclid(self.ai_threads.len() as isize) as usize;
+        let next = (index as isize + delta).rem_euclid(self.ai.threads.len() as isize) as usize;
         if next == index {
             return;
         }
-        self.ai_active_thread = self.ai_threads[next].id;
-        self.ai_error.clear();
-        self.ai_settings_open = false;
-        self.ai_scroll.scroll_to_bottom();
+        self.ai.active_thread = self.ai.threads[next].id;
+        self.ai.error.clear();
+        self.ai.settings_open = false;
+        self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn request_delete_ai_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ai_pending || self.ai_threads.len() <= 1 {
+        if self.ai.pending || self.ai.threads.len() <= 1 {
             return;
         }
         self.confirm(
@@ -240,47 +243,48 @@ impl KoyoApp {
     }
 
     fn delete_ai_thread(&mut self, cx: &mut Context<Self>) {
-        if self.ai_pending || self.ai_threads.len() <= 1 {
+        if self.ai.pending || self.ai.threads.len() <= 1 {
             return;
         }
         let Some(index) = self
-            .ai_threads
+            .ai
+            .threads
             .iter()
-            .position(|thread| thread.id == self.ai_active_thread)
+            .position(|thread| thread.id == self.ai.active_thread)
         else {
             return;
         };
-        self.ai_threads.remove(index);
-        let next = index.min(self.ai_threads.len() - 1);
-        self.ai_active_thread = self.ai_threads[next].id;
-        self.ai_error.clear();
-        self.ai_scroll.scroll_to_bottom();
+        self.ai.threads.remove(index);
+        let next = index.min(self.ai.threads.len() - 1);
+        self.ai.active_thread = self.ai.threads[next].id;
+        self.ai.error.clear();
+        self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn compact_ai_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ai_pending || self.ai_messages().is_empty() {
+        if self.ai.pending || self.ai_messages().is_empty() {
             return;
         }
-        let config = match AiConfig::parse(&self.ai_config_json) {
+        let config = match AiConfig::parse(&self.ai.config_json) {
             Ok(config) => config,
             Err(error) => {
-                self.ai_config_error = error.clone();
-                self.ai_error = error;
-                self.ai_settings_open = true;
+                self.ai.config_error = error.clone();
+                self.ai.error = error;
+                self.ai.settings_open = true;
                 self.load_ai_config_input(window, cx);
                 cx.notify();
                 return;
             }
         };
 
-        self.ai_generation = self.ai_generation.wrapping_add(1);
-        let generation = self.ai_generation;
-        self.ai_pending = true;
-        self.ai_compacting = true;
-        self.ai_error.clear();
-        self.ai_config_error.clear();
+        self.ai.generation = self.ai.generation.wrapping_add(1);
+        let generation = self.ai.generation;
+        self.ai.pending = true;
+        self.ai.compacting = true;
+        self.ai.error.clear();
+        self.ai.config_error.clear();
         cx.notify();
 
         let messages = transcript_snapshot(self.ai_messages())
@@ -291,13 +295,13 @@ impl KoyoApp {
         let task = self.runtime.spawn(async move {
             let _ = result_tx.send(ai::compact(&config, &messages).await);
         });
-        self.ai_task = Some(task);
+        self.ai.task = Some(task);
         cx.spawn(async move |this, cx| {
             let result = result_rx
                 .await
                 .unwrap_or_else(|_| Err("AI compaction was stopped.".to_string()));
             let _ = this.update(cx, |this, cx| {
-                if this.ai_generation == generation {
+                if this.ai.generation == generation {
                     this.finish_ai_compact(result, cx);
                 }
             });
@@ -306,48 +310,48 @@ impl KoyoApp {
     }
 
     pub(crate) fn stop_ai(&mut self, cx: &mut Context<Self>) {
-        if !self.ai_pending {
+        if !self.ai.pending {
             return;
         }
-        self.ai_generation = self.ai_generation.wrapping_add(1);
-        if let Some(task) = self.ai_task.take() {
+        self.ai.generation = self.ai.generation.wrapping_add(1);
+        if let Some(task) = self.ai.task.take() {
             task.abort();
         }
-        let compacting = self.ai_compacting;
-        self.ai_pending = false;
-        self.ai_compacting = false;
+        let compacting = self.ai.compacting;
+        self.ai.pending = false;
+        self.ai.compacting = false;
         if !compacting && let Some(thread) = self.active_ai_thread_mut() {
             discard_empty_assistant(&mut thread.messages);
             trim_thread_messages(&mut thread.messages);
         }
-        self.ai_error.clear();
-        self.status = "AI response stopped.".into();
-        self.ai_scroll.scroll_to_bottom();
+        self.ai.error.clear();
+        self.workspace.status = "AI response stopped.".into();
+        self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn send_ai_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ai_pending {
+        if self.ai.pending {
             return;
         }
-        let prompt = self.ai_input.read(cx).value().trim().to_string();
+        let prompt = self.ai.input.read(cx).value().trim().to_string();
         if prompt.is_empty() {
             return;
         }
-        let config = match AiConfig::parse(&self.ai_config_json) {
+        let config = match AiConfig::parse(&self.ai.config_json) {
             Ok(config) => config,
             Err(error) => {
-                self.ai_config_error = error.clone();
-                self.ai_error = error;
-                self.ai_settings_open = true;
+                self.ai.config_error = error.clone();
+                self.ai.error = error;
+                self.ai.settings_open = true;
                 self.load_ai_config_input(window, cx);
                 cx.notify();
                 return;
             }
         };
 
-        self.ai_input.update(cx, |input, cx| {
+        self.ai.input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
         if let Some(thread) = self.active_ai_thread_mut() {
@@ -357,13 +361,13 @@ impl KoyoApp {
             thread.messages.push(AiMessage::user(prompt));
             thread.messages.push(AiMessage::assistant(""));
         }
-        self.ai_generation = self.ai_generation.wrapping_add(1);
-        let generation = self.ai_generation;
-        self.ai_pending = true;
-        self.ai_compacting = false;
-        self.ai_config_error.clear();
-        self.ai_error.clear();
-        self.ai_scroll.scroll_to_bottom();
+        self.ai.generation = self.ai.generation.wrapping_add(1);
+        let generation = self.ai.generation;
+        self.ai.pending = true;
+        self.ai.compacting = false;
+        self.ai.config_error.clear();
+        self.ai.error.clear();
+        self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
 
@@ -378,7 +382,7 @@ impl KoyoApp {
         let task = self
             .runtime
             .spawn(async move { ai::stream(&config, &messages, sender).await });
-        self.ai_task = Some(task);
+        self.ai.task = Some(task);
         cx.spawn(async move |this, cx| {
             let mut terminal = false;
             let mut pending_text = String::new();
@@ -406,7 +410,7 @@ impl KoyoApp {
                     let text = std::mem::take(&mut pending_text);
                     last_draw = Instant::now();
                     let _ = this.update(cx, |this, cx| {
-                        if this.ai_generation == generation {
+                        if this.ai.generation == generation {
                             this.append_ai_delta(text, cx);
                         }
                     });
@@ -420,7 +424,7 @@ impl KoyoApp {
                 if !pending_text.is_empty() {
                     let text = std::mem::take(&mut pending_text);
                     let _ = this.update(cx, |this, cx| {
-                        if this.ai_generation == generation {
+                        if this.ai.generation == generation {
                             this.append_ai_delta(text, cx);
                         }
                     });
@@ -430,7 +434,7 @@ impl KoyoApp {
                     AiStreamEvent::Done => {
                         terminal = true;
                         let _ = this.update(cx, |this, cx| {
-                            if this.ai_generation == generation {
+                            if this.ai.generation == generation {
                                 this.finish_ai_stream(None, cx);
                             }
                         });
@@ -439,7 +443,7 @@ impl KoyoApp {
                     AiStreamEvent::Error(error) => {
                         terminal = true;
                         let _ = this.update(cx, |this, cx| {
-                            if this.ai_generation == generation {
+                            if this.ai.generation == generation {
                                 this.finish_ai_stream(Some(error), cx);
                             }
                         });
@@ -450,13 +454,13 @@ impl KoyoApp {
             if !terminal {
                 if !pending_text.is_empty() {
                     let _ = this.update(cx, |this, cx| {
-                        if this.ai_generation == generation {
+                        if this.ai.generation == generation {
                             this.append_ai_delta(pending_text, cx);
                         }
                     });
                 }
                 let _ = this.update(cx, |this, cx| {
-                    if this.ai_generation == generation {
+                    if this.ai.generation == generation {
                         this.finish_ai_stream(
                             Some("AI stream ended unexpectedly.".to_string()),
                             cx,
@@ -469,50 +473,51 @@ impl KoyoApp {
     }
 
     fn append_ai_delta(&mut self, text: String, cx: &mut Context<Self>) {
-        let follow = ai_scroll_near_bottom(&self.ai_scroll);
+        let follow = ai_scroll_near_bottom(&self.ai.scroll);
         if let Some(thread) = self.active_ai_thread_mut() {
             append_ai_delta(&mut thread.messages, &text);
         }
         if follow {
-            self.ai_scroll.scroll_to_bottom();
+            self.ai.scroll.scroll_to_bottom();
         }
         cx.notify();
     }
 
     fn finish_ai_stream(&mut self, error: Option<String>, cx: &mut Context<Self>) {
-        let follow = ai_scroll_near_bottom(&self.ai_scroll);
-        self.ai_task = None;
-        self.ai_pending = false;
-        self.ai_compacting = false;
+        let follow = ai_scroll_near_bottom(&self.ai.scroll);
+        self.ai.task = None;
+        self.ai.pending = false;
+        self.ai.compacting = false;
         if let Some(thread) = self.active_ai_thread_mut() {
             let reply = finish_reply(&mut thread.messages, error);
             trim_thread_messages(&mut thread.messages);
-            self.ai_error = reply;
+            self.ai.error = reply;
         }
         if follow {
-            self.ai_scroll.scroll_to_bottom();
+            self.ai.scroll.scroll_to_bottom();
         }
         self.persist_state(cx);
         cx.notify();
     }
 
     fn finish_ai_compact(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
-        self.ai_task = None;
-        self.ai_pending = false;
-        self.ai_compacting = false;
+        self.ai.task = None;
+        self.ai.pending = false;
+        self.ai.compacting = false;
         if let Some(thread) = self.active_ai_thread_mut() {
-            self.ai_error = apply_compact_result(&mut thread.messages, result);
+            self.ai.error = apply_compact_result(&mut thread.messages, result);
         }
-        if self.ai_error.is_empty() {
-            self.status = "AI context compacted.".into();
+        if self.ai.error.is_empty() {
+            self.workspace.status = "AI context compacted.".into();
         }
-        self.ai_scroll.scroll_to_bottom();
+        self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn ai_threads_snapshot(&self) -> Vec<AiThread> {
-        self.ai_threads
+        self.ai
+            .threads
             .iter()
             .map(|thread| AiThread {
                 id: thread.id,
@@ -523,14 +528,14 @@ impl KoyoApp {
     }
 
     fn load_ai_config_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let json = self.ai_config_json.clone();
-        self.ai_config_input.update(cx, |input, cx| {
+        let json = self.ai.config_json.clone();
+        self.ai.config_input.update(cx, |input, cx| {
             input.set_value(json, window, cx);
         });
     }
 
     fn focus_ai_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai_input.update(cx, |input, cx| {
+        self.ai.input.update(cx, |input, cx| {
             input.focus(window, cx);
         });
     }

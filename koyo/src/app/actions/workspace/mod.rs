@@ -111,99 +111,105 @@ impl KoyoApp {
         let mut app = Self {
             store,
             save_queue,
-            history: saved.history.clone(),
-            history_filter,
-            history_collapsed: saved.history_collapsed,
-            history_scroll: ScrollHandle::new(),
-            allow_close: false,
-            editor_persist_task: None,
-            inactive_since: None,
-            catalog_generations: HashMap::new(),
-            session_transactions: HashMap::new(),
             persistence_disabled: persistence_error.is_some(),
             manager: Arc::new(SessionManager::default()),
             runtime,
             profiles,
-            parked_connections: Vec::new(),
-            tabs: Vec::new(),
-            primary_tabs: Vec::new(),
-            secondary_tabs: Vec::new(),
-            primary_active: 0,
-            secondary_active: 0,
-            primary_tab_scroll: ScrollHandle::new(),
-            secondary_tab_scroll: ScrollHandle::new(),
-            explorer_filter,
-            profile_filter,
-            split: None,
-            split_ratio: saved.split_ratio.clamp(0.15, 0.85),
-            split_resizing: false,
-            focus: Pane::Primary,
             root_focus: cx.focus_handle(),
             window_handle: window.window_handle(),
-            sidebar_open: saved.sidebar_open,
-            sidebar_width: saved
-                .sidebar_width
-                .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
-            sidebar_resizing: false,
-            sidebar_tab: None,
-            ai_open: saved.ai_open,
-            ai_width: saved.ai_width.clamp(MIN_AI_WIDTH, MAX_AI_WIDTH),
-            ai_resizing: false,
-            ai_settings_open: false,
-            settings_open: false,
-            settings_focus: cx.focus_handle(),
-            theme_choice,
-            settings_section: SettingsSection::default(),
-            shortcuts: saved.shortcuts.clone(),
-            shortcut_capture: None,
-            shortcut_error: String::new(),
-            notifications: saved.notifications.clone(),
-            idle_pool_size: saved.idle_pool_size.min(MAX_IDLE_POOL_SIZE),
-            idle_pool_ttl_secs: saved
-                .idle_pool_ttl_secs
-                .clamp(MIN_IDLE_POOL_TTL_SECS, MAX_IDLE_POOL_TTL_SECS),
-            page_limit: saved.page_limit.clamp(MIN_PAGE_LIMIT, MAX_PAGE_LIMIT),
-            query_timeout_secs: saved
-                .query_timeout_secs
-                .clamp(MIN_QUERY_TIMEOUT_SECS, MAX_QUERY_TIMEOUT_SECS),
-            history_limit: saved
-                .history_limit
-                .clamp(MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT),
-            ai_config_json,
-            ai_model,
-            ai_config_error,
-            ai_threads,
-            ai_active_thread,
-            next_ai_thread_id,
-            ai_task: None,
-            ai_generation: 0,
-            ai_compacting: false,
-            ai_input,
-            ai_config_input,
-            ai_pending: false,
-            ai_error: String::new(),
-            ai_scroll: ScrollHandle::new(),
-            status,
-            dialog: None,
-            confirm_focus: cx.focus_handle(),
-            cell_edit: None,
-            confirm: None,
-            export: None,
-            quick_open: None,
-            next_tab_id: 1,
+            workspace: WorkspaceState {
+                parked_connections: Vec::new(),
+                tabs: Vec::new(),
+                primary_tabs: Vec::new(),
+                secondary_tabs: Vec::new(),
+                primary_active: 0,
+                secondary_active: 0,
+                primary_tab_scroll: ScrollHandle::new(),
+                secondary_tab_scroll: ScrollHandle::new(),
+                explorer_filter,
+                profile_filter,
+                split: None,
+                split_ratio: saved.split_ratio.clamp(0.15, 0.85),
+                split_resizing: false,
+                focus: Pane::Primary,
+                sidebar_open: saved.sidebar_open,
+                sidebar_width: saved
+                    .sidebar_width
+                    .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH),
+                sidebar_resizing: false,
+                sidebar_tab: None,
+                status,
+                dialog: None,
+                confirm_focus: cx.focus_handle(),
+                cell_edit: None,
+                confirm: None,
+                export: None,
+                quick_open: None,
+                next_tab_id: 1,
+                allow_close: false,
+                editor_persist_task: None,
+                inactive_since: None,
+                catalog_generations: HashMap::new(),
+                session_transactions: HashMap::new(),
+            },
+            settings: SettingsState {
+                open: false,
+                focus: cx.focus_handle(),
+                section: SettingsSection::default(),
+                theme_choice,
+                shortcuts: saved.shortcuts.clone(),
+                shortcut_capture: None,
+                shortcut_error: String::new(),
+                notifications: saved.notifications.clone(),
+                idle_pool_size: saved.idle_pool_size.min(MAX_IDLE_POOL_SIZE),
+                idle_pool_ttl_secs: saved
+                    .idle_pool_ttl_secs
+                    .clamp(MIN_IDLE_POOL_TTL_SECS, MAX_IDLE_POOL_TTL_SECS),
+                page_limit: saved.page_limit.clamp(MIN_PAGE_LIMIT, MAX_PAGE_LIMIT),
+                query_timeout_secs: saved
+                    .query_timeout_secs
+                    .clamp(MIN_QUERY_TIMEOUT_SECS, MAX_QUERY_TIMEOUT_SECS),
+                history_limit: saved
+                    .history_limit
+                    .clamp(MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT),
+                history: saved.history.clone(),
+                history_filter,
+                history_collapsed: saved.history_collapsed,
+                history_scroll: ScrollHandle::new(),
+            },
+            ai: AiState {
+                open: saved.ai_open,
+                width: saved.ai_width.clamp(MIN_AI_WIDTH, MAX_AI_WIDTH),
+                resizing: false,
+                settings_open: false,
+                config_json: ai_config_json,
+                model: ai_model,
+                config_error: ai_config_error,
+                threads: ai_threads,
+                active_thread: ai_active_thread,
+                next_thread_id: next_ai_thread_id,
+                task: None,
+                generation: 0,
+                compacting: false,
+                input: ai_input,
+                config_input: ai_config_input,
+                pending: false,
+                error: String::new(),
+                scroll: ScrollHandle::new(),
+            },
         };
-        trim_history(&mut app.history, app.history_limit);
+        trim_history(&mut app.settings.history, app.settings.history_limit);
         app.apply_shortcut_bindings(cx);
         cx.spawn(async move |this, cx| {
             while let Some(error) = save_error_rx.recv().await {
                 let _ = this.update(cx, |this, cx| {
-                    this.status = error;
+                    this.workspace.status = error;
                     cx.notify();
                 });
             }
         })
         .detach();
-        apply_theme(theme_choice, cx);
+        apply_theme(app.settings.theme_choice, cx);
         if let Some(error) = persistence_error {
             app.push_toast(
                 ToastCategory::Connections,
@@ -222,7 +228,7 @@ impl KoyoApp {
         window.on_window_should_close(cx, move |window, cx| {
             let mut allow = true;
             let _ = weak.update(cx, |app, cx| {
-                if app.allow_close {
+                if app.workspace.allow_close {
                     return;
                 }
                 app.persist_state_sync(cx);
@@ -233,11 +239,11 @@ impl KoyoApp {
             });
             allow
         });
-        cx.observe(&app.explorer_filter, |_, _, cx| cx.notify())
+        cx.observe(&app.workspace.explorer_filter, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&app.profile_filter, |_, _, cx| cx.notify())
+        cx.observe(&app.workspace.profile_filter, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&app.history_filter, |_, _, cx| cx.notify())
+        cx.observe(&app.settings.history_filter, |_, _, cx| cx.notify())
             .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             this.handle_window_activation(window.is_window_active(), cx);
@@ -247,24 +253,25 @@ impl KoyoApp {
     }
 
     pub(crate) fn workspace_shortcuts_blocked(&self) -> bool {
-        self.dialog.is_some()
-            || self.settings_open
-            || self.cell_edit.is_some()
-            || self.confirm.is_some()
-            || self.export.is_some()
-            || self.quick_open.is_some()
-            || self.ai_settings_open
+        self.workspace.dialog.is_some()
+            || self.settings.open
+            || self.workspace.cell_edit.is_some()
+            || self.workspace.confirm.is_some()
+            || self.workspace.export.is_some()
+            || self.workspace.quick_open.is_some()
+            || self.ai.settings_open
     }
 
     pub(crate) fn ensure_workspace_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.primary_tabs.is_empty() {
+        if !self.workspace.primary_tabs.is_empty() {
             return;
         }
         let parked = loop {
-            let Some(parked) = self.parked_connections.pop() else {
+            let Some(parked) = self.workspace.parked_connections.pop() else {
                 break None;
             };
-            if parked.parked_at.elapsed() > std::time::Duration::from_secs(self.idle_pool_ttl_secs)
+            if parked.parked_at.elapsed()
+                > std::time::Duration::from_secs(self.settings.idle_pool_ttl_secs)
             {
                 self.disconnect_session(parked.connection.session_id);
                 continue;
@@ -283,21 +290,21 @@ impl KoyoApp {
             tab.connecting = false;
         }
         let id = tab.id;
-        self.tabs.push(tab);
-        self.primary_tabs.push(id);
-        self.primary_active = id;
-        self.sidebar_tab = Some(id);
+        self.workspace.tabs.push(tab);
+        self.workspace.primary_tabs.push(id);
+        self.workspace.primary_active = id;
+        self.workspace.sidebar_tab = Some(id);
         if has_connection {
             self.load_tables(id, cx);
         }
     }
 
     pub(crate) fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
-        if self.split.is_some() {
+        if self.workspace.split.is_some() {
             let ratio = ratio.clamp(0.15, 0.85);
-            if (self.split_ratio - ratio).abs() > 0.001 {
-                self.split_ratio = ratio;
-                self.split_resizing = true;
+            if (self.workspace.split_ratio - ratio).abs() > 0.001 {
+                self.workspace.split_ratio = ratio;
+                self.workspace.split_resizing = true;
                 cx.notify();
             }
         }
@@ -305,31 +312,31 @@ impl KoyoApp {
 
     pub(crate) fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let width = width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
-        if (self.sidebar_width - width).abs() > 0.5 {
-            self.sidebar_width = width;
-            self.sidebar_resizing = true;
+        if (self.workspace.sidebar_width - width).abs() > 0.5 {
+            self.workspace.sidebar_width = width;
+            self.workspace.sidebar_resizing = true;
             cx.notify();
         }
     }
 
     pub(crate) fn set_theme(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
-        if self.theme_choice == choice {
+        if self.settings.theme_choice == choice {
             return;
         }
-        self.theme_choice = choice;
+        self.settings.theme_choice = choice;
         apply_theme(choice, cx);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn toggle_history(&mut self, cx: &mut Context<Self>) {
-        self.history_collapsed = !self.history_collapsed;
+        self.settings.history_collapsed = !self.settings.history_collapsed;
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_open = !self.sidebar_open;
+        self.workspace.sidebar_open = !self.workspace.sidebar_open;
         self.persist_state(cx);
         cx.notify();
     }
@@ -342,14 +349,14 @@ impl KoyoApp {
         description: impl Into<String>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        self.confirm = Some(ConfirmState {
+        self.workspace.confirm = Some(ConfirmState {
             title: title.into(),
             description: description.into(),
             action: std::rc::Rc::new(action),
             close_window: false,
             return_focus: window.focused(cx),
         });
-        self.confirm_focus.focus(window, cx);
+        self.workspace.confirm_focus.focus(window, cx);
         cx.notify();
     }
 
@@ -362,7 +369,7 @@ impl KoyoApp {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.confirm = Some(ConfirmState {
+        self.workspace.confirm = Some(ConfirmState {
             title: title.into(),
             description: description.into(),
             action: std::rc::Rc::new(action),
@@ -372,7 +379,7 @@ impl KoyoApp {
                 .map(|editor| editor.read(cx).focus_handle(cx).clone()),
         });
         let window_handle = self.window_handle;
-        let focus = self.confirm_focus.clone();
+        let focus = self.workspace.confirm_focus.clone();
         cx.defer(move |cx| {
             let _ = cx.update_window(window_handle, |_, window, cx| {
                 focus.focus(window, cx);
@@ -387,13 +394,13 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pending) = self.confirm.take() else {
+        let Some(pending) = self.workspace.confirm.take() else {
             return;
         };
         if pending.close_window {
             if confirmed {
                 self.persist_state_sync(cx);
-                self.allow_close = true;
+                self.workspace.allow_close = true;
                 window.remove_window();
             } else {
                 cx.notify();

@@ -57,7 +57,8 @@ pub(super) fn prune_scroll_handles(app: &KoyoApp) {
     RESULT_GRID_SCROLL_HANDLES.with(|handles| {
         let mut handles = handles.borrow_mut();
         handles.retain(|(tab_id, result_index), _| {
-            app.tabs
+            app.workspace
+                .tabs
                 .iter()
                 .find(|tab| tab.id == *tab_id)
                 .and_then(|tab| match &tab.body {
@@ -73,7 +74,8 @@ pub(super) fn prune_scroll_handles(app: &KoyoApp) {
     RESULT_JSON_SCROLL_HANDLES.with(|handles| {
         let mut handles = handles.borrow_mut();
         handles.retain(|(tab_id, result_index), _| {
-            app.tabs
+            app.workspace
+                .tabs
                 .iter()
                 .find(|tab| tab.id == *tab_id)
                 .and_then(|tab| match &tab.body {
@@ -94,7 +96,7 @@ pub(super) fn render(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let Some(tab) = app.tabs.get(index) else {
+    let Some(tab) = app.workspace.tabs.get(index) else {
         return div().into_any_element();
     };
     let TabBody::Query(query) = &tab.body else {

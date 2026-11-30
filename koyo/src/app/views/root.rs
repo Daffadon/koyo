@@ -32,14 +32,14 @@ impl Render for KoyoApp {
         widgets::prune_control_focus(self, window);
         self.apply_pending_starters(window, cx);
 
-        let main_view = if self.settings_open {
+        let main_view = if self.settings.open {
             MainView::Settings
         } else {
             MainView::Workspace
         };
 
-        let palette = palette(self.theme_choice, cx);
-        let aurora = (self.theme_choice == ThemeChoice::Kimi).then(|| {
+        let palette = palette(self.settings.theme_choice, cx);
+        let aurora = (self.settings.theme_choice == ThemeChoice::Kimi).then(|| {
             div()
                 .absolute()
                 .inset_0()
@@ -53,20 +53,20 @@ impl Render for KoyoApp {
         });
         let show_custom_titlebar = !cfg!(target_os = "linux")
             || matches!(window.window_decorations(), Decorations::Client { .. });
-        let dialog = if let Some(dialog) = self.dialog.as_ref() {
+        let dialog = if let Some(dialog) = self.workspace.dialog.as_ref() {
             Some(connection::render_dialog(self, dialog, &palette, cx))
         } else {
             None
         };
-        let cell_edit = if let Some(edit) = self.cell_edit.as_ref() {
+        let cell_edit = if let Some(edit) = self.workspace.cell_edit.as_ref() {
             Some(widgets::render_cell_editor(edit, &palette, cx))
         } else {
             None
         };
-        let confirm = if let Some(pending) = self.confirm.as_ref() {
+        let confirm = if let Some(pending) = self.workspace.confirm.as_ref() {
             Some(widgets::render_confirm(
                 pending,
-                &self.confirm_focus,
+                &self.workspace.confirm_focus,
                 &palette,
                 cx,
             ))
@@ -74,14 +74,16 @@ impl Render for KoyoApp {
             None
         };
         let export = self
+            .workspace
             .export
             .as_ref()
             .map(|dialog| super::export::render_export(dialog, &palette, cx));
         let quick_open = self
+            .workspace
             .quick_open
             .as_ref()
             .map(|_| widgets::render_quick_open(self, &palette, cx));
-        let ai = (self.ai_open && main_view == MainView::Workspace).then(|| {
+        let ai = (self.ai.open && main_view == MainView::Workspace).then(|| {
             let divider = div()
                 .id("ai-divider")
                 .w(px(AI_DIVIDER_WIDTH))
@@ -95,7 +97,7 @@ impl Render for KoyoApp {
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.ai_resizing = true;
+                        this.ai.resizing = true;
                         let window_width = f32::from(window.viewport_size().width);
                         this.set_ai_width(
                             window_width - f32::from(event.position.x) - AI_DIVIDER_WIDTH / 2.0,
@@ -105,7 +107,7 @@ impl Render for KoyoApp {
                 )
                 .child(div().w(px(1.0)).h_full().bg(palette.comet_border_vertical))
                 .into_any_element();
-            let panel = super::ai::render(self, &palette, self.ai_width, cx);
+            let panel = super::ai::render(self, &palette, self.ai.width, cx);
             (divider, panel)
         });
 
@@ -187,7 +189,7 @@ impl Render for KoyoApp {
                 let page = div().flex().flex_1().min_h(px(0.0));
                 let content = match main_view {
                     MainView::Workspace => page
-                        .when(self.sidebar_open, |this| {
+                        .when(self.workspace.sidebar_open, |this| {
                             this.child(self.render_sidebar(&palette, !show_custom_titlebar, cx))
                                 .child(
                                     div()
@@ -203,7 +205,7 @@ impl Render for KoyoApp {
                                             MouseButton::Left,
                                             cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                                 cx.stop_propagation();
-                                                this.sidebar_resizing = true;
+                                                this.workspace.sidebar_resizing = true;
                                                 this.set_sidebar_width(
                                                     f32::from(event.position.x)
                                                         - SIDEBAR_DIVIDER_WIDTH / 2.0,
@@ -230,20 +232,22 @@ impl Render for KoyoApp {
                 content
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         if !event.dragging()
-                            && (this.ai_resizing || this.sidebar_resizing || this.split_resizing)
+                            && (this.ai.resizing
+                                || this.workspace.sidebar_resizing
+                                || this.workspace.split_resizing)
                         {
-                            this.ai_resizing = false;
-                            this.sidebar_resizing = false;
-                            this.split_resizing = false;
+                            this.ai.resizing = false;
+                            this.workspace.sidebar_resizing = false;
+                            this.workspace.split_resizing = false;
                             this.persist_state(cx);
                             return;
                         }
-                        if this.sidebar_resizing {
+                        if this.workspace.sidebar_resizing {
                             this.set_sidebar_width(
                                 f32::from(event.position.x) - SIDEBAR_DIVIDER_WIDTH / 2.0,
                                 cx,
                             );
-                        } else if this.ai_resizing {
+                        } else if this.ai.resizing {
                             let window_width = f32::from(window.viewport_size().width);
                             this.set_ai_width(
                                 window_width - f32::from(event.position.x) - AI_DIVIDER_WIDTH / 2.0,
@@ -254,10 +258,13 @@ impl Render for KoyoApp {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if this.ai_resizing || this.sidebar_resizing || this.split_resizing {
-                                this.ai_resizing = false;
-                                this.sidebar_resizing = false;
-                                this.split_resizing = false;
+                            if this.ai.resizing
+                                || this.workspace.sidebar_resizing
+                                || this.workspace.split_resizing
+                            {
+                                this.ai.resizing = false;
+                                this.workspace.sidebar_resizing = false;
+                                this.workspace.split_resizing = false;
                                 this.persist_state(cx);
                             }
                         }),

@@ -87,9 +87,12 @@ impl KoyoApp {
         let target_tab = target
             .and_then(|id| self.tab_index(id))
             .map(|index| ConnectTargetTab {
-                id: self.tabs[index].id,
-                profile_id: self.tabs[index].profile.as_ref().map(|profile| profile.id),
-                connected: self.tabs[index].connection.is_some(),
+                id: self.workspace.tabs[index].id,
+                profile_id: self.workspace.tabs[index]
+                    .profile
+                    .as_ref()
+                    .map(|profile| profile.id),
+                connected: self.workspace.tabs[index].connection.is_some(),
             });
         plan_connect_target(profile.id, target, target_tab, from_dialog)
     }
@@ -108,7 +111,7 @@ impl KoyoApp {
             .find(|profile| profile.id == profile_id)
             .cloned()
         else {
-            if let Some(dialog) = self.dialog.as_mut() {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = "Connection profile no longer exists.".into();
             }
@@ -126,14 +129,14 @@ impl KoyoApp {
             ConnectTab::Existing(id) => id,
             ConnectTab::New => {
                 let tab = self.make_query_tab(Some(profile.clone()), window, cx);
-                self.add_tab(tab, self.focus)
+                self.add_tab(tab, self.workspace.focus)
             }
         };
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.tabs[index].connecting {
-            if let Some(dialog) = self.dialog.as_mut() {
+        if self.workspace.tabs[index].connecting {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = "This tab is already connecting. Wait for it to finish.".into();
             }
@@ -141,29 +144,29 @@ impl KoyoApp {
             return;
         }
 
-        if self.tabs[index].connection.is_none()
+        if self.workspace.tabs[index].connection.is_none()
             && let Some((connection, catalog)) = self.connection_for_profile(&profile)
         {
-            let previous_profile = self.tabs[index].profile.clone();
+            let previous_profile = self.workspace.tabs[index].profile.clone();
             let run_pending = matches!(
-                &self.tabs[index].body,
+                &self.workspace.tabs[index].body,
                 TabBody::Query(query) if query.pending_run
             );
             let empty_catalog = catalog.tables.is_empty();
             self.attach_connection_to_tab(tab_id, connection.clone(), catalog, cx);
             if let Some(index) = self.tab_index(tab_id) {
-                if matches!(self.tabs[index].body, TabBody::Query(_)) {
-                    self.tabs[index].title = query_tab_title(Some(&connection.profile));
+                if matches!(self.workspace.tabs[index].body, TabBody::Query(_)) {
+                    self.workspace.tabs[index].title = query_tab_title(Some(&connection.profile));
                 }
                 if previous_profile.is_none() {
-                    self.tabs[index].pending_starter =
+                    self.workspace.tabs[index].pending_starter =
                         Some(starter_sql(connection.profile.engine).into());
                 }
-                if let TabBody::Query(query) = &mut self.tabs[index].body {
+                if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
                     query.pending_run = false;
                 }
             }
-            let catalog_loading = self.tabs.iter().any(|tab| {
+            let catalog_loading = self.workspace.tabs.iter().any(|tab| {
                 tab.catalog_loading
                     && tab
                         .connection
@@ -176,7 +179,7 @@ impl KoyoApp {
                 self.ensure_table_page(tab_id, cx);
             }
             if adopt_sidebar {
-                self.sidebar_tab = Some(tab_id);
+                self.workspace.sidebar_tab = Some(tab_id);
             }
             let attached = self.attach_profile_session(profile.id, tab_id, cx);
             let message = if attached == 0 {
@@ -189,7 +192,7 @@ impl KoyoApp {
                     if attached == 1 { "tab" } else { "tabs" }
                 )
             };
-            self.status = format!("Connected to {}.", connection.profile.name);
+            self.workspace.status = format!("Connected to {}.", connection.profile.name);
             self.push_toast(
                 ToastCategory::Connections,
                 profile.id.to_string(),
@@ -200,7 +203,7 @@ impl KoyoApp {
                 self.run_query(tab_id, cx);
             }
             if from_dialog {
-                self.dialog = None;
+                self.workspace.dialog = None;
             }
             self.persist_state(cx);
             cx.notify();
@@ -208,16 +211,16 @@ impl KoyoApp {
         }
 
         if self.profile_is_connecting(&profile) {
-            self.tabs[index].profile = Some(profile.clone());
-            self.tabs[index].connecting = false;
-            if let TabBody::Query(query) = &mut self.tabs[index].body {
+            self.workspace.tabs[index].profile = Some(profile.clone());
+            self.workspace.tabs[index].connecting = false;
+            if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
                 query.pending_run = false;
                 query.definition_kind = None;
             }
-            self.tabs[index].notice =
+            self.workspace.tabs[index].notice =
                 "Waiting for the connection to finish. Run the query again when connected.".into();
-            self.status = "Waiting for the connection to finish.".into();
-            if from_dialog && let Some(dialog) = self.dialog.as_mut() {
+            self.workspace.status = "Waiting for the connection to finish.".into();
+            if from_dialog && let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error =
                     "A connection for this profile is already starting. This tab will join it."
@@ -227,19 +230,19 @@ impl KoyoApp {
             return;
         }
 
-        let previous_profile = self.tabs[index].profile.clone();
+        let previous_profile = self.workspace.tabs[index].profile.clone();
         let attempt_id = Uuid::new_v4();
         // Record the target profile before spawning so concurrent connects to
         // the same profile from blank tabs deduplicate through profile_is_connecting.
-        self.tabs[index].profile = Some(profile.clone());
-        self.tabs[index].connecting = true;
-        self.tabs[index].connection_attempt = Some(attempt_id);
-        self.tabs[index].notice = if self.tabs[index].connection.is_some() {
+        self.workspace.tabs[index].profile = Some(profile.clone());
+        self.workspace.tabs[index].connecting = true;
+        self.workspace.tabs[index].connection_attempt = Some(attempt_id);
+        self.workspace.tabs[index].notice = if self.workspace.tabs[index].connection.is_some() {
             "Switching connection...".to_string()
         } else {
             "Connecting...".to_string()
         };
-        if let Some(dialog) = self.dialog.as_mut() {
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = true;
             dialog.attempt_tab = Some(tab_id);
             dialog.error.clear();
@@ -276,7 +279,7 @@ impl KoyoApp {
                 };
                 // A cancelled attempt may finish after the user has started a
                 // new one. Never let its result or error touch the new state.
-                if this.tabs[index].connection_attempt != Some(attempt_id) {
+                if this.workspace.tabs[index].connection_attempt != Some(attempt_id) {
                     if let Ok(info) = &result {
                         this.disconnect_session(info.session_id);
                     }
@@ -290,11 +293,11 @@ impl KoyoApp {
                             info.profile.engine,
                             info.session_id
                         );
-                        if !this.tabs[index].connecting {
+                        if !this.workspace.tabs[index].connecting {
                             this.disconnect_session(info.session_id);
                             return;
                         }
-                        let previous_connection = this.tabs[index].connection.replace(info.clone());
+                        let previous_connection = this.workspace.tabs[index].connection.replace(info.clone());
                         if let Some(previous) = previous_connection {
                             if previous.session_id != info.session_id {
                                 this.disconnect_session_if_unused(
@@ -306,35 +309,34 @@ impl KoyoApp {
                         let preserve_staged = previous_profile
                             .as_ref()
                             .is_some_and(|profile| same_connection_target(profile, &info.profile));
-                        let had_staged = this.tabs[index]
+                        let had_staged = this.workspace.tabs[index]
                             .body
                             .table()
                             .is_some_and(|table| !table.staged.is_empty());
-                        this.tabs[index].profile = Some(info.profile.clone());
-                        this.tabs[index].connecting = false;
-                        this.tabs[index].connection_attempt = None;
-                        this.tabs[index].notice.clear();
-                        if matches!(this.tabs[index].body, TabBody::Query(_)) {
-                            this.tabs[index].title = query_tab_title(Some(&info.profile));
+                        this.workspace.tabs[index].profile = Some(info.profile.clone());
+                        this.workspace.tabs[index].connecting = false;
+                        this.workspace.tabs[index].connection_attempt = None;
+                        this.workspace.tabs[index].notice.clear();
+                        if matches!(this.workspace.tabs[index].body, TabBody::Query(_)) {
+                            this.workspace.tabs[index].title = query_tab_title(Some(&info.profile));
                         }
                         let engine = info.profile.engine;
-                        if this
-                            .cell_edit
+                        if this.workspace.cell_edit
                             .as_ref()
                             .is_some_and(|edit| edit.tab_id == tab_id)
                         {
-                            this.cell_edit = None;
+                            this.workspace.cell_edit = None;
                         }
                         if previous_profile.is_none() {
-                            this.tabs[index].pending_starter = Some(starter_sql(engine).into());
+                            this.workspace.tabs[index].pending_starter = Some(starter_sql(engine).into());
                         }
-                        this.status = format!("Connected to {}.", info.profile.name);
+                        this.workspace.status = format!("Connected to {}.", info.profile.name);
                         if adopt_sidebar {
-                            this.sidebar_tab = Some(tab_id);
+                            this.workspace.sidebar_tab = Some(tab_id);
                         }
                         this.load_tables(tab_id, cx);
                         let mut run_pending = false;
-                        match &mut this.tabs[index].body {
+                        match &mut this.workspace.tabs[index].body {
                             TabBody::Query(query) => {
                                 query.completion.borrow_mut().clear();
                                 query.cached_json_result.borrow_mut().take();
@@ -372,7 +374,7 @@ impl KoyoApp {
                             }
                         }
                         if had_staged {
-                            this.tabs[index].notice = if preserve_staged {
+                            this.workspace.tabs[index].notice = if preserve_staged {
                                 "Reconnected. Staged edits kept; review before applying.".into()
                             } else {
                                 "Reconnected. Staged edits discarded because the connection target changed."
@@ -404,18 +406,16 @@ impl KoyoApp {
                             this.run_query(tab_id, cx);
                         }
                         if from_dialog
-                            && this
-                                .dialog
+                            && this.workspace.dialog
                                 .as_ref()
                                 .is_some_and(|dialog| dialog.attempt_tab == Some(tab_id))
                         {
-                            this.dialog = None;
+                            this.workspace.dialog = None;
                         }
                     }
                     Err(error) => {
                         log::error!("connection to profile {profile_id} failed: {error}");
-                        let waiting = this
-                            .tabs
+                        let waiting = this.workspace.tabs
                             .iter()
                             .filter(|tab| {
                                 tab.connection.is_none()
@@ -434,43 +434,42 @@ impl KoyoApp {
                             let Some(waiting_index) = this.tab_index(waiting_id) else {
                                 continue;
                             };
-                            this.tabs[waiting_index].connecting = false;
-                            this.tabs[waiting_index].connection_attempt = None;
-                            this.tabs[waiting_index].notice = error.clone();
-                            if let TabBody::Query(query) = &mut this.tabs[waiting_index].body {
+                            this.workspace.tabs[waiting_index].connecting = false;
+                            this.workspace.tabs[waiting_index].connection_attempt = None;
+                            this.workspace.tabs[waiting_index].notice = error.clone();
+                            if let TabBody::Query(query) = &mut this.workspace.tabs[waiting_index].body {
                                 query.pending_run = false;
                                 query.definition_kind = None;
                             }
                         }
                         if let Some(index) = this.tab_index(tab_id) {
-                            this.tabs[index].connecting = false;
-                            this.tabs[index].connection_attempt = None;
-                            this.tabs[index].notice = error.clone();
-                            if this.tabs[index].connection.is_none()
-                                && this.tabs[index]
+                            this.workspace.tabs[index].connecting = false;
+                            this.workspace.tabs[index].connection_attempt = None;
+                            this.workspace.tabs[index].notice = error.clone();
+                            if this.workspace.tabs[index].connection.is_none()
+                                && this.workspace.tabs[index]
                                     .profile
                                     .as_ref()
                                     .is_some_and(|current| current.id == profile_id)
                             {
-                                this.tabs[index].profile = previous_profile;
+                                this.workspace.tabs[index].profile = previous_profile;
                             }
-                            if let TabBody::Query(query) = &mut this.tabs[index].body {
+                            if let TabBody::Query(query) = &mut this.workspace.tabs[index].body {
                                 query.pending_run = false;
                                 query.definition_kind = None;
                             }
                         }
-                        if this
-                            .dialog
+                        if this.workspace.dialog
                             .as_ref()
                             .is_some_and(|dialog| dialog.attempt_tab == Some(tab_id))
-                            && let Some(dialog) = this.dialog.as_mut()
+                            && let Some(dialog) = this.workspace.dialog.as_mut()
                         {
                             dialog.busy = false;
                             dialog.attempt_tab = None;
                             dialog.attempt_abort = None;
                             dialog.error = error.clone();
                         }
-                        this.status = error.clone();
+                        this.workspace.status = error.clone();
                         if !from_dialog {
                             this.push_toast(
                                 ToastCategory::Connections,
@@ -488,7 +487,7 @@ impl KoyoApp {
                 cx.notify();
             },
         );
-        if let Some(dialog) = self.dialog.as_mut()
+        if let Some(dialog) = self.workspace.dialog.as_mut()
             && dialog.attempt_tab == Some(tab_id)
         {
             dialog.attempt_abort = Some(attempt_abort);
@@ -499,10 +498,10 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.tabs[index].notice.is_empty() {
+        if self.workspace.tabs[index].notice.is_empty() {
             return;
         }
-        self.tabs[index].notice.clear();
+        self.workspace.tabs[index].notice.clear();
         cx.notify();
     }
 
@@ -516,6 +515,7 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         let open_tab = self
+            .workspace
             .tabs
             .iter()
             .find(|tab| {
@@ -524,7 +524,7 @@ impl KoyoApp {
                     .is_some_and(|connection| connection.profile.id == profile_id)
             })
             .or_else(|| {
-                self.tabs.iter().find(|tab| {
+                self.workspace.tabs.iter().find(|tab| {
                     tab.profile
                         .as_ref()
                         .is_some_and(|profile| profile.id == profile_id)
@@ -534,8 +534,8 @@ impl KoyoApp {
         if let Some(tab_id) = open_tab {
             // The row and the visible editor should name the same connection:
             // select the explorer owner, then bring its tab forward.
-            self.sidebar_tab = Some(tab_id);
-            let pane = if self.primary_tabs.contains(&tab_id) {
+            self.workspace.sidebar_tab = Some(tab_id);
+            let pane = if self.workspace.primary_tabs.contains(&tab_id) {
                 Pane::Primary
             } else {
                 Pane::Secondary
@@ -549,11 +549,12 @@ impl KoyoApp {
         }
 
         if let Some(index) = self
+            .workspace
             .parked_connections
             .iter()
             .position(|parked| parked.profile.id == profile_id)
         {
-            let parked = self.parked_connections.remove(index);
+            let parked = self.workspace.parked_connections.remove(index);
             let catalog = parked.catalog;
             let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
             tab.connection = Some(parked.connection);
@@ -565,8 +566,8 @@ impl KoyoApp {
                     &catalog.columns,
                 );
             }
-            let tab_id = self.add_tab(tab, self.focus);
-            self.sidebar_tab = Some(tab_id);
+            let tab_id = self.add_tab(tab, self.workspace.focus);
+            self.workspace.sidebar_tab = Some(tab_id);
             self.load_tables(tab_id, cx);
             self.persist_state(cx);
             cx.notify();
@@ -582,8 +583,8 @@ impl KoyoApp {
             return;
         };
         let tab = self.make_query_tab(Some(profile), window, cx);
-        let tab_id = self.add_tab(tab, self.focus);
-        self.sidebar_tab = Some(tab_id);
+        let tab_id = self.add_tab(tab, self.workspace.focus);
+        self.workspace.sidebar_tab = Some(tab_id);
         self.connect_profile(profile_id, Some(tab_id), false, window, cx);
         self.persist_state(cx);
         cx.notify();
@@ -591,6 +592,7 @@ impl KoyoApp {
 
     pub(crate) fn close_tabs_for_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ids = self
+            .workspace
             .tabs
             .iter()
             .filter(|tab| {
@@ -606,12 +608,14 @@ impl KoyoApp {
             self.close_tab_now(tab_id, cx);
         }
         let sessions = self
+            .workspace
             .parked_connections
             .iter()
             .filter(|parked| parked.profile.id == id)
             .map(|parked| parked.connection.session_id)
             .collect::<Vec<_>>();
-        self.parked_connections
+        self.workspace
+            .parked_connections
             .retain(|parked| parked.profile.id != id);
         for session_id in sessions {
             self.disconnect_session(session_id);

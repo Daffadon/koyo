@@ -57,13 +57,13 @@ impl KoyoApp {
     ) {
         let engine = target_tab
             .and_then(|id| self.tab_index(id))
-            .and_then(|index| self.tabs[index].profile.as_ref())
+            .and_then(|index| self.workspace.tabs[index].profile.as_ref())
             .map(|profile| profile.engine)
             .unwrap_or(Engine::Postgres);
         let dialog = ConnectionDialog::new(target_tab, engine, window, cx);
         let focus = dialog.name.read(cx).focus_handle(cx);
-        self.dialog = Some(dialog);
-        self.profile_filter.update(cx, |input, cx| {
+        self.workspace.dialog = Some(dialog);
+        self.workspace.profile_filter.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
         focus.focus(window, cx);
@@ -71,7 +71,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn close_connection_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.dialog.take() else {
+        let Some(dialog) = self.workspace.dialog.take() else {
             return;
         };
         if dialog.busy {
@@ -84,15 +84,15 @@ impl KoyoApp {
             if let Some(tab_id) = dialog.attempt_tab.or(dialog.target_tab)
                 && let Some(index) = self.tab_index(tab_id)
             {
-                self.tabs[index].connecting = false;
-                self.tabs[index].connection_attempt = None;
-                self.tabs[index].notice = "Connection cancelled.".into();
-                if let TabBody::Query(query) = &mut self.tabs[index].body {
+                self.workspace.tabs[index].connecting = false;
+                self.workspace.tabs[index].connection_attempt = None;
+                self.workspace.tabs[index].notice = "Connection cancelled.".into();
+                if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
                     query.pending_run = false;
                     query.definition_kind = None;
                 }
             }
-            self.status = "Connection cancelled.".into();
+            self.workspace.status = "Connection cancelled.".into();
         }
         self.root_focus.focus(window, cx);
         cx.notify();
@@ -104,7 +104,7 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dialog) = self.dialog.as_mut() else {
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
             return;
         };
         if dialog.engine == engine {
@@ -132,7 +132,7 @@ impl KoyoApp {
         else {
             return;
         };
-        let Some(dialog) = self.dialog.as_mut() else {
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
             return;
         };
         dialog.engine = profile.engine;
@@ -150,7 +150,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn browse_sqlite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_none() {
+        if self.workspace.dialog.is_none() {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
@@ -160,7 +160,7 @@ impl KoyoApp {
             return;
         };
         let path = path.display().to_string();
-        let Some(dialog) = self.dialog.as_mut() else {
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
             return;
         };
         dialog.sqlite_path.update(cx, |input, cx| {
@@ -170,14 +170,14 @@ impl KoyoApp {
     }
 
     pub(crate) fn set_ssl_disable(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.as_mut() {
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.ssl_disable = disabled;
         }
         cx.notify();
     }
 
     pub(crate) fn save_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.dialog.as_ref() else {
+        let Some(dialog) = self.workspace.dialog.as_ref() else {
             return;
         };
         if dialog.busy {
@@ -200,7 +200,7 @@ impl KoyoApp {
             match port_text.trim().parse::<u16>() {
                 Ok(port) if port > 0 => port,
                 _ => {
-                    if let Some(dialog) = self.dialog.as_mut() {
+                    if let Some(dialog) = self.workspace.dialog.as_mut() {
                         dialog.error = "Port must be between 1 and 65535.".into();
                     }
                     cx.notify();
@@ -237,7 +237,7 @@ impl KoyoApp {
                     || (input.engine.is_sqlite() && previous.sqlite_path != input.sqlite_path)
             });
         if engine.needs_password() && password.is_empty() && target_changed {
-            if let Some(dialog) = self.dialog.as_mut() {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.error = "Re-enter the password when changing the connection target.".into();
             }
             cx.notify();
@@ -255,7 +255,7 @@ impl KoyoApp {
                     Ok(profiles) => self.profiles = profiles,
                     Err(error) => {
                         log::error!("could not reload connection profiles: {error}");
-                        self.status = error;
+                        self.workspace.status = error;
                         self.profiles.retain(|profile| profile.id != saved.id);
                         self.profiles.push(saved.clone());
                     }
@@ -263,7 +263,7 @@ impl KoyoApp {
                 if target_changed {
                     self.disconnect_profile_for_target_change(saved.id, cx);
                 }
-                if let Some(dialog) = self.dialog.as_mut() {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.editing = Some(saved.id);
                     dialog.error.clear();
                 }
@@ -271,7 +271,7 @@ impl KoyoApp {
             }
             Err(error) => {
                 log::error!("could not save connection profile: {error}");
-                if let Some(dialog) = self.dialog.as_mut() {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = error;
                 }
                 cx.notify();
@@ -285,7 +285,7 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dialog) = self.dialog.as_mut() else {
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
             return;
         };
         if dialog.busy {
@@ -311,12 +311,12 @@ impl KoyoApp {
                             Ok(profiles) => this.profiles = profiles,
                             Err(error) => {
                                 log::error!("could not reload connection profiles: {error}");
-                                this.status = error;
+                                this.workspace.status = error;
                                 this.profiles.retain(|profile| profile.id != id);
                             }
                         }
                         this.close_tabs_for_profile(id, cx);
-                        if let Some(dialog) = this.dialog.as_mut() {
+                        if let Some(dialog) = this.workspace.dialog.as_mut() {
                             if dialog.editing == Some(id) {
                                 dialog.editing = None;
                                 dialog.error.clear();
@@ -325,7 +325,7 @@ impl KoyoApp {
                     }
                     Err(error) => {
                         log::error!("could not delete connection profile {id}: {error}");
-                        if let Some(dialog) = this.dialog.as_mut() {
+                        if let Some(dialog) = this.workspace.dialog.as_mut() {
                             dialog.error = error;
                         }
                     }

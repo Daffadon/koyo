@@ -12,11 +12,12 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
         let session_id = connection.session_id;
         let ids = self
+            .workspace
             .tabs
             .iter()
             .filter(|tab| {
@@ -28,11 +29,15 @@ impl KoyoApp {
             .collect::<Vec<_>>();
         for tab_id in &ids {
             if let Some(index) = self.tab_index(*tab_id) {
-                self.tabs[index].catalog_loading = true;
+                self.workspace.tabs[index].catalog_loading = true;
             }
         }
         let generation = {
-            let generation = self.catalog_generations.entry(session_id).or_insert(0);
+            let generation = self
+                .workspace
+                .catalog_generations
+                .entry(session_id)
+                .or_insert(0);
             *generation = generation.wrapping_add(1);
             *generation
         };
@@ -51,11 +56,10 @@ impl KoyoApp {
                 Ok::<_, String>((tables, objects, metadata, columns))
             },
             move |this, cx, result| {
-                if this.catalog_generations.get(&session_id).copied() != Some(generation) {
+                if this.workspace.catalog_generations.get(&session_id).copied() != Some(generation) {
                     return;
                 }
-                let ids = this
-                    .tabs
+                let ids = this.workspace.tabs
                     .iter()
                     .filter(|tab| {
                         tab.connection
@@ -66,7 +70,7 @@ impl KoyoApp {
                     .collect::<Vec<_>>();
                 for tab_id in &ids {
                     if let Some(index) = this.tab_index(*tab_id) {
-                        this.tabs[index].catalog_loading = false;
+                        this.workspace.tabs[index].catalog_loading = false;
                     }
                 }
                 match result {
@@ -83,8 +87,8 @@ impl KoyoApp {
                                 continue;
                             };
                             // Keep the explorer expansion state across refreshes.
-                            this.tabs[index].catalog = Arc::clone(&snapshot);
-                            if let TabBody::Query(query) = &mut this.tabs[index].body {
+                            this.workspace.tabs[index].catalog = Arc::clone(&snapshot);
+                            if let TabBody::Query(query) = &mut this.workspace.tabs[index].body {
                                 query.completion.borrow_mut().replace(
                                     &snapshot.tables,
                                     &snapshot.schema_objects,
@@ -92,7 +96,7 @@ impl KoyoApp {
                                 );
                             }
                         }
-                        this.status = format!("{object_count} objects.");
+                        this.workspace.status = format!("{object_count} objects.");
                     }
                     Err(error) => {
                         log::error!("database object load failed on session {session_id}: {error}");
@@ -105,7 +109,7 @@ impl KoyoApp {
                         } else {
                             for tab_id in ids {
                                 if let Some(index) = this.tab_index(tab_id) {
-                                    this.tabs[index].notice = error.clone();
+                                    this.workspace.tabs[index].notice = error.clone();
                                 }
                             }
                         }
@@ -114,7 +118,7 @@ impl KoyoApp {
                 // Table pages use try_lock and fail fast while the catalog
                 // task owns the session. Start only the focused table after
                 // this task releases it; every other tab loads on activation.
-                if let Some(active) = this.pane_active_id(this.focus) {
+                if let Some(active) = this.pane_active_id(this.workspace.focus) {
                     this.ensure_table_page(active, cx);
                 } else {
                     this.ensure_table_page(tab_id, cx);
@@ -140,9 +144,9 @@ impl KoyoApp {
             return;
         };
         if expanded {
-            self.tabs[index].expanded.insert(schema);
+            self.workspace.tabs[index].expanded.insert(schema);
         } else {
-            self.tabs[index].expanded.remove(&schema);
+            self.workspace.tabs[index].expanded.remove(&schema);
         }
         cx.notify();
     }
@@ -152,21 +156,21 @@ impl KoyoApp {
             return;
         };
         if !expanded {
-            self.tabs[index].expanded.clear();
+            self.workspace.tabs[index].expanded.clear();
             cx.notify();
             return;
         }
 
         let mut keys = BTreeSet::new();
         keys.insert("Schemas".to_string());
-        for object in &self.tabs[index].catalog.schema_objects {
+        for object in &self.workspace.tabs[index].catalog.schema_objects {
             keys.insert(object.schema.clone());
             keys.insert(format!("{}/{:?}", object.schema, object.kind));
         }
-        for group in &self.tabs[index].catalog.metadata_groups {
+        for group in &self.workspace.tabs[index].catalog.metadata_groups {
             keys.insert(format!("group:{}", group.name));
         }
-        self.tabs[index].expanded = keys;
+        self.workspace.tabs[index].expanded = keys;
         cx.notify();
     }
 }

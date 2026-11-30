@@ -37,16 +37,31 @@ impl KoyoApp {
         include_header: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let Some(tab) = self.sidebar_index().and_then(|index| self.tabs.get(index)) else {
+        let Some(tab) = self
+            .sidebar_index()
+            .and_then(|index| self.workspace.tabs.get(index))
+        else {
             return div();
         };
         let tab_id = tab.id;
         let profile = tab.profile.clone();
         let connection = tab.connection.clone();
         let live = connection.is_some();
-        let search = self.explorer_filter.read(cx).value().trim().to_lowercase();
-        let history = &self.history;
-        let history_search = self.history_filter.read(cx).value().trim().to_lowercase();
+        let search = self
+            .workspace
+            .explorer_filter
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let history = &self.settings.history;
+        let history_search = self
+            .settings
+            .history_filter
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         let history_indices = history
             .iter()
             .enumerate()
@@ -59,8 +74,9 @@ impl KoyoApp {
             None
         };
 
-        let mut candidates = Vec::with_capacity(self.tabs.len() + self.parked_connections.len());
-        for tab in &self.tabs {
+        let mut candidates =
+            Vec::with_capacity(self.workspace.tabs.len() + self.workspace.parked_connections.len());
+        for tab in &self.workspace.tabs {
             let Some(profile) = tab
                 .profile
                 .as_ref()
@@ -74,7 +90,7 @@ impl KoyoApp {
                 connecting: tab.connecting,
             });
         }
-        for parked in &self.parked_connections {
+        for parked in &self.workspace.parked_connections {
             candidates.push(ConnectionEntry {
                 profile: &parked.profile,
                 session_id: Some(parked.connection.session_id),
@@ -105,7 +121,7 @@ impl KoyoApp {
         );
 
         v_flex()
-            .w(px(self.sidebar_width))
+            .w(px(self.workspace.sidebar_width))
             .h_full()
             .flex_shrink_0()
             .bg(palette.sidebar_gradient)
@@ -181,7 +197,10 @@ impl KoyoApp {
                 ))
             })
             .when(has_explorer, |this| {
-                this.child(render_explorer_search(&self.explorer_filter, palette))
+                this.child(render_explorer_search(
+                    &self.workspace.explorer_filter,
+                    palette,
+                ))
             })
             .when(has_explorer, |this| {
                 this.child(render_schema_tree(tab, tab_id, palette, &search, cx))

@@ -78,11 +78,11 @@ impl KoyoApp {
         let primary = self.pane_index(Pane::Primary).unwrap_or(0);
         let focused = self.focused_index().unwrap_or(primary);
         let first = self.render_pane(Pane::Primary, primary, true, palette, cx);
-        let content = match self.split {
+        let content = match self.workspace.split {
             Some(SplitAxis::Vertical) => {
                 let secondary = self.pane_index(Pane::Secondary).unwrap_or(primary);
                 let second = self.render_pane(Pane::Secondary, secondary, false, palette, cx);
-                let ratio = self.split_ratio;
+                let ratio = self.workspace.split_ratio;
                 h_flex()
                     .flex_1()
                     .min_w(px(0.0))
@@ -97,8 +97,8 @@ impl KoyoApp {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if this.split_resizing {
-                                this.split_resizing = false;
+                            if this.workspace.split_resizing {
+                                this.workspace.split_resizing = false;
                                 this.persist_state(cx);
                             }
                         }),
@@ -142,7 +142,7 @@ impl KoyoApp {
             Some(SplitAxis::Horizontal) => {
                 let secondary = self.pane_index(Pane::Secondary).unwrap_or(primary);
                 let second = self.render_pane(Pane::Secondary, secondary, false, palette, cx);
-                let ratio = self.split_ratio;
+                let ratio = self.workspace.split_ratio;
                 v_flex()
                     .flex_1()
                     .min_w(px(0.0))
@@ -157,8 +157,8 @@ impl KoyoApp {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if this.split_resizing {
-                                this.split_resizing = false;
+                            if this.workspace.split_resizing {
+                                this.workspace.split_resizing = false;
                                 this.persist_state(cx);
                             }
                         }),
@@ -202,7 +202,7 @@ impl KoyoApp {
             None => first,
         };
 
-        let Some(tab) = self.tabs.get(focused) else {
+        let Some(tab) = self.workspace.tabs.get(focused) else {
             return v_flex().flex_1().min_w(px(0.0)).h_full().child(content);
         };
         let profile = tab.profile.clone();
@@ -289,7 +289,7 @@ impl KoyoApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(tab) = self.tabs.get(index) else {
+        let Some(tab) = self.workspace.tabs.get(index) else {
             return div().into_any_element();
         };
         let tab_id = tab.id;
@@ -300,10 +300,10 @@ impl KoyoApp {
         };
         let tabs = self.tab_elements(pane, cx);
         let selected = self.pane_selected(pane);
-        let focused = self.focus == pane;
-        let sidebar_open = self.sidebar_open;
-        let ai_open = self.ai_open;
-        let split = self.split;
+        let focused = self.workspace.focus == pane;
+        let sidebar_open = self.workspace.sidebar_open;
+        let ai_open = self.ai.open;
+        let split = self.workspace.split;
         let tab_bar_id: SharedString = match pane {
             Pane::Primary => "primary-tabs".into(),
             Pane::Secondary => "secondary-tabs".into(),
@@ -512,7 +512,7 @@ impl KoyoApp {
             .enumerate()
             .filter_map(|(order, tab_id)| {
                 let index = self.tab_index(*tab_id)?;
-                let tab = &self.tabs[index];
+                let tab = &self.workspace.tabs[index];
                 let icon = match tab.profile.as_ref() {
                     Some(profile) => super::connection::engine_icon(profile.engine),
                     None => Icon::new(match tab.body {

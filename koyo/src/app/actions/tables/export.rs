@@ -10,7 +10,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &self.tabs[index].body else {
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
         if table.exporting {
@@ -35,7 +35,7 @@ impl KoyoApp {
         let path_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Choose where to save the CSV"));
         set_input(&path_input, &default_export_path(&file_name), window, cx);
-        self.export = Some(TableExportDialog {
+        self.workspace.export = Some(TableExportDialog {
             tab_id,
             title: format!("{}.{}", table.schema, table.table).into(),
             current_page,
@@ -51,13 +51,13 @@ impl KoyoApp {
     }
 
     pub(crate) fn close_table_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.export = None;
+        self.workspace.export = None;
         self.root_focus.focus(window, cx);
         cx.notify();
     }
 
     pub(crate) fn browse_table_export_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.export.as_ref() else {
+        let Some(dialog) = self.workspace.export.as_ref() else {
             return;
         };
         let path_input = dialog.path.clone();
@@ -74,7 +74,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn set_table_export_scope(&mut self, scope: ExportScope, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.export.as_mut() {
+        if let Some(dialog) = self.workspace.export.as_mut() {
             dialog.scope = scope;
             dialog.error.clear();
         }
@@ -82,7 +82,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn download_table_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.export.as_ref() else {
+        let Some(dialog) = self.workspace.export.as_ref() else {
             return;
         };
         let tab_id = dialog.tab_id;
@@ -91,18 +91,18 @@ impl KoyoApp {
         let end_page_text = dialog.end_page.read(cx).value().to_string();
         let path_text = dialog.path.read(cx).value().trim().to_string();
         let Some(index) = self.tab_index(tab_id) else {
-            self.export = None;
+            self.workspace.export = None;
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
-            if let Some(dialog) = self.export.as_mut() {
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
+            if let Some(dialog) = self.workspace.export.as_mut() {
                 dialog.error = "This table is not connected.".into();
             }
             cx.notify();
             return;
         };
-        let TabBody::Table(table) = &self.tabs[index].body else {
-            self.export = None;
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
+            self.workspace.export = None;
             return;
         };
         if table.exporting {
@@ -112,7 +112,7 @@ impl KoyoApp {
             let limit = page.limit.max(1);
             (page.offset / limit + 1, limit)
         }) else {
-            if let Some(dialog) = self.export.as_mut() {
+            if let Some(dialog) = self.workspace.export.as_mut() {
                 dialog.error = "Load a table page before downloading.".into();
             }
             cx.notify();
@@ -136,7 +136,7 @@ impl KoyoApp {
         ) {
             Ok(range) => range,
             Err(error) => {
-                if let Some(dialog) = self.export.as_mut() {
+                if let Some(dialog) = self.workspace.export.as_mut() {
                     dialog.error = error;
                 }
                 cx.notify();
@@ -149,7 +149,7 @@ impl KoyoApp {
         let sort = table.sort.clone();
         let export_title = format!("{schema}.{table_name}");
         if path_text.is_empty() {
-            if let Some(dialog) = self.export.as_mut() {
+            if let Some(dialog) = self.workspace.export.as_mut() {
                 dialog.error = "Choose where to save the CSV.".into();
             }
             cx.notify();
@@ -157,7 +157,7 @@ impl KoyoApp {
         }
         let path = PathBuf::from(path_text);
         if path.is_dir() {
-            if let Some(dialog) = self.export.as_mut() {
+            if let Some(dialog) = self.workspace.export.as_mut() {
                 dialog.error = "Choose a file path, not a folder.".into();
             }
             cx.notify();
@@ -167,7 +167,7 @@ impl KoyoApp {
             && !parent.as_os_str().is_empty()
             && !parent.is_dir()
         {
-            if let Some(dialog) = self.export.as_mut() {
+            if let Some(dialog) = self.workspace.export.as_mut() {
                 dialog.error = "The selected folder does not exist.".into();
             }
             cx.notify();
@@ -178,19 +178,19 @@ impl KoyoApp {
         } else {
             path
         };
-        let generation = if let TabBody::Table(table) = &mut self.tabs[index].body {
+        let generation = if let TabBody::Table(table) = &mut self.workspace.tabs[index].body {
             if let Some(abort) = table.export_abort.take() {
                 abort.abort();
             }
             table.exporting = true;
             table.export_generation = table.export_generation.wrapping_add(1);
             let generation = table.export_generation;
-            self.tabs[index].notice = format!("Exporting CSV to {}...", path.display());
+            self.workspace.tabs[index].notice = format!("Exporting CSV to {}...", path.display());
             generation
         } else {
             return;
         };
-        self.export = None;
+        self.workspace.export = None;
         self.root_focus.focus(window, cx);
         self.push_toast(
             ToastCategory::Exports,
@@ -227,7 +227,7 @@ impl KoyoApp {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
-                if this.tabs[index]
+                if this.workspace.tabs[index]
                     .connection
                     .as_ref()
                     .map(|connection| connection.session_id)
@@ -235,7 +235,7 @@ impl KoyoApp {
                 {
                     return;
                 }
-                let TabBody::Table(table) = &mut this.tabs[index].body else {
+                let TabBody::Table(table) = &mut this.workspace.tabs[index].body else {
                     return;
                 };
                 if table.export_generation != generation {
@@ -255,7 +255,7 @@ impl KoyoApp {
                             if rows == 1 { "row" } else { "rows" },
                             path.display()
                         );
-                        this.tabs[index].notice = message;
+                        this.workspace.tabs[index].notice = message;
                         let file_name = path
                             .file_name()
                             .and_then(|name| name.to_str())
@@ -277,7 +277,7 @@ impl KoyoApp {
                             );
                         } else {
                             let message = format!("CSV download failed: {error}");
-                            this.tabs[index].notice = message.clone();
+                            this.workspace.tabs[index].notice = message.clone();
                             this.push_toast(
                                 ToastCategory::Exports,
                                 tab_id.to_string(),
@@ -293,7 +293,7 @@ impl KoyoApp {
             },
         );
         if let Some(index) = self.tab_index(tab_id)
-            && let TabBody::Table(table) = &mut self.tabs[index].body
+            && let TabBody::Table(table) = &mut self.workspace.tabs[index].body
             && table.export_generation == generation
         {
             table.export_abort = Some(abort);

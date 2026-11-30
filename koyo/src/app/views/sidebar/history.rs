@@ -86,7 +86,7 @@ impl KoyoApp {
         if history.is_empty() {
             None
         } else {
-            let collapsed = self.history_collapsed;
+            let collapsed = self.settings.history_collapsed;
             let history_body = if history_indices.is_empty() {
                 div()
                     .px_2()
@@ -96,8 +96,9 @@ impl KoyoApp {
                     .child(format!("No history matches \"{history_search}\"."))
                     .into_any_element()
             } else {
-                clamp_history_scroll(&self.history_scroll, history_indices.len());
-                let range = history_visible_range(&self.history_scroll, history_indices.len());
+                clamp_history_scroll(&self.settings.history_scroll, history_indices.len());
+                let range =
+                    history_visible_range(&self.settings.history_scroll, history_indices.len());
                 let first = range.start;
                 let last = range.end;
                 let row_count = history_indices.len();
@@ -106,7 +107,7 @@ impl KoyoApp {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
-                    .track_scroll(&self.history_scroll)
+                    .track_scroll(&self.settings.history_scroll)
                     .px_2()
                     .pb_2()
                     .child(
@@ -267,7 +268,7 @@ impl KoyoApp {
                     .when(!collapsed, |this| {
                         this.child(
                             div().px_3().pb_2().child(
-                                Input::new(&self.history_filter)
+                                Input::new(&self.settings.history_filter)
                                     .aria_label("Search history")
                                     .w_full()
                                     .cleanable(true)

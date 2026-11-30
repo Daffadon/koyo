@@ -17,7 +17,7 @@ pub(super) fn render(
     width: f32,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let model = app.ai_model.clone();
+    let model = app.ai.model.clone();
 
     let header = h_flex()
         .items_center()
@@ -65,24 +65,24 @@ pub(super) fn render(
                 .items_center()
                 .gap_1()
                 .child(super::widgets::button_tooltip_if(
-                    !(app.ai_pending || app.ai_messages().is_empty()),
+                    !(app.ai.pending || app.ai_messages().is_empty()),
                     Button::new("ai-new-chat")
                         .ghost()
                         .compact()
                         .icon(IconName::Plus)
-                        .disabled(app.ai_pending || app.ai_messages().is_empty())
+                        .disabled(app.ai.pending || app.ai_messages().is_empty())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.new_ai_thread(window, cx);
                         })),
                     "New chat",
                 ))
                 .child(super::widgets::button_tooltip_if(
-                    !app.ai_pending,
+                    !app.ai.pending,
                     Button::new("ai-settings")
                         .ghost()
                         .compact()
                         .icon(IconName::Settings)
-                        .disabled(app.ai_pending)
+                        .disabled(app.ai.pending)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_ai_settings(window, cx);
                         })),
@@ -101,13 +101,15 @@ pub(super) fn render(
         );
 
     let thread_index = app
-        .ai_threads
+        .ai
+        .threads
         .iter()
-        .position(|thread| thread.id == app.ai_active_thread)
+        .position(|thread| thread.id == app.ai.active_thread)
         .unwrap_or(0);
-    let thread_count = app.ai_threads.len();
+    let thread_count = app.ai.threads.len();
     let thread_title = app
-        .ai_threads
+        .ai
+        .threads
         .get(thread_index)
         .map(|thread| thread.title.clone())
         .unwrap_or_else(|| "New chat".into());
@@ -123,7 +125,7 @@ pub(super) fn render(
                 .ghost()
                 .compact()
                 .icon(IconName::ChevronLeft)
-                .disabled(app.ai_pending || thread_count < 2)
+                .disabled(app.ai.pending || thread_count < 2)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.switch_ai_thread(-1, cx);
                 })),
@@ -149,7 +151,7 @@ pub(super) fn render(
                 .ghost()
                 .compact()
                 .icon(IconName::ChevronRight)
-                .disabled(app.ai_pending || thread_count < 2)
+                .disabled(app.ai.pending || thread_count < 2)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.switch_ai_thread(1, cx);
                 })),
@@ -160,7 +162,7 @@ pub(super) fn render(
                 .ghost()
                 .compact()
                 .icon(IconName::Minimize)
-                .disabled(app.ai_pending || app.ai_messages().is_empty())
+                .disabled(app.ai.pending || app.ai_messages().is_empty())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.compact_ai_context(window, cx);
                 })),
@@ -171,7 +173,7 @@ pub(super) fn render(
                 .ghost()
                 .compact()
                 .icon(IconName::CircleX)
-                .disabled(app.ai_pending || thread_count <= 1)
+                .disabled(app.ai.pending || thread_count <= 1)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.request_delete_ai_thread(window, cx);
                 })),
@@ -218,7 +220,7 @@ pub(super) fn render(
                 .bg(palette.background)
                 .p_2()
                 .child(
-                    Textarea::new(&app.ai_config_input)
+                    Textarea::new(&app.ai.config_input)
                         .aria_label("AI provider settings JSON")
                         .w_full()
                         .h(px(320.0))
@@ -226,7 +228,7 @@ pub(super) fn render(
                         .font_family(cx.theme().mono_font_family.clone()),
                 ),
         )
-        .when(!app.ai_config_error.is_empty(), |this| {
+        .when(!app.ai.config_error.is_empty(), |this| {
             this.child(
                 h_flex()
                     .items_start()
@@ -248,7 +250,7 @@ pub(super) fn render(
                             .text_xs()
                             .text_color(palette.danger)
                             .whitespace_normal()
-                            .child(app.ai_config_error.clone()),
+                            .child(app.ai.config_error.clone()),
                     ),
             )
         })
@@ -277,7 +279,7 @@ pub(super) fn render(
         );
 
     let mut transcript = v_flex().gap_3().p_3();
-    if app.ai_messages().is_empty() && !app.ai_pending && app.ai_error.is_empty() {
+    if app.ai_messages().is_empty() && !app.ai.pending && app.ai.error.is_empty() {
         transcript = transcript.child(
             v_flex()
                 .items_center()
@@ -315,11 +317,11 @@ pub(super) fn render(
                 ),
         );
     }
-    let thread_id = app.ai_active_thread;
+    let thread_id = app.ai.active_thread;
     for (index, message) in app.ai_messages().iter().enumerate() {
         transcript = transcript.child(render_message(message, thread_id, index, palette));
     }
-    if app.ai_pending {
+    if app.ai.pending {
         transcript = transcript.child(
             h_flex()
                 .items_center()
@@ -327,14 +329,14 @@ pub(super) fn render(
                 .text_xs()
                 .text_color(palette.muted)
                 .child(Icon::new(IconName::Bot).with_size(Size::Small))
-                .child(if app.ai_compacting {
+                .child(if app.ai.compacting {
                     "Compacting context..."
                 } else {
                     "Thinking..."
                 }),
         );
     }
-    if !app.ai_error.is_empty() {
+    if !app.ai.error.is_empty() {
         transcript = transcript.child(
             h_flex()
                 .items_start()
@@ -356,7 +358,7 @@ pub(super) fn render(
                         .text_xs()
                         .text_color(palette.danger)
                         .whitespace_normal()
-                        .child(app.ai_error.clone()),
+                        .child(app.ai.error.clone()),
                 ),
         );
     }
@@ -366,7 +368,7 @@ pub(super) fn render(
         .flex_1()
         .min_h(px(0.0))
         .overflow_y_scroll()
-        .track_scroll(&app.ai_scroll)
+        .track_scroll(&app.ai.scroll)
         .child(transcript);
 
     let composer = v_flex()
@@ -394,11 +396,11 @@ pub(super) fn render(
                     }
                 }))
                 .child(
-                    Textarea::new(&app.ai_input)
+                    Textarea::new(&app.ai.input)
                         .aria_label("Message the database assistant")
                         .w_full()
                         .bordered(false)
-                        .disabled(app.ai_pending),
+                        .disabled(app.ai.pending),
                 ),
         )
         .child(
@@ -409,13 +411,13 @@ pub(super) fn render(
                     div()
                         .text_xs()
                         .text_color(palette.muted)
-                        .child(if app.ai_pending {
+                        .child(if app.ai.pending {
                             "Press Stop to cancel."
                         } else {
                             "Enter to send · Shift+Enter for newline"
                         }),
                 )
-                .child(if app.ai_pending {
+                .child(if app.ai.pending {
                     Button::new("ai-stop")
                         .secondary()
                         .compact()
@@ -445,8 +447,8 @@ pub(super) fn render(
         .flex_shrink_0()
         .bg(palette.sidebar)
         .child(header)
-        .when(app.ai_settings_open, |this| this.child(settings))
-        .when(!app.ai_settings_open, |this| {
+        .when(app.ai.settings_open, |this| this.child(settings))
+        .when(!app.ai.settings_open, |this| {
             this.child(thread_bar).child(chat).child(composer)
         })
         .into_any_element()
