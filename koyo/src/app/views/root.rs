@@ -119,37 +119,46 @@ impl Render for KoyoApp {
                             .items_center()
                             .gap_1()
                             .ml_2()
-                            .child(widgets::button_tooltip(
-                                Button::new("titlebar-connection")
-                                    .ghost()
-                                    .compact()
-                                    .icon(IconName::Plus)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_connection_dialog(None, window, cx);
-                                    })),
-                                "New connection",
-                            ))
-                            .child(widgets::button_tooltip(
-                                Button::new("titlebar-settings")
-                                    .ghost()
-                                    .compact()
-                                    .icon(IconName::Settings2)
-                                    .accessibility_label("Open settings")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_settings(window, cx);
-                                    })),
-                                "Settings",
-                            ))
-                            .child(widgets::button_tooltip(
-                                Button::new("titlebar-hide-sidebar")
-                                    .ghost()
-                                    .compact()
-                                    .icon(IconName::PanelLeftClose)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_sidebar(cx);
-                                    })),
-                                "Hide sidebar",
-                            )),
+                            // The title bar is a window-drag hit area. Occluding each
+                            // control keeps the OS from routing its press to the
+                            // caption, which on Windows swallowed the click.
+                            .child(
+                                div().occlude().child(widgets::button_tooltip(
+                                    Button::new("titlebar-connection")
+                                        .ghost()
+                                        .compact()
+                                        .icon(IconName::Plus)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_connection_dialog(None, window, cx);
+                                        })),
+                                    "New connection",
+                                )),
+                            )
+                            .child(
+                                div().occlude().child(widgets::button_tooltip(
+                                    Button::new("titlebar-settings")
+                                        .ghost()
+                                        .compact()
+                                        .icon(IconName::Settings2)
+                                        .accessibility_label("Open settings")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_settings(window, cx);
+                                        })),
+                                    "Settings",
+                                )),
+                            )
+                            .child(
+                                div().occlude().child(widgets::button_tooltip(
+                                    Button::new("titlebar-hide-sidebar")
+                                        .ghost()
+                                        .compact()
+                                        .icon(IconName::PanelLeftClose)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_sidebar(cx);
+                                        })),
+                                    "Hide sidebar",
+                                )),
+                            ),
                     ),
             );
 
