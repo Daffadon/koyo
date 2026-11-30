@@ -336,7 +336,9 @@ fn shortcuts_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -
                 .child(div().flex_1().min_w(px(0.0)).text_sm().child(spec.label))
                 .child(
                     div()
-                        .min_w(px(150.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_center()
                         .text_xs()
                         .font_family(mono.clone())
                         .text_color(if capturing {
@@ -351,24 +353,32 @@ fn shortcuts_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -
                         }),
                 )
                 .child(
-                    Button::new(("shortcut-change", index))
-                        .secondary()
-                        .compact()
-                        .label(if capturing { "Listening" } else { "Change" })
-                        .disabled(capturing)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.begin_shortcut_capture(spec.id, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new(("shortcut-reset", index))
-                        .ghost()
-                        .compact()
-                        .label("Reset")
-                        .disabled(!changed)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.reset_shortcut(spec.id, cx);
-                        })),
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new(("shortcut-change", index))
+                                .secondary()
+                                .compact()
+                                .label(if capturing { "Listening" } else { "Change" })
+                                .disabled(capturing)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.begin_shortcut_capture(spec.id, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(("shortcut-reset", index))
+                                .ghost()
+                                .compact()
+                                .label("Reset")
+                                .disabled(!changed)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.reset_shortcut(spec.id, cx);
+                                })),
+                        ),
                 )
         }))
         .into_any_element()
