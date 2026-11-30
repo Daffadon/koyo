@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::notification::Notification;
@@ -553,18 +554,10 @@ impl KoyoApp {
             .position(|parked| parked.profile.id == profile_id)
         {
             let parked = self.parked_connections.remove(index);
-            let catalog = CatalogSnapshot {
-                tables: parked.tables,
-                schema_objects: parked.schema_objects,
-                metadata_groups: parked.metadata_groups,
-                columns: parked.columns,
-            };
+            let catalog = parked.catalog;
             let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
             tab.connection = Some(parked.connection);
-            tab.tables = catalog.tables.clone();
-            tab.schema_objects = catalog.schema_objects.clone();
-            tab.metadata_groups = catalog.metadata_groups.clone();
-            tab.columns = catalog.columns.clone();
+            tab.catalog = Arc::clone(&catalog);
             if let TabBody::Query(query) = &mut tab.body {
                 query.completion.borrow_mut().replace(
                     &catalog.tables,

@@ -279,10 +279,7 @@ impl KoyoApp {
         );
         if let Some(parked) = parked {
             tab.connection = Some(parked.connection);
-            tab.tables = parked.tables;
-            tab.schema_objects = parked.schema_objects;
-            tab.metadata_groups = parked.metadata_groups;
-            tab.columns = parked.columns;
+            tab.catalog = parked.catalog;
             tab.connecting = false;
         }
         let id = tab.id;

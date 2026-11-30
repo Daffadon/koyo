@@ -63,8 +63,8 @@ impl KoyoApp {
         for tab in &self.tabs {
             let Some(profile) = tab
                 .profile
-                .clone()
-                .or_else(|| tab.connection.as_ref().map(|info| info.profile.clone()))
+                .as_ref()
+                .or_else(|| tab.connection.as_ref().map(|info| &info.profile))
             else {
                 continue;
             };
@@ -76,7 +76,7 @@ impl KoyoApp {
         }
         for parked in &self.parked_connections {
             candidates.push(ConnectionEntry {
-                profile: parked.profile.clone(),
+                profile: &parked.profile,
                 session_id: Some(parked.connection.session_id),
                 connecting: false,
             });

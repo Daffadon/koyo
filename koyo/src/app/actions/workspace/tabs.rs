@@ -148,10 +148,7 @@ impl KoyoApp {
         let source = &self.tabs[index];
         let profile = source.profile.clone();
         let connection = source.connection.clone();
-        let tables = source.tables.clone();
-        let schema_objects = source.schema_objects.clone();
-        let metadata_groups = source.metadata_groups.clone();
-        let columns = source.columns.clone();
+        let catalog = Arc::clone(&source.catalog);
         let expanded = source.expanded.clone();
         let title = source.title.clone();
         let body = match &source.body {
@@ -190,10 +187,11 @@ impl KoyoApp {
                     });
                     query.starter = starter;
                     query.result_view = result_view;
-                    query
-                        .completion
-                        .borrow_mut()
-                        .replace(&tables, &schema_objects, &columns);
+                    query.completion.borrow_mut().replace(
+                        &catalog.tables,
+                        &catalog.schema_objects,
+                        &catalog.columns,
+                    );
                 }
                 tab
             }
@@ -238,10 +236,7 @@ impl KoyoApp {
         };
         tab.title = title;
         tab.connection = connection;
-        tab.tables = tables;
-        tab.schema_objects = schema_objects;
-        tab.metadata_groups = metadata_groups;
-        tab.columns = columns;
+        tab.catalog = catalog;
         tab.expanded = expanded;
         tab.connecting = false;
         tab.notice.clear();
@@ -275,7 +270,7 @@ impl KoyoApp {
             let id = self.add_tab(tab, Pane::Secondary);
             if let Some(index) = self.tab_index(id)
                 && let Some(connection) = self.tabs[index].connection.as_ref()
-                && self.tabs[index].tables.is_empty()
+                && self.tabs[index].catalog.tables.is_empty()
                 && !self.session_is_busy(connection.session_id)
             {
                 self.load_tables(id, cx);
@@ -351,10 +346,7 @@ impl KoyoApp {
             title,
             profile,
             connection: None,
-            tables: Vec::new(),
-            schema_objects: Vec::new(),
-            metadata_groups: Vec::new(),
-            columns: Vec::new(),
+            catalog: Arc::default(),
             expanded: BTreeSet::new(),
             notice: String::new(),
             connecting: false,
@@ -404,10 +396,7 @@ impl KoyoApp {
             title: format!("{schema}.{table}").into(),
             profile: Some(profile),
             connection: None,
-            tables: Vec::new(),
-            schema_objects: Vec::new(),
-            metadata_groups: Vec::new(),
-            columns: Vec::new(),
+            catalog: Arc::default(),
             expanded: BTreeSet::new(),
             notice: String::new(),
             connecting: true,
@@ -456,7 +445,7 @@ impl KoyoApp {
                 (
                     tab.profile.clone(),
                     tab.connection.clone(),
-                    CatalogSnapshot::from_tab(tab),
+                    Arc::clone(&tab.catalog),
                 )
             });
         let (profile, mut shared, mut catalog) = source.unwrap_or_default();
@@ -476,10 +465,7 @@ impl KoyoApp {
         if let Some(connection) = shared.clone() {
             tab.connection = Some(connection);
             tab.connecting = false;
-            tab.tables = catalog.tables.clone();
-            tab.schema_objects = catalog.schema_objects.clone();
-            tab.metadata_groups = catalog.metadata_groups.clone();
-            tab.columns = catalog.columns.clone();
+            tab.catalog = Arc::clone(&catalog);
             if let TabBody::Query(query) = &mut tab.body {
                 query.completion.borrow_mut().replace(
                     &catalog.tables,
@@ -591,10 +577,7 @@ impl KoyoApp {
                     self.parked_connections.push(LiveConnection {
                         profile,
                         connection,
-                        tables: self.tabs[index].tables.clone(),
-                        schema_objects: self.tabs[index].schema_objects.clone(),
-                        metadata_groups: self.tabs[index].metadata_groups.clone(),
-                        columns: self.tabs[index].columns.clone(),
+                        catalog: Arc::clone(&self.tabs[index].catalog),
                         parked_at: std::time::Instant::now(),
                     });
                     let limit = self.idle_pool_size.min(MAX_IDLE_POOL_SIZE);
@@ -941,7 +924,7 @@ impl KoyoApp {
             .collect::<Vec<_>>();
         tabs.into_iter()
             .filter(|tab_id| {
-                self.attach_connection_to_tab(*tab_id, connection.clone(), catalog.clone(), cx)
+                self.attach_connection_to_tab(*tab_id, connection.clone(), Arc::clone(&catalog), cx)
             })
             .count()
     }

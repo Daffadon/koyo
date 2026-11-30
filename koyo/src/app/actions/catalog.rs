@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use koyo_core::database;
@@ -70,21 +71,24 @@ impl KoyoApp {
                 }
                 match result {
                     Ok((tables, objects, metadata, columns)) => {
-                        let object_count = objects.len();
+                        let snapshot = Arc::new(CatalogSnapshot {
+                            tables,
+                            schema_objects: objects,
+                            metadata_groups: metadata,
+                            columns,
+                        });
+                        let object_count = snapshot.schema_objects.len();
                         for same_session_id in ids {
                             let Some(index) = this.tab_index(same_session_id) else {
                                 continue;
                             };
                             // Keep the explorer expansion state across refreshes.
-                            this.tabs[index].tables = tables.clone();
-                            this.tabs[index].schema_objects = objects.clone();
-                            this.tabs[index].metadata_groups = metadata.clone();
-                            this.tabs[index].columns = columns.clone();
+                            this.tabs[index].catalog = Arc::clone(&snapshot);
                             if let TabBody::Query(query) = &mut this.tabs[index].body {
                                 query.completion.borrow_mut().replace(
-                                    &tables,
-                                    &objects,
-                                    &columns,
+                                    &snapshot.tables,
+                                    &snapshot.schema_objects,
+                                    &snapshot.columns,
                                 );
                             }
                         }
@@ -155,11 +159,11 @@ impl KoyoApp {
 
         let mut keys = BTreeSet::new();
         keys.insert("Schemas".to_string());
-        for object in &self.tabs[index].schema_objects {
+        for object in &self.tabs[index].catalog.schema_objects {
             keys.insert(object.schema.clone());
             keys.insert(format!("{}/{:?}", object.schema, object.kind));
         }
-        for group in &self.tabs[index].metadata_groups {
+        for group in &self.tabs[index].catalog.metadata_groups {
             keys.insert(format!("group:{}", group.name));
         }
         self.tabs[index].expanded = keys;

@@ -95,9 +95,9 @@ impl KoyoApp {
         schema_context(
             profile.engine,
             &profile.database,
-            &tab.tables,
-            &tab.schema_objects,
-            &tab.columns,
+            &tab.catalog.tables,
+            &tab.catalog.schema_objects,
+            &tab.catalog.columns,
             foreign_keys,
             open_table,
         )

@@ -21,6 +21,7 @@ impl KoyoApp {
         };
         let query = query.trim().to_lowercase();
         let mut matches = tab
+            .catalog
             .tables
             .iter()
             .filter(|table| table_matches(table, &query))

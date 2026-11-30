@@ -177,10 +177,7 @@ pub(crate) struct TableTab {
 pub(crate) struct LiveConnection {
     pub(crate) profile: ConnectionProfile,
     pub(crate) connection: ConnectionInfo,
-    pub(crate) tables: Vec<TableSummary>,
-    pub(crate) schema_objects: Vec<SchemaObject>,
-    pub(crate) metadata_groups: Vec<MetadataGroup>,
-    pub(crate) columns: Vec<ColumnCatalogEntry>,
+    pub(crate) catalog: Arc<CatalogSnapshot>,
     pub(crate) parked_at: std::time::Instant,
 }
 
@@ -192,26 +189,12 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) columns: Vec<ColumnCatalogEntry>,
 }
 
-impl CatalogSnapshot {
-    pub(crate) fn from_tab(tab: &Tab) -> Self {
-        Self {
-            tables: tab.tables.clone(),
-            schema_objects: tab.schema_objects.clone(),
-            metadata_groups: tab.metadata_groups.clone(),
-            columns: tab.columns.clone(),
-        }
-    }
-}
-
 pub(crate) struct Tab {
     pub(crate) id: u64,
     pub(crate) title: SharedString,
     pub(crate) profile: Option<ConnectionProfile>,
     pub(crate) connection: Option<ConnectionInfo>,
-    pub(crate) tables: Vec<TableSummary>,
-    pub(crate) schema_objects: Vec<SchemaObject>,
-    pub(crate) metadata_groups: Vec<MetadataGroup>,
-    pub(crate) columns: Vec<ColumnCatalogEntry>,
+    pub(crate) catalog: Arc<CatalogSnapshot>,
     pub(crate) expanded: BTreeSet<String>,
     pub(crate) notice: String,
     pub(crate) connecting: bool,

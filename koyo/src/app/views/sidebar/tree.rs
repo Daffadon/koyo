@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::super::widgets::{control_focus, is_activation_key};
+use super::connections::contains_ignore_ascii_case;
 use super::with_window;
 use crate::app::{KoyoApp, Palette, Tab, TabBody};
 
@@ -56,28 +57,29 @@ pub(super) fn render_schema_tree(
     let live = tab.connection.is_some();
     let engine = tab.profile.as_ref().map(|profile| profile.engine);
     let expanded = &tab.expanded;
-    let objects = &tab.schema_objects;
+    let objects = &tab.catalog.schema_objects;
     let selected_table = match &tab.body {
         TabBody::Table(table) => Some((table.schema.clone(), table.table.clone())),
         TabBody::Query(_) => None,
     };
     let editable_tables: HashSet<(&str, &str)> = tab
+        .catalog
         .tables
         .iter()
         .filter(|table| table.editable)
         .map(|table| (table.schema.as_str(), table.name.as_str()))
         .collect();
 
-    let mut by_schema: BTreeMap<String, Vec<&koyo_core::models::SchemaObject>> = BTreeMap::new();
+    let mut by_schema: BTreeMap<&str, Vec<&koyo_core::models::SchemaObject>> = BTreeMap::new();
     for object in objects {
         if searching
-            && !object.name.to_lowercase().contains(search)
-            && !object.schema.to_lowercase().contains(search)
+            && !contains_ignore_ascii_case(&object.name, search)
+            && !contains_ignore_ascii_case(&object.schema, search)
         {
             continue;
         }
         by_schema
-            .entry(object.schema.clone())
+            .entry(object.schema.as_str())
             .or_default()
             .push(object);
     }
@@ -86,9 +88,10 @@ pub(super) fn render_schema_tree(
     let mut object_budget = MAX_EXPLORER_ROWS;
     let mut hidden_objects = 0usize;
     for (schema, schema_objects) in &by_schema {
+        let schema: &str = schema;
         let is_expanded = searching || expanded.contains(schema);
-        let schema_for_toggle = schema.clone();
-        let schema_for_keyboard = schema.clone();
+        let schema_for_toggle = schema.to_string();
+        let schema_for_keyboard = schema.to_string();
         let toggle_id = SharedString::from(format!("schema-{schema}"));
         schema_nodes = schema_nodes.child(
             div()
@@ -122,7 +125,7 @@ pub(super) fn render_schema_tree(
                     .with_size(Size::Small),
                 )
                 .child(Icon::new(IconName::HardDrive).with_size(Size::Small))
-                .child(div().flex_1().text_sm().child(schema.clone()))
+                .child(div().flex_1().text_sm().child(schema.to_string()))
                 .child(
                     div()
                         .text_xs()
@@ -439,16 +442,16 @@ pub(super) fn render_schema_tree(
     }
 
     let mut visible_groups = 0;
-    for group in &tab.metadata_groups {
-        let group_name_matches = group.name.to_lowercase().contains(search);
+    for group in &tab.catalog.metadata_groups {
+        let group_name_matches = contains_ignore_ascii_case(&group.name, search);
         let group_items = group
             .items
             .iter()
             .filter(|item| {
                 !searching
                     || group_name_matches
-                    || item.name.to_lowercase().contains(search)
-                    || item.detail.to_lowercase().contains(search)
+                    || contains_ignore_ascii_case(&item.name, search)
+                    || contains_ignore_ascii_case(&item.detail, search)
             })
             .collect::<Vec<_>>();
         if searching && group_items.is_empty() {
@@ -562,7 +565,7 @@ pub(super) fn render_schema_tree(
         );
     }
 
-    if tab.catalog_loading && objects.is_empty() && tab.metadata_groups.is_empty() {
+    if tab.catalog_loading && objects.is_empty() && tab.catalog.metadata_groups.is_empty() {
         tree = tree.child(
             h_flex()
                 .items_center()
@@ -573,7 +576,7 @@ pub(super) fn render_schema_tree(
                 .child(Spinner::new().with_size(Size::Small).color(palette.muted))
                 .child("Loading database objects..."),
         );
-    } else if objects.is_empty() && tab.metadata_groups.is_empty() {
+    } else if objects.is_empty() && tab.catalog.metadata_groups.is_empty() {
         tree = tree.child(
             div()
                 .p_3()

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
 
 use koyo_core::models::{ConnectionInfo, ConnectionProfile};
 
@@ -38,7 +39,7 @@ impl KoyoApp {
                 (
                     tab.profile.clone(),
                     tab.connection.clone(),
-                    CatalogSnapshot::from_tab(tab),
+                    Arc::clone(&tab.catalog),
                     tab.expanded.clone(),
                 )
             });
@@ -72,7 +73,7 @@ impl KoyoApp {
             (
                 tab.profile.clone(),
                 tab.connection.clone(),
-                CatalogSnapshot::from_tab(tab),
+                Arc::clone(&tab.catalog),
                 tab.expanded.clone(),
             )
         };
@@ -115,7 +116,7 @@ impl KoyoApp {
         &mut self,
         profile: ConnectionProfile,
         shared: Option<ConnectionInfo>,
-        catalog: CatalogSnapshot,
+        catalog: Arc<CatalogSnapshot>,
         expanded: BTreeSet<String>,
         schema: String,
         table: String,
@@ -131,7 +132,7 @@ impl KoyoApp {
                 &schema,
                 &table,
                 shared.clone(),
-                catalog.clone(),
+                Arc::clone(&catalog),
                 window,
                 cx,
             )
@@ -150,10 +151,7 @@ impl KoyoApp {
 
         let mut tab =
             self.make_table_tab(profile.clone(), schema.clone(), table.clone(), window, cx);
-        tab.tables = catalog.tables.clone();
-        tab.schema_objects = catalog.schema_objects.clone();
-        tab.metadata_groups = catalog.metadata_groups.clone();
-        tab.columns = catalog.columns.clone();
+        tab.catalog = Arc::clone(&catalog);
         tab.expanded = expanded;
         if let Some(connection) = shared {
             tab.connection = Some(connection);
@@ -165,7 +163,7 @@ impl KoyoApp {
             self.attach_profile_session(profile.id, tab_id, cx);
             let needs_catalog = self
                 .tab_index(tab_id)
-                .is_some_and(|index| self.tabs[index].tables.is_empty())
+                .is_some_and(|index| self.tabs[index].catalog.tables.is_empty())
                 && !self.tabs.iter().any(|tab| {
                     tab.catalog_loading
                         && tab
@@ -307,10 +305,12 @@ impl KoyoApp {
                         this.tabs[index].connection = Some(info.clone());
                         this.tabs[index].profile = Some(profile.clone());
                         this.tabs[index].connecting = false;
-                        this.tabs[index].tables = tables;
-                        this.tabs[index].schema_objects = objects;
-                        this.tabs[index].metadata_groups = metadata;
-                        this.tabs[index].columns = columns;
+                        this.tabs[index].catalog = Arc::new(CatalogSnapshot {
+                            tables,
+                            schema_objects: objects,
+                            metadata_groups: metadata,
+                            columns,
+                        });
                         if let Some(error) = catalog_error {
                             this.tabs[index].notice = error;
                         }
@@ -405,7 +405,7 @@ impl KoyoApp {
                 (
                     tab.profile.clone(),
                     tab.connection.clone(),
-                    CatalogSnapshot::from_tab(tab),
+                    Arc::clone(&tab.catalog),
                     tab.expanded.clone(),
                 )
             });
@@ -425,10 +425,7 @@ impl KoyoApp {
         let sql = object_definition_sql(profile.engine, kind, &schema, &name);
         let mut tab = self.make_query_tab(Some(profile.clone()), window, cx);
         tab.title = format!("{schema}.{name}").into();
-        tab.tables = catalog.tables;
-        tab.schema_objects = catalog.schema_objects;
-        tab.metadata_groups = catalog.metadata_groups;
-        tab.columns = catalog.columns;
+        tab.catalog = catalog;
         tab.expanded = expanded;
         if let TabBody::Query(query) = &mut tab.body {
             query.editor.update(cx, |editor, cx| {
@@ -464,7 +461,7 @@ impl KoyoApp {
         schema: &str,
         table: &str,
         connection: Option<koyo_core::models::ConnectionInfo>,
-        catalog: CatalogSnapshot,
+        catalog: Arc<CatalogSnapshot>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {

@@ -16,7 +16,7 @@ impl KoyoApp {
         &self,
         palette: &Palette,
         tab_id: u64,
-        connection_rows: &[ConnectionEntry],
+        connection_rows: &[ConnectionEntry<'_>],
         selected_profile: Option<Uuid>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -167,7 +167,7 @@ impl KoyoApp {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .child(connection_host(&entry.profile)),
+                                            .child(connection_host(entry.profile)),
                                     )
                                     .child({
                                         let dot = div()

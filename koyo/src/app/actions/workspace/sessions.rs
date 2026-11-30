@@ -118,8 +118,8 @@ impl KoyoApp {
         }
     }
 
-    pub(super) fn tab_catalog(&self, index: usize) -> CatalogSnapshot {
-        CatalogSnapshot::from_tab(&self.tabs[index])
+    pub(super) fn tab_catalog(&self, index: usize) -> Arc<CatalogSnapshot> {
+        Arc::clone(&self.tabs[index].catalog)
     }
 
     /// One live session per profile is reused across panes. A reconnect from
@@ -128,7 +128,7 @@ impl KoyoApp {
     pub(crate) fn connection_for_profile(
         &mut self,
         profile: &ConnectionProfile,
-    ) -> Option<(ConnectionInfo, CatalogSnapshot)> {
+    ) -> Option<(ConnectionInfo, Arc<CatalogSnapshot>)> {
         if let Some((index, tab)) = self.tabs.iter().enumerate().find(|(_, tab)| {
             tab.connection.as_ref().is_some_and(|connection| {
                 connection.profile.id == profile.id
@@ -148,15 +148,7 @@ impl KoyoApp {
                 self.disconnect_session(parked.connection.session_id);
                 continue;
             }
-            return Some((
-                parked.connection,
-                CatalogSnapshot {
-                    tables: parked.tables,
-                    schema_objects: parked.schema_objects,
-                    metadata_groups: parked.metadata_groups,
-                    columns: parked.columns,
-                },
-            ));
+            return Some((parked.connection, parked.catalog));
         }
     }
 
@@ -286,10 +278,7 @@ impl KoyoApp {
             self.tabs[index].catalog_loading = false;
             // The catalog belongs to the session that just closed. Keeping it
             // would leave the explorer showing another server's objects.
-            self.tabs[index].tables.clear();
-            self.tabs[index].schema_objects.clear();
-            self.tabs[index].metadata_groups.clear();
-            self.tabs[index].columns.clear();
+            self.tabs[index].catalog = Arc::default();
             if let TabBody::Query(query) = &mut self.tabs[index].body {
                 query.completion.borrow_mut().clear();
             }
@@ -397,7 +386,7 @@ impl KoyoApp {
         &mut self,
         tab_id: u64,
         connection: ConnectionInfo,
-        catalog: CatalogSnapshot,
+        catalog: Arc<CatalogSnapshot>,
         _cx: &mut Context<Self>,
     ) -> bool {
         let Some(index) = self.tab_index(tab_id) else {
@@ -420,10 +409,7 @@ impl KoyoApp {
         self.tabs[index].connection_attempt = None;
         self.tabs[index].profile = Some(profile);
         self.tabs[index].notice.clear();
-        self.tabs[index].tables = catalog.tables.clone();
-        self.tabs[index].schema_objects = catalog.schema_objects.clone();
-        self.tabs[index].metadata_groups = catalog.metadata_groups.clone();
-        self.tabs[index].columns = catalog.columns.clone();
+        self.tabs[index].catalog = Arc::clone(&catalog);
         match &mut self.tabs[index].body {
             TabBody::Query(query) => {
                 query.completion.borrow_mut().replace(

@@ -2,13 +2,13 @@ use koyo_core::models::ConnectionProfile;
 use uuid::Uuid;
 
 /// One row in the sidebar connection list.
-pub(super) struct ConnectionEntry {
-    pub(super) profile: ConnectionProfile,
+pub(super) struct ConnectionEntry<'a> {
+    pub(super) profile: &'a ConnectionProfile,
     pub(super) session_id: Option<Uuid>,
     pub(super) connecting: bool,
 }
 
-impl ConnectionEntry {
+impl ConnectionEntry<'_> {
     pub(super) fn is_live(&self) -> bool {
         self.session_id.is_some()
     }
@@ -17,12 +17,12 @@ impl ConnectionEntry {
 /// Collapse live sessions and in-flight connects into one row per profile.
 /// A disconnected tab is not a connection, so it keeps its reconnect control
 /// in the workspace instead of a grey row here.
-pub(super) fn merge_connection_entries(
-    mut entries: Vec<ConnectionEntry>,
+pub(super) fn merge_connection_entries<'a>(
+    mut entries: Vec<ConnectionEntry<'a>>,
     order: &[Uuid],
-) -> Vec<ConnectionEntry> {
+) -> Vec<ConnectionEntry<'a>> {
     entries.retain(|entry| entry.is_live() || entry.connecting);
-    let mut merged: Vec<ConnectionEntry> = Vec::new();
+    let mut merged: Vec<ConnectionEntry<'a>> = Vec::new();
     for entry in entries {
         match merged
             .iter_mut()
@@ -45,8 +45,22 @@ pub(super) fn merge_connection_entries(
     merged
 }
 
-fn entry_rank(entry: &ConnectionEntry) -> u8 {
+fn entry_rank(entry: &ConnectionEntry<'_>) -> u8 {
     if entry.session_id.is_some() { 0 } else { 1 }
+}
+
+/// Case-insensitive ASCII substring search. `needle_lower` must already be
+/// lowercased; `haystack` is folded on the fly so no allocation is needed.
+pub(super) fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> bool {
+    let needle = needle_lower.as_bytes();
+    if needle.is_empty() {
+        return true;
+    }
+    let haystack = haystack.as_bytes();
+    needle.len() <= haystack.len()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// Target shown on the row: host and port, or the SQLite file name.
@@ -80,10 +94,10 @@ mod tests {
     }
 
     fn entry(
-        profile: ConnectionProfile,
+        profile: &ConnectionProfile,
         session_id: Option<Uuid>,
         connecting: bool,
-    ) -> ConnectionEntry {
+    ) -> ConnectionEntry<'_> {
         ConnectionEntry {
             profile,
             session_id,
@@ -98,9 +112,9 @@ mod tests {
         let live_session = Uuid::new_v4();
         let rows = merge_connection_entries(
             vec![
-                entry(alpha.clone(), None, false),
-                entry(alpha.clone(), Some(live_session), false),
-                entry(beta.clone(), Some(Uuid::new_v4()), false),
+                entry(&alpha, None, false),
+                entry(&alpha, Some(live_session), false),
+                entry(&beta, Some(Uuid::new_v4()), false),
             ],
             &[beta.id, alpha.id],
         );
@@ -114,7 +128,7 @@ mod tests {
     #[test]
     fn disconnected_tabs_are_not_listed() {
         let alpha = profile("alpha");
-        let rows = merge_connection_entries(vec![entry(alpha.clone(), None, false)], &[alpha.id]);
+        let rows = merge_connection_entries(vec![entry(&alpha, None, false)], &[alpha.id]);
         assert!(rows.is_empty());
     }
 
@@ -122,16 +136,41 @@ mod tests {
     fn a_connecting_profile_is_listed_once() {
         let alpha = profile("alpha");
         let rows = merge_connection_entries(
-            vec![
-                entry(alpha.clone(), None, false),
-                entry(alpha.clone(), None, true),
-            ],
+            vec![entry(&alpha, None, false), entry(&alpha, None, true)],
             &[alpha.id],
         );
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].connecting);
         assert!(!rows[0].is_live());
+    }
+
+    #[test]
+    fn empty_needle_matches_everything() {
+        assert!(contains_ignore_ascii_case("", ""));
+        assert!(contains_ignore_ascii_case("anything", ""));
+    }
+
+    #[test]
+    fn matcher_folds_ascii_case() {
+        assert!(contains_ignore_ascii_case("Users", "us"));
+        assert!(contains_ignore_ascii_case("USERS", "users"));
+        assert!(contains_ignore_ascii_case("MixedCase", "case"));
+        assert!(contains_ignore_ascii_case("public.users", "users"));
+    }
+
+    #[test]
+    fn matcher_rejects_non_matches() {
+        assert!(!contains_ignore_ascii_case("users", "orders"));
+        assert!(!contains_ignore_ascii_case("abc", "abcd"));
+        assert!(!contains_ignore_ascii_case("", "a"));
+    }
+
+    #[test]
+    fn matcher_handles_unicode_without_panicking() {
+        assert!(contains_ignore_ascii_case("naïve", "na"));
+        assert!(contains_ignore_ascii_case("naïve", &"ÏVE".to_lowercase()));
+        assert!(!contains_ignore_ascii_case("日本語", "x"));
     }
 
     #[test]
