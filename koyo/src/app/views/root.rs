@@ -1,4 +1,6 @@
 use gpui_kit::component::TitleBar;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{IconName, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{CursorStyle, InteractiveElement};
@@ -119,6 +121,42 @@ impl Render for KoyoApp {
                             .text_color(palette.muted)
                             .child("Database client"),
                     ),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(widgets::button_tooltip(
+                        Button::new("titlebar-connection")
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Plus)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_connection_dialog(None, window, cx);
+                            })),
+                        "New connection",
+                    ))
+                    .child(widgets::button_tooltip(
+                        Button::new("titlebar-settings")
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Settings2)
+                            .accessibility_label("Open settings")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings(window, cx);
+                            })),
+                        "Settings",
+                    ))
+                    .child(widgets::button_tooltip(
+                        Button::new("titlebar-hide-sidebar")
+                            .ghost()
+                            .compact()
+                            .icon(IconName::PanelLeftClose)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_sidebar(cx);
+                            })),
+                        "Hide sidebar",
+                    )),
             );
 
         div()
@@ -138,30 +176,33 @@ impl Render for KoyoApp {
                     .flex_1()
                     .min_h(px(0.0))
                     .when(self.sidebar_open, |this| {
-                        this.child(self.render_sidebar(&palette, cx)).child(
-                            div()
-                                .id("sidebar-divider")
-                                .w(px(SIDEBAR_DIVIDER_WIDTH))
-                                .h_full()
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor(CursorStyle::ResizeLeftRight)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.sidebar_resizing = true;
-                                        this.set_sidebar_width(
-                                            f32::from(event.position.x)
-                                                - SIDEBAR_DIVIDER_WIDTH / 2.0,
-                                            cx,
-                                        );
-                                    }),
-                                )
-                                .child(div().w(px(1.0)).h_full().bg(palette.comet_border_vertical)),
-                        )
+                        this.child(self.render_sidebar(&palette, !show_custom_titlebar, cx))
+                            .child(
+                                div()
+                                    .id("sidebar-divider")
+                                    .w(px(SIDEBAR_DIVIDER_WIDTH))
+                                    .h_full()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor(CursorStyle::ResizeLeftRight)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            this.sidebar_resizing = true;
+                                            this.set_sidebar_width(
+                                                f32::from(event.position.x)
+                                                    - SIDEBAR_DIVIDER_WIDTH / 2.0,
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                    .child(
+                                        div().w(px(1.0)).h_full().bg(palette.comet_border_vertical),
+                                    ),
+                            )
                     })
                     .child(self.render_workspace(window, &palette, cx))
                     .when_some(ai, |this, (divider, panel)| {

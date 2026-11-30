@@ -80,6 +80,7 @@ impl KoyoApp {
     pub(super) fn render_sidebar(
         &self,
         palette: &Palette,
+        include_header: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(tab) = self.sidebar_index().and_then(|index| self.tabs.get(index)) else {
@@ -713,7 +714,8 @@ impl KoyoApp {
             .h_full()
             .flex_shrink_0()
             .bg(palette.sidebar_gradient)
-            .child(
+            .when(include_header, |this| {
+                this.child(
                 div()
                     .flex()
                     .items_center()
@@ -771,7 +773,8 @@ impl KoyoApp {
                                 "Hide sidebar",
                             )),
                     ),
-            )
+                )
+            })
             .child(
                 v_flex()
                     .gap_1()
