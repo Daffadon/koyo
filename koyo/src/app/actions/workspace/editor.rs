@@ -7,10 +7,13 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         let Some(editor) = self.focused_index().and_then(|index| {
-            self.tabs.get(index).and_then(|tab| match &tab.body {
-                TabBody::Query(query) => Some(query.editor.clone()),
-                TabBody::Table(_) => None,
-            })
+            self.workspace
+                .tabs
+                .get(index)
+                .and_then(|tab| match &tab.body {
+                    TabBody::Query(query) => Some(query.editor.clone()),
+                    TabBody::Table(_) => None,
+                })
         }) else {
             return;
         };

@@ -74,7 +74,8 @@ pub(super) fn prune_scroll_handles(app: &KoyoApp) {
     TABLE_SCROLL_HANDLES.with(|handles| {
         let mut handles = handles.borrow_mut();
         handles.retain(|tab_id, _| {
-            app.tabs
+            app.workspace
+                .tabs
                 .iter()
                 .any(|tab| tab.id == *tab_id && matches!(tab.body, TabBody::Table(_)))
         });
@@ -85,7 +86,8 @@ pub(super) fn prune_scroll_handles(app: &KoyoApp) {
     TABLE_PAGE_OFFSETS.with(|offsets| {
         let mut offsets = offsets.borrow_mut();
         offsets.retain(|tab_id, _| {
-            app.tabs
+            app.workspace
+                .tabs
                 .iter()
                 .any(|tab| tab.id == *tab_id && matches!(tab.body, TabBody::Table(_)))
         });
@@ -101,7 +103,7 @@ pub(super) fn render(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let Some(tab) = app.tabs.get(index) else {
+    let Some(tab) = app.workspace.tabs.get(index) else {
         return div().into_any_element();
     };
     let TabBody::Table(table) = &tab.body else {
@@ -143,7 +145,9 @@ pub(super) fn render(
     let editable = page.is_some_and(|page| page.editable) && connected;
     let columns = page.map(|page| page.columns.as_slice()).unwrap_or(&[]);
     let offset = page.map(|page| page.offset).unwrap_or(0);
-    let limit = page.map(|page| page.limit).unwrap_or(app.page_limit);
+    let limit = page
+        .map(|page| page.limit)
+        .unwrap_or(app.settings.page_limit);
     let next_offset = offset.checked_add(limit);
     let has_more = page.is_some_and(|page| page.has_more);
     let total_rows = page

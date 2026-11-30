@@ -1,12 +1,13 @@
 use gpui_kit::component::input::InputEvent;
 
+use super::super::planning::{CloseSessionAction, close_session_action};
 use super::*;
 
 impl KoyoApp {
     fn schedule_editor_persist(&mut self, cx: &mut Context<Self>) {
         // Dropping the previous debounce task cancels it.
-        self.editor_persist_task.take();
-        self.editor_persist_task = Some(cx.spawn(async move |this, cx| {
+        self.workspace.editor_persist_task.take();
+        self.workspace.editor_persist_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -18,20 +19,20 @@ impl KoyoApp {
     }
 
     pub(crate) fn tab_index(&self, tab_id: u64) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.id == tab_id)
+        self.workspace.tabs.iter().position(|tab| tab.id == tab_id)
     }
 
     pub(crate) fn pane_tab_ids(&self, pane: Pane) -> &[u64] {
         match pane {
-            Pane::Primary => &self.primary_tabs,
-            Pane::Secondary => &self.secondary_tabs,
+            Pane::Primary => &self.workspace.primary_tabs,
+            Pane::Secondary => &self.workspace.secondary_tabs,
         }
     }
 
     pub(crate) fn tab_scroll(&self, pane: Pane) -> &ScrollHandle {
         match pane {
-            Pane::Primary => &self.primary_tab_scroll,
-            Pane::Secondary => &self.secondary_tab_scroll,
+            Pane::Primary => &self.workspace.primary_tab_scroll,
+            Pane::Secondary => &self.workspace.secondary_tab_scroll,
         }
     }
 
@@ -42,8 +43,8 @@ impl KoyoApp {
 
     pub(crate) fn pane_selected(&self, pane: Pane) -> usize {
         let active = match pane {
-            Pane::Primary => self.primary_active,
-            Pane::Secondary => self.secondary_active,
+            Pane::Primary => self.workspace.primary_active,
+            Pane::Secondary => self.workspace.secondary_active,
         };
         self.pane_tab_ids(pane)
             .iter()
@@ -53,8 +54,8 @@ impl KoyoApp {
 
     pub(crate) fn pane_active_id(&self, pane: Pane) -> Option<u64> {
         let id = match pane {
-            Pane::Primary => self.primary_active,
-            Pane::Secondary if self.split.is_some() => self.secondary_active,
+            Pane::Primary => self.workspace.primary_active,
+            Pane::Secondary if self.workspace.split.is_some() => self.workspace.secondary_active,
             Pane::Secondary => 0,
         };
         (id != 0 && self.tab_index(id).is_some()).then_some(id)
@@ -65,19 +66,20 @@ impl KoyoApp {
     }
 
     pub(crate) fn focused_index(&self) -> Option<usize> {
-        self.pane_index(self.focus)
+        self.pane_index(self.workspace.focus)
             .or_else(|| self.pane_index(Pane::Primary))
     }
 
     pub(crate) fn sidebar_index(&self) -> Option<usize> {
-        self.sidebar_tab
+        self.workspace
+            .sidebar_tab
             .and_then(|id| self.tab_index(id))
             .or_else(|| self.focused_index())
     }
 
     pub(crate) fn focus_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
-        if self.pane_index(pane).is_some() && self.focus != pane {
-            self.focus = pane;
+        if self.pane_index(pane).is_some() && self.workspace.focus != pane {
+            self.workspace.focus = pane;
             self.persist_state(cx);
             cx.notify();
         }
@@ -85,29 +87,30 @@ impl KoyoApp {
 
     pub(crate) fn add_tab(&mut self, tab: Tab, pane: Pane) -> u64 {
         let id = tab.id;
-        self.tabs.push(tab);
-        let pane = if pane == Pane::Secondary && self.split.is_none() {
+        self.workspace.tabs.push(tab);
+        let pane = if pane == Pane::Secondary && self.workspace.split.is_none() {
             Pane::Primary
         } else {
             pane
         };
         match pane {
             Pane::Primary => {
-                self.primary_tabs.push(id);
-                self.primary_active = id;
+                self.workspace.primary_tabs.push(id);
+                self.workspace.primary_active = id;
             }
             Pane::Secondary => {
-                self.secondary_tabs.push(id);
-                self.secondary_active = id;
+                self.workspace.secondary_tabs.push(id);
+                self.workspace.secondary_active = id;
             }
         }
         self.reveal_active_tab(pane);
         let source_live = self
+            .workspace
             .sidebar_tab
             .and_then(|tab_id| self.tab_index(tab_id))
-            .is_some_and(|index| self.tabs[index].connection.is_some());
+            .is_some_and(|index| self.workspace.tabs[index].connection.is_some());
         if !source_live {
-            self.sidebar_tab = Some(id);
+            self.workspace.sidebar_tab = Some(id);
         }
         id
     }
@@ -144,13 +147,10 @@ impl KoyoApp {
         let Some(index) = self.tab_index(source_id) else {
             return self.make_query_tab(None, window, cx);
         };
-        let source = &self.tabs[index];
+        let source = &self.workspace.tabs[index];
         let profile = source.profile.clone();
         let connection = source.connection.clone();
-        let tables = source.tables.clone();
-        let schema_objects = source.schema_objects.clone();
-        let metadata_groups = source.metadata_groups.clone();
-        let columns = source.columns.clone();
+        let catalog = Arc::clone(&source.catalog);
         let expanded = source.expanded.clone();
         let title = source.title.clone();
         let body = match &source.body {
@@ -189,10 +189,11 @@ impl KoyoApp {
                     });
                     query.starter = starter;
                     query.result_view = result_view;
-                    query
-                        .completion
-                        .borrow_mut()
-                        .replace(&tables, &schema_objects, &columns);
+                    query.completion.borrow_mut().replace(
+                        &catalog.tables,
+                        &catalog.schema_objects,
+                        &catalog.columns,
+                    );
                 }
                 tab
             }
@@ -237,10 +238,7 @@ impl KoyoApp {
         };
         tab.title = title;
         tab.connection = connection;
-        tab.tables = tables;
-        tab.schema_objects = schema_objects;
-        tab.metadata_groups = metadata_groups;
-        tab.columns = columns;
+        tab.catalog = catalog;
         tab.expanded = expanded;
         tab.connecting = false;
         tab.notice.clear();
@@ -253,19 +251,21 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split == Some(axis) {
-            self.primary_tabs.extend(self.secondary_tabs.drain(..));
-            self.secondary_active = 0;
-            self.split = None;
-            self.focus = Pane::Primary;
+        if self.workspace.split == Some(axis) {
+            self.workspace
+                .primary_tabs
+                .extend(self.workspace.secondary_tabs.drain(..));
+            self.workspace.secondary_active = 0;
+            self.workspace.split = None;
+            self.workspace.focus = Pane::Primary;
             self.persist_state(cx);
             cx.notify();
             return;
         }
-        if self.split.is_none() {
-            self.split = Some(axis);
+        if self.workspace.split.is_none() {
+            self.workspace.split = Some(axis);
             let source_id = self
-                .pane_active_id(self.focus)
+                .pane_active_id(self.workspace.focus)
                 .or_else(|| self.pane_active_id(Pane::Primary));
             let tab = match source_id {
                 Some(tab_id) => self.duplicate_tab(tab_id, window, cx),
@@ -273,37 +273,53 @@ impl KoyoApp {
             };
             let id = self.add_tab(tab, Pane::Secondary);
             if let Some(index) = self.tab_index(id)
-                && let Some(connection) = self.tabs[index].connection.as_ref()
-                && self.tabs[index].tables.is_empty()
+                && let Some(connection) = self.workspace.tabs[index].connection.as_ref()
+                && self.workspace.tabs[index].catalog.tables.is_empty()
                 && !self.session_is_busy(connection.session_id)
             {
                 self.load_tables(id, cx);
             }
         } else {
-            self.split = Some(axis);
+            self.workspace.split = Some(axis);
         }
-        self.focus = Pane::Primary;
+        self.workspace.focus = Pane::Primary;
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn normalize_panes(&mut self) {
-        let valid = self.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
-        self.primary_tabs.retain(|id| valid.contains(id));
-        self.secondary_tabs.retain(|id| valid.contains(id));
-        if !self.primary_tabs.contains(&self.primary_active) {
-            self.primary_active = self.primary_tabs.first().copied().unwrap_or(0);
+        let valid = self
+            .workspace
+            .tabs
+            .iter()
+            .map(|tab| tab.id)
+            .collect::<Vec<_>>();
+        self.workspace.primary_tabs.retain(|id| valid.contains(id));
+        self.workspace
+            .secondary_tabs
+            .retain(|id| valid.contains(id));
+        if !self
+            .workspace
+            .primary_tabs
+            .contains(&self.workspace.primary_active)
+        {
+            self.workspace.primary_active =
+                self.workspace.primary_tabs.first().copied().unwrap_or(0);
         }
-        if self.split.is_none() || self.secondary_tabs.is_empty() {
-            self.split = None;
-            self.secondary_tabs.clear();
-            self.secondary_active = 0;
-            self.focus = Pane::Primary;
-        } else if !self.secondary_tabs.contains(&self.secondary_active) {
-            self.secondary_active = self.secondary_tabs[0];
+        if self.workspace.split.is_none() || self.workspace.secondary_tabs.is_empty() {
+            self.workspace.split = None;
+            self.workspace.secondary_tabs.clear();
+            self.workspace.secondary_active = 0;
+            self.workspace.focus = Pane::Primary;
+        } else if !self
+            .workspace
+            .secondary_tabs
+            .contains(&self.workspace.secondary_active)
+        {
+            self.workspace.secondary_active = self.workspace.secondary_tabs[0];
         }
-        if self.focus == Pane::Secondary && self.pane_index(Pane::Secondary).is_none() {
-            self.focus = Pane::Primary;
+        if self.workspace.focus == Pane::Secondary && self.pane_index(Pane::Secondary).is_none() {
+            self.workspace.focus = Pane::Primary;
         }
     }
 
@@ -313,8 +329,8 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Tab {
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.workspace.next_tab_id;
+        self.workspace.next_tab_id += 1;
         let engine = profile
             .as_ref()
             .map(|profile| profile.engine)
@@ -350,10 +366,7 @@ impl KoyoApp {
             title,
             profile,
             connection: None,
-            tables: Vec::new(),
-            schema_objects: Vec::new(),
-            metadata_groups: Vec::new(),
-            columns: Vec::new(),
+            catalog: Arc::default(),
             expanded: BTreeSet::new(),
             notice: String::new(),
             connecting: false,
@@ -391,8 +404,8 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Tab {
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.workspace.next_tab_id;
+        self.workspace.next_tab_id += 1;
         let filter_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Filter: column = value AND column2 contains text")
@@ -403,10 +416,7 @@ impl KoyoApp {
             title: format!("{schema}.{table}").into(),
             profile: Some(profile),
             connection: None,
-            tables: Vec::new(),
-            schema_objects: Vec::new(),
-            metadata_groups: Vec::new(),
-            columns: Vec::new(),
+            catalog: Arc::default(),
             expanded: BTreeSet::new(),
             notice: String::new(),
             connecting: true,
@@ -416,7 +426,7 @@ impl KoyoApp {
             body: TabBody::Table(TableTab {
                 schema,
                 table,
-                page_limit: self.page_limit,
+                page_limit: self.settings.page_limit,
                 mode: TableMode::Data,
                 foreign_keys: Vec::new(),
                 foreign_keys_loading: false,
@@ -450,12 +460,12 @@ impl KoyoApp {
     pub(crate) fn new_sql_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self
             .sidebar_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.workspace.tabs.get(index))
             .map(|tab| {
                 (
                     tab.profile.clone(),
                     tab.connection.clone(),
-                    CatalogSnapshot::from_tab(tab),
+                    Arc::clone(&tab.catalog),
                 )
             });
         let (profile, mut shared, mut catalog) = source.unwrap_or_default();
@@ -475,10 +485,7 @@ impl KoyoApp {
         if let Some(connection) = shared.clone() {
             tab.connection = Some(connection);
             tab.connecting = false;
-            tab.tables = catalog.tables.clone();
-            tab.schema_objects = catalog.schema_objects.clone();
-            tab.metadata_groups = catalog.metadata_groups.clone();
-            tab.columns = catalog.columns.clone();
+            tab.catalog = Arc::clone(&catalog);
             if let TabBody::Query(query) = &mut tab.body {
                 query.completion.borrow_mut().replace(
                     &catalog.tables,
@@ -489,9 +496,9 @@ impl KoyoApp {
         } else if waiting {
             tab.notice = "Waiting for the connection to finish.".into();
         }
-        let tab_id = self.add_tab(tab, self.focus);
+        let tab_id = self.add_tab(tab, self.workspace.focus);
         if let Some(connection) = shared {
-            let loading = self.tabs.iter().any(|tab| {
+            let loading = self.workspace.tabs.iter().any(|tab| {
                 tab.catalog_loading
                     && tab
                         .connection
@@ -512,7 +519,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.pane_active_id(self.focus) else {
+        let Some(tab_id) = self.pane_active_id(self.workspace.focus) else {
             return;
         };
         self.close_tab(tab_id, window, cx);
@@ -522,7 +529,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let session_id = self.tabs[index]
+        let session_id = self.workspace.tabs[index]
             .connection
             .as_ref()
             .map(|connection| connection.session_id);
@@ -531,7 +538,7 @@ impl KoyoApp {
         let open_transaction =
             session_id.is_some_and(|session_id| self.session_transaction_open(session_id));
         let needs_confirm = (open_transaction && last_session_tab)
-            || match &self.tabs[index].body {
+            || match &self.workspace.tabs[index].body {
                 TabBody::Query(query) => query.running || query_has_unsaved_sql(query, cx),
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
             };
@@ -553,100 +560,105 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Table(table) = &mut self.tabs[index].body
+        if let TabBody::Table(table) = &mut self.workspace.tabs[index].body
             && let Some(abort) = table.export_abort.take()
         {
             abort.abort();
         }
-        if let Some(connection) = self.tabs[index].connection.clone()
-            && !self.session_in_use(connection.session_id, Some(tab_id))
-        {
+        if let Some(connection) = self.workspace.tabs[index].connection.clone() {
             let busy = self.session_transaction_open(connection.session_id)
                 || self.session_is_busy(connection.session_id);
-            if busy || self.idle_pool_size == 0 {
-                self.disconnect_session(connection.session_id);
-            } else {
-                let profile = self.tabs[index]
-                    .profile
-                    .clone()
-                    .unwrap_or_else(|| connection.profile.clone());
-                let pooled_session_id = connection.session_id;
-                // Idle connections are pooled for reuse. Keep one per profile
-                // so session state cannot leak between two profiles, and cap
-                // the pool so closed tabs cannot leave hidden sessions forever.
-                let previous = std::mem::take(&mut self.parked_connections);
-                for parked in previous {
-                    if parked.profile.id == profile.id {
-                        self.disconnect_session(parked.connection.session_id);
-                    } else {
-                        self.parked_connections.push(parked);
+            match close_session_action(
+                self.session_in_use(connection.session_id, Some(tab_id)),
+                busy,
+                self.settings.idle_pool_size,
+            ) {
+                CloseSessionAction::Keep => {}
+                CloseSessionAction::Disconnect => {
+                    self.disconnect_session(connection.session_id);
+                }
+                CloseSessionAction::Park => {
+                    let profile = self.workspace.tabs[index]
+                        .profile
+                        .clone()
+                        .unwrap_or_else(|| connection.profile.clone());
+                    let pooled_session_id = connection.session_id;
+                    // Idle connections are pooled for reuse. Keep one per profile
+                    // so session state cannot leak between two profiles, and cap
+                    // the pool so closed tabs cannot leave hidden sessions forever.
+                    let previous = std::mem::take(&mut self.workspace.parked_connections);
+                    for parked in previous {
+                        if parked.profile.id == profile.id {
+                            self.disconnect_session(parked.connection.session_id);
+                        } else {
+                            self.workspace.parked_connections.push(parked);
+                        }
                     }
+                    self.workspace.parked_connections.push(LiveConnection {
+                        profile,
+                        connection,
+                        catalog: Arc::clone(&self.workspace.tabs[index].catalog),
+                        parked_at: std::time::Instant::now(),
+                    });
+                    let limit = self.settings.idle_pool_size.min(MAX_IDLE_POOL_SIZE);
+                    while self.workspace.parked_connections.len() > limit {
+                        let evicted = self.workspace.parked_connections.remove(0);
+                        self.disconnect_session(evicted.connection.session_id);
+                    }
+                    self.spawn_pool_probe(pooled_session_id, cx);
                 }
-                self.parked_connections.push(LiveConnection {
-                    profile,
-                    connection,
-                    tables: self.tabs[index].tables.clone(),
-                    schema_objects: self.tabs[index].schema_objects.clone(),
-                    metadata_groups: self.tabs[index].metadata_groups.clone(),
-                    columns: self.tabs[index].columns.clone(),
-                    parked_at: std::time::Instant::now(),
-                });
-                let limit = self.idle_pool_size.min(MAX_IDLE_POOL_SIZE);
-                while self.parked_connections.len() > limit {
-                    let evicted = self.parked_connections.remove(0);
-                    self.disconnect_session(evicted.connection.session_id);
-                }
-                self.spawn_pool_probe(pooled_session_id, cx);
             }
         }
-        self.tabs[index].connection = None;
+        self.workspace.tabs[index].connection = None;
         if self
+            .workspace
             .cell_edit
             .as_ref()
             .is_some_and(|edit| edit.tab_id == tab_id)
         {
-            self.cell_edit = None;
+            self.workspace.cell_edit = None;
         }
         if self
+            .workspace
             .export
             .as_ref()
             .is_some_and(|dialog| dialog.tab_id == tab_id)
         {
-            self.export = None;
+            self.workspace.export = None;
         }
-        let pane = if self.primary_tabs.contains(&tab_id) {
+        let pane = if self.workspace.primary_tabs.contains(&tab_id) {
             Some(Pane::Primary)
-        } else if self.secondary_tabs.contains(&tab_id) {
+        } else if self.workspace.secondary_tabs.contains(&tab_id) {
             Some(Pane::Secondary)
         } else {
             None
         };
         if let Some(pane) = pane {
             let ids = match pane {
-                Pane::Primary => &mut self.primary_tabs,
-                Pane::Secondary => &mut self.secondary_tabs,
+                Pane::Primary => &mut self.workspace.primary_tabs,
+                Pane::Secondary => &mut self.workspace.secondary_tabs,
             };
             let closed_position = ids.iter().position(|id| *id == tab_id).unwrap_or(0);
             ids.retain(|id| *id != tab_id);
             let active = match pane {
-                Pane::Primary => &mut self.primary_active,
-                Pane::Secondary => &mut self.secondary_active,
+                Pane::Primary => &mut self.workspace.primary_active,
+                Pane::Secondary => &mut self.workspace.secondary_active,
             };
             if *active == tab_id {
                 *active = neighbor_after_close(ids, closed_position);
             }
         }
-        self.tabs.remove(index);
+        self.workspace.tabs.remove(index);
         self.normalize_panes();
-        if self.sidebar_tab == Some(tab_id) {
-            self.sidebar_tab = self
-                .pane_active_id(self.focus)
-                .or_else(|| self.tabs.first().map(|tab| tab.id));
+        if self.workspace.sidebar_tab == Some(tab_id) {
+            self.workspace.sidebar_tab = self
+                .pane_active_id(self.workspace.focus)
+                .or_else(|| self.workspace.tabs.first().map(|tab| tab.id));
         }
         if let Some(pane) = pane {
             self.reveal_active_tab(pane);
         }
-        if let Some(active) = self.pane_active_id(self.focus) {
+        if let Some(active) = self.pane_active_id(self.workspace.focus) {
             self.auto_connect_tab(active, cx);
         }
         self.persist_state(cx);
@@ -660,12 +672,12 @@ impl KoyoApp {
         pane: Pane,
         cx: &mut Context<Self>,
     ) {
-        if tab_id == target_id || (pane == Pane::Secondary && self.split.is_none()) {
+        if tab_id == target_id || (pane == Pane::Secondary && self.workspace.split.is_none()) {
             return;
         }
-        let source = if self.primary_tabs.contains(&tab_id) {
+        let source = if self.workspace.primary_tabs.contains(&tab_id) {
             Some(Pane::Primary)
-        } else if self.secondary_tabs.contains(&tab_id) {
+        } else if self.workspace.secondary_tabs.contains(&tab_id) {
             Some(Pane::Secondary)
         } else {
             None
@@ -682,31 +694,33 @@ impl KoyoApp {
         };
         match source {
             Pane::Primary => {
-                self.primary_tabs.retain(|id| *id != tab_id);
-                if self.primary_active == tab_id {
-                    self.primary_active = self.primary_tabs.first().copied().unwrap_or(0);
+                self.workspace.primary_tabs.retain(|id| *id != tab_id);
+                if self.workspace.primary_active == tab_id {
+                    self.workspace.primary_active =
+                        self.workspace.primary_tabs.first().copied().unwrap_or(0);
                 }
             }
             Pane::Secondary => {
-                self.secondary_tabs.retain(|id| *id != tab_id);
-                if self.secondary_active == tab_id {
-                    self.secondary_active = self.secondary_tabs.first().copied().unwrap_or(0);
+                self.workspace.secondary_tabs.retain(|id| *id != tab_id);
+                if self.workspace.secondary_active == tab_id {
+                    self.workspace.secondary_active =
+                        self.workspace.secondary_tabs.first().copied().unwrap_or(0);
                 }
             }
         }
         match pane {
             Pane::Primary => {
-                let index = target_index.min(self.primary_tabs.len());
-                self.primary_tabs.insert(index, tab_id);
-                self.primary_active = tab_id;
+                let index = target_index.min(self.workspace.primary_tabs.len());
+                self.workspace.primary_tabs.insert(index, tab_id);
+                self.workspace.primary_active = tab_id;
             }
             Pane::Secondary => {
-                let index = target_index.min(self.secondary_tabs.len());
-                self.secondary_tabs.insert(index, tab_id);
-                self.secondary_active = tab_id;
+                let index = target_index.min(self.workspace.secondary_tabs.len());
+                self.workspace.secondary_tabs.insert(index, tab_id);
+                self.workspace.secondary_active = tab_id;
             }
         }
-        self.focus = pane;
+        self.workspace.focus = pane;
         self.normalize_panes();
         self.reveal_active_tab(pane);
         self.persist_state(cx);
@@ -714,13 +728,13 @@ impl KoyoApp {
     }
 
     pub(crate) fn move_active_tab(&mut self, direction: isize, cx: &mut Context<Self>) {
-        let pane = self.focus;
+        let pane = self.workspace.focus;
         let Some(active) = self.pane_active_id(pane) else {
             return;
         };
         let tabs = match pane {
-            Pane::Primary => &mut self.primary_tabs,
-            Pane::Secondary => &mut self.secondary_tabs,
+            Pane::Primary => &mut self.workspace.primary_tabs,
+            Pane::Secondary => &mut self.workspace.secondary_tabs,
         };
         if !move_tab_id(tabs, active, direction) {
             return;
@@ -731,12 +745,12 @@ impl KoyoApp {
     }
 
     pub(crate) fn move_tab_to_pane(&mut self, tab_id: u64, target: Pane, cx: &mut Context<Self>) {
-        if target == Pane::Secondary && self.split.is_none() {
+        if target == Pane::Secondary && self.workspace.split.is_none() {
             return;
         }
-        let source = if self.primary_tabs.contains(&tab_id) {
+        let source = if self.workspace.primary_tabs.contains(&tab_id) {
             Some(Pane::Primary)
-        } else if self.secondary_tabs.contains(&tab_id) {
+        } else if self.workspace.secondary_tabs.contains(&tab_id) {
             Some(Pane::Secondary)
         } else {
             None
@@ -745,35 +759,37 @@ impl KoyoApp {
             return;
         };
         if source == target {
-            self.focus = target;
+            self.workspace.focus = target;
             cx.notify();
             return;
         }
         match source {
             Pane::Primary => {
-                self.primary_tabs.retain(|id| *id != tab_id);
-                if self.primary_active == tab_id {
-                    self.primary_active = self.primary_tabs.first().copied().unwrap_or(0);
+                self.workspace.primary_tabs.retain(|id| *id != tab_id);
+                if self.workspace.primary_active == tab_id {
+                    self.workspace.primary_active =
+                        self.workspace.primary_tabs.first().copied().unwrap_or(0);
                 }
             }
             Pane::Secondary => {
-                self.secondary_tabs.retain(|id| *id != tab_id);
-                if self.secondary_active == tab_id {
-                    self.secondary_active = self.secondary_tabs.first().copied().unwrap_or(0);
+                self.workspace.secondary_tabs.retain(|id| *id != tab_id);
+                if self.workspace.secondary_active == tab_id {
+                    self.workspace.secondary_active =
+                        self.workspace.secondary_tabs.first().copied().unwrap_or(0);
                 }
             }
         }
         match target {
             Pane::Primary => {
-                self.primary_tabs.push(tab_id);
-                self.primary_active = tab_id;
+                self.workspace.primary_tabs.push(tab_id);
+                self.workspace.primary_active = tab_id;
             }
             Pane::Secondary => {
-                self.secondary_tabs.push(tab_id);
-                self.secondary_active = tab_id;
+                self.workspace.secondary_tabs.push(tab_id);
+                self.workspace.secondary_active = tab_id;
             }
         }
-        self.focus = target;
+        self.workspace.focus = target;
         self.normalize_panes();
         self.reveal_active_tab(target);
         self.persist_state(cx);
@@ -791,10 +807,10 @@ impl KoyoApp {
             return;
         };
         match pane {
-            Pane::Primary => self.primary_active = id,
-            Pane::Secondary => self.secondary_active = id,
+            Pane::Primary => self.workspace.primary_active = id,
+            Pane::Secondary => self.workspace.secondary_active = id,
         }
-        self.focus = pane;
+        self.workspace.focus = pane;
         self.reveal_active_tab(pane);
         self.normalize_panes();
         self.auto_connect_tab(id, cx);
@@ -809,17 +825,17 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = self.pane_tab_ids(self.focus).len();
+        let count = self.pane_tab_ids(self.workspace.focus).len();
         if count < 2 {
             return;
         }
-        let current = self.pane_selected(self.focus);
+        let current = self.pane_selected(self.workspace.focus);
         let next = if direction >= 0 {
             (current + 1) % count
         } else {
             (current + count - 1) % count
         };
-        self.switch_tab(self.focus, next, window, cx);
+        self.switch_tab(self.workspace.focus, next, window, cx);
     }
 
     pub(crate) fn focus_query_editor(
@@ -831,14 +847,14 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &self.tabs[index].body else {
+        let TabBody::Query(query) = &self.workspace.tabs[index].body else {
             return;
         };
         query.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
     pub(super) fn focus_active_query_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab_id) = self.pane_active_id(self.focus) {
+        if let Some(tab_id) = self.pane_active_id(self.workspace.focus) {
             self.focus_query_editor(tab_id, window, cx);
         }
     }
@@ -849,7 +865,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return false;
         };
-        let tab = &self.tabs[index];
+        let tab = &self.workspace.tabs[index];
         if tab.connection.is_some() {
             self.ensure_table_page(tab_id, cx);
             return false;
@@ -867,7 +883,7 @@ impl KoyoApp {
         let empty_catalog = catalog.tables.is_empty();
         let attached = self.attach_connection_to_tab(tab_id, connection, catalog, cx);
         if attached && empty_catalog {
-            let loading = self.tabs.iter().any(|tab| {
+            let loading = self.workspace.tabs.iter().any(|tab| {
                 tab.catalog_loading
                     && tab
                         .connection
@@ -889,7 +905,7 @@ impl KoyoApp {
     /// the same profile. The source catalog is copied so reconnecting does not
     /// fetch the schema once per tab.
     pub(crate) fn apply_pending_starters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for tab in &mut self.tabs {
+        for tab in &mut self.workspace.tabs {
             if let Some(text) = tab.pending_starter.take() {
                 if let TabBody::Query(query) = &mut tab.body {
                     // Replacing a user's SQL on first connect lost work. Only
@@ -914,11 +930,12 @@ impl KoyoApp {
         let Some(source_index) = self.tab_index(source_tab_id) else {
             return 0;
         };
-        let Some(connection) = self.tabs[source_index].connection.clone() else {
+        let Some(connection) = self.workspace.tabs[source_index].connection.clone() else {
             return 0;
         };
         let catalog = self.tab_catalog(source_index);
         let tabs = self
+            .workspace
             .tabs
             .iter()
             .filter(|tab| {
@@ -934,7 +951,7 @@ impl KoyoApp {
             .collect::<Vec<_>>();
         tabs.into_iter()
             .filter(|tab_id| {
-                self.attach_connection_to_tab(*tab_id, connection.clone(), catalog.clone(), cx)
+                self.attach_connection_to_tab(*tab_id, connection.clone(), Arc::clone(&catalog), cx)
             })
             .count()
     }

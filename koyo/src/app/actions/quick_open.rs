@@ -16,11 +16,15 @@ fn table_matches(table: &TableSummary, query: &str) -> bool {
 
 impl KoyoApp {
     pub(crate) fn quick_open_matches(&self, query: &str) -> Vec<TableSummary> {
-        let Some(tab) = self.sidebar_index().and_then(|index| self.tabs.get(index)) else {
+        let Some(tab) = self
+            .sidebar_index()
+            .and_then(|index| self.workspace.tabs.get(index))
+        else {
             return Vec::new();
         };
         let query = query.trim().to_lowercase();
         let mut matches = tab
+            .catalog
             .tables
             .iter()
             .filter(|table| table_matches(table, &query))
@@ -32,7 +36,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn open_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self.quick_open.as_ref() {
+        if let Some(open) = self.workspace.quick_open.as_ref() {
             open.input.read(cx).focus_handle(cx).focus(window, cx);
             return;
         }
@@ -40,7 +44,7 @@ impl KoyoApp {
         let return_focus = window.focused(cx);
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change)
-                && let Some(open) = this.quick_open.as_mut()
+                && let Some(open) = this.workspace.quick_open.as_mut()
             {
                 open.selected = 0;
                 open.scroll.scroll_to_item(0);
@@ -48,7 +52,7 @@ impl KoyoApp {
             }
         });
         input.read(cx).focus_handle(cx).focus(window, cx);
-        self.quick_open = Some(QuickOpen {
+        self.workspace.quick_open = Some(QuickOpen {
             input,
             selected: 0,
             scroll: ScrollHandle::new(),
@@ -59,7 +63,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn close_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.quick_open.take() else {
+        let Some(open) = self.workspace.quick_open.take() else {
             return;
         };
         if let Some(focus) = open.return_focus.clone() {
@@ -71,7 +75,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn move_quick_open(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(open) = self.quick_open.as_ref() else {
+        let Some(open) = self.workspace.quick_open.as_ref() else {
             return;
         };
         let query = open.input.read(cx).value().to_string();
@@ -82,7 +86,7 @@ impl KoyoApp {
         if count == 0 {
             return;
         }
-        let Some(open) = self.quick_open.as_mut() else {
+        let Some(open) = self.workspace.quick_open.as_mut() else {
             return;
         };
         if delta < 0 {
@@ -95,7 +99,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn accept_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.quick_open.as_ref() else {
+        let Some(open) = self.workspace.quick_open.as_ref() else {
             return;
         };
         let query = open.input.read(cx).value().to_string();

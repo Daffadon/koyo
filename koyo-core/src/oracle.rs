@@ -1,9 +1,8 @@
 use crate::common::{self, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT, TableMeta};
 use crate::models::{
-    ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, FilterOperator,
-    ForeignKeyInfo, GridChange, GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet,
-    SchemaObject, SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort,
-    TableSummary,
+    ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, ForeignKeyInfo, GridChange,
+    GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
+    SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use oracledb::{Connection, OracleTimestamp, Row};
 use std::collections::BTreeMap;
@@ -859,47 +858,28 @@ fn build_filter_predicate(
     filters: &[TableFilter],
     params: &mut Vec<Option<String>>,
 ) -> Result<Option<String>, String> {
-    let mut predicates = Vec::with_capacity(filters.len());
-    for filter in filters {
-        let column = common::find_column(columns, &filter.column)?;
-        common::ensure_filter_operator(column, filter.operator)?;
-        let identifier = quote_identifier(&column.name);
-        let value = filter.value.as_deref().filter(|value| !value.is_empty());
-        let predicate = match filter.operator {
-            FilterOperator::Contains => {
-                let value = value
-                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
+    common::build_filter_predicate(
+        columns,
+        filters,
+        params,
+        common::FilterDialect {
+            quote: quote_identifier,
+            bind: |params: &mut Vec<Option<String>>, value: &str| {
                 params.push(Some(value.to_string()));
+                format!(":{}", params.len())
+            },
+            contains: |identifier: &str, placeholder: &str| {
+                format!("INSTR(LOWER(TO_CHAR({identifier})), LOWER({placeholder})) > 0")
+            },
+            boolean: |identifier: &str, is_true: bool| {
                 format!(
-                    "INSTR(LOWER(TO_CHAR({identifier})), LOWER(:{})) > 0",
-                    params.len()
+                    "{identifier} {}",
+                    if is_true { "IS TRUE" } else { "IS FALSE" }
                 )
-            }
-            FilterOperator::Equals
-            | FilterOperator::NotEquals
-            | FilterOperator::LessThan
-            | FilterOperator::LessThanOrEqual
-            | FilterOperator::GreaterThan
-            | FilterOperator::GreaterThanOrEqual => {
-                let value = value
-                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
-                let operator =
-                    common::comparison_sql(filter.operator).expect("comparison operator");
-                params.push(Some(value.to_string()));
-                let placeholder = format!(":{}", params.len());
-                format!(
-                    "{identifier} {operator} {}",
-                    bind_expression(column, &placeholder)
-                )
-            }
-            FilterOperator::IsNull => format!("{identifier} IS NULL"),
-            FilterOperator::IsNotNull => format!("{identifier} IS NOT NULL"),
-            FilterOperator::IsTrue => format!("{identifier} IS TRUE"),
-            FilterOperator::IsFalse => format!("{identifier} IS FALSE"),
-        };
-        predicates.push(predicate);
-    }
-    Ok((!predicates.is_empty()).then(|| predicates.join(" AND ")))
+            },
+            wrap: |column: &ColumnInfo, placeholder: &str| bind_expression(column, placeholder),
+        },
+    )
 }
 
 fn ensure_editable_oracle_column(column: &ColumnInfo) -> Result<(), String> {
@@ -1216,7 +1196,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{GridChange, SchemaObjectKind};
+    use crate::models::{FilterOperator, GridChange, SchemaObjectKind};
     use std::collections::BTreeMap;
 
     #[tokio::test]

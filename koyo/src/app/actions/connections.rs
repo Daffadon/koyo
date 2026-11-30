@@ -1,19 +1,16 @@
-use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::input::InputState;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use koyo_core::ProfileInput;
 use koyo_core::database;
-use koyo_core::models::{
-    ColumnCatalogEntry, Engine, MetadataGroup, SchemaObject, SslMode, TableSummary,
-};
+use koyo_core::models::Engine;
 use uuid::Uuid;
 
 use super::notifications::ToastCategory;
+use super::planning::{ConnectPlan, ConnectTab, ConnectTargetTab, plan_connect_target};
 use super::workspace::same_connection_target;
 use crate::app::*;
 
@@ -77,205 +74,27 @@ where
     }
 }
 
-impl ConnectionDialog {
-    pub(crate) fn new(
-        target_tab: Option<u64>,
-        engine: Engine,
-        window: &mut Window,
-        cx: &mut Context<KoyoApp>,
-    ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Local development"));
-        let host = cx.new(|cx| InputState::new(window, cx).placeholder("localhost"));
-        let port = cx.new(|cx| InputState::new(window, cx).placeholder("5432"));
-        let database = cx.new(|cx| InputState::new(window, cx).placeholder("postgres"));
-        let username = cx.new(|cx| InputState::new(window, cx).placeholder("postgres"));
-        let password = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("Password")
-        });
-        let sqlite_path =
-            cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/database.db"));
-        let mut dialog = Self {
-            engine,
-            editing: None,
-            target_tab,
-            name,
-            host,
-            port,
-            database,
-            username,
-            password,
-            sqlite_path,
-            ssl_disable: engine.is_sqlite(),
-            busy: false,
-            attempt_tab: None,
-            attempt_abort: None,
-            error: String::new(),
-        };
-        apply_defaults(&mut dialog, engine, window, cx);
-        dialog
-    }
-}
-
 impl KoyoApp {
-    pub(crate) fn load_tables(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(index) = self.tab_index(tab_id) else {
-            return;
-        };
-        let Some(connection) = self.tabs[index].connection.clone() else {
-            return;
-        };
-        let session_id = connection.session_id;
-        let ids = self
-            .tabs
-            .iter()
-            .filter(|tab| {
-                tab.connection
+    /// Decide which tab a connect request uses and whether it takes over the
+    /// shared explorer. A live tab pinned to another profile must not be
+    /// stolen; empty or disconnected tabs may be retargeted in place.
+    fn plan_connect(
+        &self,
+        profile: &koyo_core::models::ConnectionProfile,
+        target: Option<u64>,
+        from_dialog: bool,
+    ) -> ConnectPlan {
+        let target_tab = target
+            .and_then(|id| self.tab_index(id))
+            .map(|index| ConnectTargetTab {
+                id: self.workspace.tabs[index].id,
+                profile_id: self.workspace.tabs[index]
+                    .profile
                     .as_ref()
-                    .is_some_and(|connection| connection.session_id == session_id)
-            })
-            .map(|tab| tab.id)
-            .collect::<Vec<_>>();
-        for tab_id in &ids {
-            if let Some(index) = self.tab_index(*tab_id) {
-                self.tabs[index].catalog_loading = true;
-            }
-        }
-        let generation = {
-            let generation = self.catalog_generations.entry(session_id).or_insert(0);
-            *generation = generation.wrapping_add(1);
-            *generation
-        };
-        let manager = self.manager.clone();
-        self.spawn_task(
-            cx,
-            tab_id,
-            async move {
-                let tables: Vec<TableSummary> = database::list_tables(&manager, session_id).await?;
-                let objects: Vec<SchemaObject> =
-                    database::list_schema_objects(&manager, session_id).await?;
-                let metadata: Vec<MetadataGroup> =
-                    database::list_database_metadata(&manager, session_id).await?;
-                let columns: Vec<ColumnCatalogEntry> =
-                    database::list_column_catalog(&manager, session_id).await?;
-                Ok::<_, String>((tables, objects, metadata, columns))
-            },
-            move |this, cx, result| {
-                if this.catalog_generations.get(&session_id).copied() != Some(generation) {
-                    return;
-                }
-                let ids = this
-                    .tabs
-                    .iter()
-                    .filter(|tab| {
-                        tab.connection
-                            .as_ref()
-                            .is_some_and(|connection| connection.session_id == session_id)
-                    })
-                    .map(|tab| tab.id)
-                    .collect::<Vec<_>>();
-                for tab_id in &ids {
-                    if let Some(index) = this.tab_index(*tab_id) {
-                        this.tabs[index].catalog_loading = false;
-                    }
-                }
-                match result {
-                    Ok((tables, objects, metadata, columns)) => {
-                        let object_count = objects.len();
-                        for same_session_id in ids {
-                            let Some(index) = this.tab_index(same_session_id) else {
-                                continue;
-                            };
-                            // Keep the explorer expansion state across refreshes.
-                            this.tabs[index].tables = tables.clone();
-                            this.tabs[index].schema_objects = objects.clone();
-                            this.tabs[index].metadata_groups = metadata.clone();
-                            this.tabs[index].columns = columns.clone();
-                            if let TabBody::Query(query) = &mut this.tabs[index].body {
-                                query.completion.borrow_mut().replace(
-                                    &tables,
-                                    &objects,
-                                    &columns,
-                                );
-                            }
-                        }
-                        this.status = format!("{object_count} objects.");
-                    }
-                    Err(error) => {
-                        log::error!("database object load failed on session {session_id}: {error}");
-                        if database::is_connection_lost(&error) {
-                            this.mark_connection_lost(
-                                session_id,
-                                "Connection lost while loading database objects. Reconnect to continue.",
-                                cx,
-                            );
-                        } else {
-                            for tab_id in ids {
-                                if let Some(index) = this.tab_index(tab_id) {
-                                    this.tabs[index].notice = error.clone();
-                                }
-                            }
-                        }
-                    }
-                }
-                // Table pages use try_lock and fail fast while the catalog
-                // task owns the session. Start only the focused table after
-                // this task releases it; every other tab loads on activation.
-                if let Some(active) = this.pane_active_id(this.focus) {
-                    this.ensure_table_page(active, cx);
-                } else {
-                    this.ensure_table_page(tab_id, cx);
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub(crate) fn refresh_tables(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        self.load_tables(tab_id, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn set_expanded(
-        &mut self,
-        tab_id: u64,
-        schema: String,
-        expanded: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(index) = self.tab_index(tab_id) else {
-            return;
-        };
-        if expanded {
-            self.tabs[index].expanded.insert(schema);
-        } else {
-            self.tabs[index].expanded.remove(&schema);
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn set_all_expanded(&mut self, tab_id: u64, expanded: bool, cx: &mut Context<Self>) {
-        let Some(index) = self.tab_index(tab_id) else {
-            return;
-        };
-        if !expanded {
-            self.tabs[index].expanded.clear();
-            cx.notify();
-            return;
-        }
-
-        let mut keys = BTreeSet::new();
-        keys.insert("Schemas".to_string());
-        for object in &self.tabs[index].schema_objects {
-            keys.insert(object.schema.clone());
-            keys.insert(format!("{}/{:?}", object.schema, object.kind));
-        }
-        for group in &self.tabs[index].metadata_groups {
-            keys.insert(format!("group:{}", group.name));
-        }
-        self.tabs[index].expanded = keys;
-        cx.notify();
+                    .map(|profile| profile.id),
+                connected: self.workspace.tabs[index].connection.is_some(),
+            });
+        plan_connect_target(profile.id, target, target_tab, from_dialog)
     }
 
     pub(crate) fn connect_profile(
@@ -292,7 +111,7 @@ impl KoyoApp {
             .find(|profile| profile.id == profile_id)
             .cloned()
         else {
-            if let Some(dialog) = self.dialog.as_mut() {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = "Connection profile no longer exists.".into();
             }
@@ -304,34 +123,20 @@ impl KoyoApp {
         // sidebar to another profile must not steal that tab: open a fresh SQL
         // tab for the new connection so both sessions stay live in one pane.
         // Empty/disconnected tabs may be retargeted in place.
-        let target_id = target.and_then(|id| self.tab_index(id).map(|index| self.tabs[index].id));
-        let retarget_live_tab = target_id.is_some_and(|id| {
-            self.tab_index(id).is_some_and(|index| {
-                self.tabs[index].connection.is_some()
-                    && self.tabs[index]
-                        .profile
-                        .as_ref()
-                        .is_some_and(|current| current.id != profile.id)
-            })
-        });
-        let adopt_sidebar = from_dialog && (target.is_none() || retarget_live_tab);
-        let tab_id = if retarget_live_tab {
-            let tab = self.make_query_tab(Some(profile.clone()), window, cx);
-            self.add_tab(tab, self.focus)
-        } else {
-            match target_id {
-                Some(id) => id,
-                None => {
-                    let tab = self.make_query_tab(Some(profile.clone()), window, cx);
-                    self.add_tab(tab, self.focus)
-                }
+        let plan = self.plan_connect(&profile, target, from_dialog);
+        let adopt_sidebar = plan.adopt_sidebar;
+        let tab_id = match plan.tab {
+            ConnectTab::Existing(id) => id,
+            ConnectTab::New => {
+                let tab = self.make_query_tab(Some(profile.clone()), window, cx);
+                self.add_tab(tab, self.workspace.focus)
             }
         };
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.tabs[index].connecting {
-            if let Some(dialog) = self.dialog.as_mut() {
+        if self.workspace.tabs[index].connecting {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = "This tab is already connecting. Wait for it to finish.".into();
             }
@@ -339,29 +144,29 @@ impl KoyoApp {
             return;
         }
 
-        if self.tabs[index].connection.is_none()
+        if self.workspace.tabs[index].connection.is_none()
             && let Some((connection, catalog)) = self.connection_for_profile(&profile)
         {
-            let previous_profile = self.tabs[index].profile.clone();
+            let previous_profile = self.workspace.tabs[index].profile.clone();
             let run_pending = matches!(
-                &self.tabs[index].body,
+                &self.workspace.tabs[index].body,
                 TabBody::Query(query) if query.pending_run
             );
             let empty_catalog = catalog.tables.is_empty();
             self.attach_connection_to_tab(tab_id, connection.clone(), catalog, cx);
             if let Some(index) = self.tab_index(tab_id) {
-                if matches!(self.tabs[index].body, TabBody::Query(_)) {
-                    self.tabs[index].title = query_tab_title(Some(&connection.profile));
+                if matches!(self.workspace.tabs[index].body, TabBody::Query(_)) {
+                    self.workspace.tabs[index].title = query_tab_title(Some(&connection.profile));
                 }
                 if previous_profile.is_none() {
-                    self.tabs[index].pending_starter =
+                    self.workspace.tabs[index].pending_starter =
                         Some(starter_sql(connection.profile.engine).into());
                 }
-                if let TabBody::Query(query) = &mut self.tabs[index].body {
+                if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
                     query.pending_run = false;
                 }
             }
-            let catalog_loading = self.tabs.iter().any(|tab| {
+            let catalog_loading = self.workspace.tabs.iter().any(|tab| {
                 tab.catalog_loading
                     && tab
                         .connection
@@ -374,7 +179,7 @@ impl KoyoApp {
                 self.ensure_table_page(tab_id, cx);
             }
             if adopt_sidebar {
-                self.sidebar_tab = Some(tab_id);
+                self.workspace.sidebar_tab = Some(tab_id);
             }
             let attached = self.attach_profile_session(profile.id, tab_id, cx);
             let message = if attached == 0 {
@@ -387,7 +192,7 @@ impl KoyoApp {
                     if attached == 1 { "tab" } else { "tabs" }
                 )
             };
-            self.status = format!("Connected to {}.", connection.profile.name);
+            self.workspace.status = format!("Connected to {}.", connection.profile.name);
             self.push_toast(
                 ToastCategory::Connections,
                 profile.id.to_string(),
@@ -398,7 +203,7 @@ impl KoyoApp {
                 self.run_query(tab_id, cx);
             }
             if from_dialog {
-                self.dialog = None;
+                self.workspace.dialog = None;
             }
             self.persist_state(cx);
             cx.notify();
@@ -406,16 +211,16 @@ impl KoyoApp {
         }
 
         if self.profile_is_connecting(&profile) {
-            self.tabs[index].profile = Some(profile.clone());
-            self.tabs[index].connecting = false;
-            if let TabBody::Query(query) = &mut self.tabs[index].body {
+            self.workspace.tabs[index].profile = Some(profile.clone());
+            self.workspace.tabs[index].connecting = false;
+            if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
                 query.pending_run = false;
                 query.definition_kind = None;
             }
-            self.tabs[index].notice =
+            self.workspace.tabs[index].notice =
                 "Waiting for the connection to finish. Run the query again when connected.".into();
-            self.status = "Waiting for the connection to finish.".into();
-            if from_dialog && let Some(dialog) = self.dialog.as_mut() {
+            self.workspace.status = "Waiting for the connection to finish.".into();
+            if from_dialog && let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error =
                     "A connection for this profile is already starting. This tab will join it."
@@ -425,19 +230,19 @@ impl KoyoApp {
             return;
         }
 
-        let previous_profile = self.tabs[index].profile.clone();
+        let previous_profile = self.workspace.tabs[index].profile.clone();
         let attempt_id = Uuid::new_v4();
         // Record the target profile before spawning so concurrent connects to
         // the same profile from blank tabs deduplicate through profile_is_connecting.
-        self.tabs[index].profile = Some(profile.clone());
-        self.tabs[index].connecting = true;
-        self.tabs[index].connection_attempt = Some(attempt_id);
-        self.tabs[index].notice = if self.tabs[index].connection.is_some() {
+        self.workspace.tabs[index].profile = Some(profile.clone());
+        self.workspace.tabs[index].connecting = true;
+        self.workspace.tabs[index].connection_attempt = Some(attempt_id);
+        self.workspace.tabs[index].notice = if self.workspace.tabs[index].connection.is_some() {
             "Switching connection...".to_string()
         } else {
             "Connecting...".to_string()
         };
-        if let Some(dialog) = self.dialog.as_mut() {
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = true;
             dialog.attempt_tab = Some(tab_id);
             dialog.error.clear();
@@ -474,7 +279,7 @@ impl KoyoApp {
                 };
                 // A cancelled attempt may finish after the user has started a
                 // new one. Never let its result or error touch the new state.
-                if this.tabs[index].connection_attempt != Some(attempt_id) {
+                if this.workspace.tabs[index].connection_attempt != Some(attempt_id) {
                     if let Ok(info) = &result {
                         this.disconnect_session(info.session_id);
                     }
@@ -488,11 +293,11 @@ impl KoyoApp {
                             info.profile.engine,
                             info.session_id
                         );
-                        if !this.tabs[index].connecting {
+                        if !this.workspace.tabs[index].connecting {
                             this.disconnect_session(info.session_id);
                             return;
                         }
-                        let previous_connection = this.tabs[index].connection.replace(info.clone());
+                        let previous_connection = this.workspace.tabs[index].connection.replace(info.clone());
                         if let Some(previous) = previous_connection {
                             if previous.session_id != info.session_id {
                                 this.disconnect_session_if_unused(
@@ -504,35 +309,34 @@ impl KoyoApp {
                         let preserve_staged = previous_profile
                             .as_ref()
                             .is_some_and(|profile| same_connection_target(profile, &info.profile));
-                        let had_staged = this.tabs[index]
+                        let had_staged = this.workspace.tabs[index]
                             .body
                             .table()
                             .is_some_and(|table| !table.staged.is_empty());
-                        this.tabs[index].profile = Some(info.profile.clone());
-                        this.tabs[index].connecting = false;
-                        this.tabs[index].connection_attempt = None;
-                        this.tabs[index].notice.clear();
-                        if matches!(this.tabs[index].body, TabBody::Query(_)) {
-                            this.tabs[index].title = query_tab_title(Some(&info.profile));
+                        this.workspace.tabs[index].profile = Some(info.profile.clone());
+                        this.workspace.tabs[index].connecting = false;
+                        this.workspace.tabs[index].connection_attempt = None;
+                        this.workspace.tabs[index].notice.clear();
+                        if matches!(this.workspace.tabs[index].body, TabBody::Query(_)) {
+                            this.workspace.tabs[index].title = query_tab_title(Some(&info.profile));
                         }
                         let engine = info.profile.engine;
-                        if this
-                            .cell_edit
+                        if this.workspace.cell_edit
                             .as_ref()
                             .is_some_and(|edit| edit.tab_id == tab_id)
                         {
-                            this.cell_edit = None;
+                            this.workspace.cell_edit = None;
                         }
                         if previous_profile.is_none() {
-                            this.tabs[index].pending_starter = Some(starter_sql(engine).into());
+                            this.workspace.tabs[index].pending_starter = Some(starter_sql(engine).into());
                         }
-                        this.status = format!("Connected to {}.", info.profile.name);
+                        this.workspace.status = format!("Connected to {}.", info.profile.name);
                         if adopt_sidebar {
-                            this.sidebar_tab = Some(tab_id);
+                            this.workspace.sidebar_tab = Some(tab_id);
                         }
                         this.load_tables(tab_id, cx);
                         let mut run_pending = false;
-                        match &mut this.tabs[index].body {
+                        match &mut this.workspace.tabs[index].body {
                             TabBody::Query(query) => {
                                 query.completion.borrow_mut().clear();
                                 query.cached_json_result.borrow_mut().take();
@@ -570,7 +374,7 @@ impl KoyoApp {
                             }
                         }
                         if had_staged {
-                            this.tabs[index].notice = if preserve_staged {
+                            this.workspace.tabs[index].notice = if preserve_staged {
                                 "Reconnected. Staged edits kept; review before applying.".into()
                             } else {
                                 "Reconnected. Staged edits discarded because the connection target changed."
@@ -602,18 +406,16 @@ impl KoyoApp {
                             this.run_query(tab_id, cx);
                         }
                         if from_dialog
-                            && this
-                                .dialog
+                            && this.workspace.dialog
                                 .as_ref()
                                 .is_some_and(|dialog| dialog.attempt_tab == Some(tab_id))
                         {
-                            this.dialog = None;
+                            this.workspace.dialog = None;
                         }
                     }
                     Err(error) => {
                         log::error!("connection to profile {profile_id} failed: {error}");
-                        let waiting = this
-                            .tabs
+                        let waiting = this.workspace.tabs
                             .iter()
                             .filter(|tab| {
                                 tab.connection.is_none()
@@ -632,43 +434,42 @@ impl KoyoApp {
                             let Some(waiting_index) = this.tab_index(waiting_id) else {
                                 continue;
                             };
-                            this.tabs[waiting_index].connecting = false;
-                            this.tabs[waiting_index].connection_attempt = None;
-                            this.tabs[waiting_index].notice = error.clone();
-                            if let TabBody::Query(query) = &mut this.tabs[waiting_index].body {
+                            this.workspace.tabs[waiting_index].connecting = false;
+                            this.workspace.tabs[waiting_index].connection_attempt = None;
+                            this.workspace.tabs[waiting_index].notice = error.clone();
+                            if let TabBody::Query(query) = &mut this.workspace.tabs[waiting_index].body {
                                 query.pending_run = false;
                                 query.definition_kind = None;
                             }
                         }
                         if let Some(index) = this.tab_index(tab_id) {
-                            this.tabs[index].connecting = false;
-                            this.tabs[index].connection_attempt = None;
-                            this.tabs[index].notice = error.clone();
-                            if this.tabs[index].connection.is_none()
-                                && this.tabs[index]
+                            this.workspace.tabs[index].connecting = false;
+                            this.workspace.tabs[index].connection_attempt = None;
+                            this.workspace.tabs[index].notice = error.clone();
+                            if this.workspace.tabs[index].connection.is_none()
+                                && this.workspace.tabs[index]
                                     .profile
                                     .as_ref()
                                     .is_some_and(|current| current.id == profile_id)
                             {
-                                this.tabs[index].profile = previous_profile;
+                                this.workspace.tabs[index].profile = previous_profile;
                             }
-                            if let TabBody::Query(query) = &mut this.tabs[index].body {
+                            if let TabBody::Query(query) = &mut this.workspace.tabs[index].body {
                                 query.pending_run = false;
                                 query.definition_kind = None;
                             }
                         }
-                        if this
-                            .dialog
+                        if this.workspace.dialog
                             .as_ref()
                             .is_some_and(|dialog| dialog.attempt_tab == Some(tab_id))
-                            && let Some(dialog) = this.dialog.as_mut()
+                            && let Some(dialog) = this.workspace.dialog.as_mut()
                         {
                             dialog.busy = false;
                             dialog.attempt_tab = None;
                             dialog.attempt_abort = None;
                             dialog.error = error.clone();
                         }
-                        this.status = error.clone();
+                        this.workspace.status = error.clone();
                         if !from_dialog {
                             this.push_toast(
                                 ToastCategory::Connections,
@@ -686,312 +487,112 @@ impl KoyoApp {
                 cx.notify();
             },
         );
-        if let Some(dialog) = self.dialog.as_mut()
+        if let Some(dialog) = self.workspace.dialog.as_mut()
             && dialog.attempt_tab == Some(tab_id)
         {
             dialog.attempt_abort = Some(attempt_abort);
         }
     }
 
-    pub(crate) fn open_connection_dialog(
-        &mut self,
-        target_tab: Option<u64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let engine = target_tab
-            .and_then(|id| self.tab_index(id))
-            .and_then(|index| self.tabs[index].profile.as_ref())
-            .map(|profile| profile.engine)
-            .unwrap_or(Engine::Postgres);
-        let dialog = ConnectionDialog::new(target_tab, engine, window, cx);
-        let focus = dialog.name.read(cx).focus_handle(cx);
-        self.dialog = Some(dialog);
-        self.profile_filter.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-        });
-        focus.focus(window, cx);
-        cx.notify();
-    }
-
     pub(crate) fn dismiss_notice(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.tabs[index].notice.is_empty() {
+        if self.workspace.tabs[index].notice.is_empty() {
             return;
         }
-        self.tabs[index].notice.clear();
+        self.workspace.tabs[index].notice.clear();
         cx.notify();
     }
 
-    pub(crate) fn close_connection_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.dialog.take() else {
-            return;
-        };
-        if dialog.busy {
-            // Closing the dialog is the user's cancel control. Abort the task
-            // immediately; the wrapper ignores its cancellation result and the
-            // attempt check protects against a result that was already queued.
-            if let Some(abort) = dialog.attempt_abort {
-                abort.abort();
-            }
-            if let Some(tab_id) = dialog.attempt_tab.or(dialog.target_tab)
-                && let Some(index) = self.tab_index(tab_id)
-            {
-                self.tabs[index].connecting = false;
-                self.tabs[index].connection_attempt = None;
-                self.tabs[index].notice = "Connection cancelled.".into();
-                if let TabBody::Query(query) = &mut self.tabs[index].body {
-                    query.pending_run = false;
-                    query.definition_kind = None;
-                }
-            }
-            self.status = "Connection cancelled.".into();
-        }
-        self.root_focus.focus(window, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn choose_engine(
-        &mut self,
-        engine: Engine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(dialog) = self.dialog.as_mut() else {
-            return;
-        };
-        if dialog.engine == engine {
-            return;
-        }
-        dialog.engine = engine;
-        dialog.error.clear();
-        // Keep the edit target when the engine changes; saving updates the
-        // profile and requires a new password for the new target.
-        apply_defaults(dialog, engine, window, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn edit_profile_in_dialog(
-        &mut self,
-        id: Uuid,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(profile) = self
-            .profiles
-            .iter()
-            .find(|profile| profile.id == id)
-            .cloned()
-        else {
-            return;
-        };
-        let Some(dialog) = self.dialog.as_mut() else {
-            return;
-        };
-        dialog.engine = profile.engine;
-        dialog.editing = Some(profile.id);
-        dialog.error.clear();
-        set_input(&dialog.name, &profile.name, window, cx);
-        set_input(&dialog.host, &profile.host, window, cx);
-        set_input(&dialog.port, &profile.port.to_string(), window, cx);
-        set_input(&dialog.database, &profile.database, window, cx);
-        set_input(&dialog.username, &profile.username, window, cx);
-        set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
-        set_input(&dialog.password, "", window, cx);
-        dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
-        cx.notify();
-    }
-
-    pub(crate) fn browse_sqlite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_none() {
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
-            .pick_file()
-        else {
-            return;
-        };
-        let path = path.display().to_string();
-        let Some(dialog) = self.dialog.as_mut() else {
-            return;
-        };
-        dialog.sqlite_path.update(cx, |input, cx| {
-            input.set_value(path, window, cx);
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn set_ssl_disable(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.as_mut() {
-            dialog.ssl_disable = disabled;
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn save_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.dialog.as_ref() else {
-            return;
-        };
-        if dialog.busy {
-            return;
-        }
-        let name = dialog.name.read(cx).value().to_string();
-        let host = dialog.host.read(cx).value().to_string();
-        let port_text = dialog.port.read(cx).value().to_string();
-        let database = dialog.database.read(cx).value().to_string();
-        let username = dialog.username.read(cx).value().to_string();
-        let password = dialog.password.read(cx).value().to_string();
-        let sqlite_path = dialog.sqlite_path.read(cx).value().to_string();
-        let engine = dialog.engine;
-        let editing = dialog.editing;
-        let ssl_disable = dialog.ssl_disable;
-
-        let port = if engine.is_sqlite() {
-            0
-        } else {
-            match port_text.trim().parse::<u16>() {
-                Ok(port) if port > 0 => port,
-                _ => {
-                    if let Some(dialog) = self.dialog.as_mut() {
-                        dialog.error = "Port must be between 1 and 65535.".into();
-                    }
-                    cx.notify();
-                    return;
-                }
-            }
-        };
-
-        let input = ProfileInput {
-            id: editing,
-            name,
-            engine,
-            host,
-            port,
-            database,
-            username,
-            ssl_mode: if ssl_disable {
-                SslMode::Disable
-            } else {
-                SslMode::VerifyFull
-            },
-            sqlite_path,
-        };
-        let target_changed = editing
-            .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
-            .is_some_and(|previous| {
-                previous.engine != input.engine
-                    || (!input.engine.is_sqlite()
-                        && (previous.host != input.host
-                            || previous.port != input.port
-                            || previous.database != input.database
-                            || previous.username != input.username
-                            || previous.ssl_mode != input.ssl_mode))
-                    || (input.engine.is_sqlite() && previous.sqlite_path != input.sqlite_path)
-            });
-        if engine.needs_password() && password.is_empty() && target_changed {
-            if let Some(dialog) = self.dialog.as_mut() {
-                dialog.error = "Re-enter the password when changing the connection target.".into();
-            }
-            cx.notify();
-            return;
-        }
-        let password = if engine.needs_password() && !password.is_empty() {
-            Some(password)
-        } else {
-            None
-        };
-        let store = self.store.clone();
-        match store.save_profile(input, password) {
-            Ok(saved) => {
-                match store.load_profiles() {
-                    Ok(profiles) => self.profiles = profiles,
-                    Err(error) => {
-                        log::error!("could not reload connection profiles: {error}");
-                        self.status = error;
-                        self.profiles.retain(|profile| profile.id != saved.id);
-                        self.profiles.push(saved.clone());
-                    }
-                }
-                if target_changed {
-                    self.disconnect_profile_for_target_change(saved.id, cx);
-                }
-                if let Some(dialog) = self.dialog.as_mut() {
-                    dialog.editing = Some(saved.id);
-                    dialog.error.clear();
-                }
-                self.connect_from_dialog(saved.id, window, cx);
-            }
-            Err(error) => {
-                log::error!("could not save connection profile: {error}");
-                if let Some(dialog) = self.dialog.as_mut() {
-                    dialog.error = error;
-                }
-                cx.notify();
-            }
-        }
-    }
-
-    pub(crate) fn connect_from_dialog(
+    /// Select a connection in the sidebar. Reuses an open tab when one exists,
+    /// wakes a parked session in a new tab, or connects a profile that has no
+    /// session yet.
+    pub(crate) fn select_sidebar_profile(
         &mut self,
         profile_id: Uuid,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dialog) = self.dialog.as_mut() else {
-            return;
-        };
-        if dialog.busy {
+        let open_tab = self
+            .workspace
+            .tabs
+            .iter()
+            .find(|tab| {
+                tab.connection
+                    .as_ref()
+                    .is_some_and(|connection| connection.profile.id == profile_id)
+            })
+            .or_else(|| {
+                self.workspace.tabs.iter().find(|tab| {
+                    tab.profile
+                        .as_ref()
+                        .is_some_and(|profile| profile.id == profile_id)
+                })
+            })
+            .map(|tab| tab.id);
+        if let Some(tab_id) = open_tab {
+            // The row and the visible editor should name the same connection:
+            // select the explorer owner, then bring its tab forward.
+            self.workspace.sidebar_tab = Some(tab_id);
+            let pane = if self.workspace.primary_tabs.contains(&tab_id) {
+                Pane::Primary
+            } else {
+                Pane::Secondary
+            };
+            if let Some(index) = self.pane_tab_ids(pane).iter().position(|id| *id == tab_id) {
+                self.switch_tab(pane, index, window, cx);
+            } else {
+                cx.notify();
+            }
             return;
         }
-        let target = dialog.target_tab;
-        dialog.busy = true;
-        dialog.error.clear();
-        self.connect_profile(profile_id, target, true, window, cx);
-    }
 
-    pub(crate) fn delete_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm(
-            window,
-            cx,
-            "Remove connection?",
-            "Tabs using it will close; running queries are cancelled, SQL editor contents are discarded, and staged edits are discarded.",
-            move |this, cx| {
-                let store = this.store.clone();
-                match store.delete_profile(id) {
-                    Ok(()) => {
-                        match store.load_profiles() {
-                            Ok(profiles) => this.profiles = profiles,
-                            Err(error) => {
-                                log::error!("could not reload connection profiles: {error}");
-                                this.status = error;
-                                this.profiles.retain(|profile| profile.id != id);
-                            }
-                        }
-                        this.close_tabs_for_profile(id, cx);
-                        if let Some(dialog) = this.dialog.as_mut() {
-                            if dialog.editing == Some(id) {
-                                dialog.editing = None;
-                                dialog.error.clear();
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        log::error!("could not delete connection profile {id}: {error}");
-                        if let Some(dialog) = this.dialog.as_mut() {
-                            dialog.error = error;
-                        }
-                    }
-                }
-                cx.notify();
-            },
-        );
+        if let Some(index) = self
+            .workspace
+            .parked_connections
+            .iter()
+            .position(|parked| parked.profile.id == profile_id)
+        {
+            let parked = self.workspace.parked_connections.remove(index);
+            let catalog = parked.catalog;
+            let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
+            tab.connection = Some(parked.connection);
+            tab.catalog = Arc::clone(&catalog);
+            if let TabBody::Query(query) = &mut tab.body {
+                query.completion.borrow_mut().replace(
+                    &catalog.tables,
+                    &catalog.schema_objects,
+                    &catalog.columns,
+                );
+            }
+            let tab_id = self.add_tab(tab, self.workspace.focus);
+            self.workspace.sidebar_tab = Some(tab_id);
+            self.load_tables(tab_id, cx);
+            self.persist_state(cx);
+            cx.notify();
+            return;
+        }
+
+        let Some(profile) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .cloned()
+        else {
+            return;
+        };
+        let tab = self.make_query_tab(Some(profile), window, cx);
+        let tab_id = self.add_tab(tab, self.workspace.focus);
+        self.workspace.sidebar_tab = Some(tab_id);
+        self.connect_profile(profile_id, Some(tab_id), false, window, cx);
+        self.persist_state(cx);
+        cx.notify();
     }
 
     pub(crate) fn close_tabs_for_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ids = self
+            .workspace
             .tabs
             .iter()
             .filter(|tab| {
@@ -1007,12 +608,14 @@ impl KoyoApp {
             self.close_tab_now(tab_id, cx);
         }
         let sessions = self
+            .workspace
             .parked_connections
             .iter()
             .filter(|parked| parked.profile.id == id)
             .map(|parked| parked.connection.session_id)
             .collect::<Vec<_>>();
-        self.parked_connections
+        self.workspace
+            .parked_connections
             .retain(|parked| parked.profile.id != id);
         for session_id in sessions {
             self.disconnect_session(session_id);

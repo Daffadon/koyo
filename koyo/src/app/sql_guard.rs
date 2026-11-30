@@ -81,17 +81,15 @@ pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
                             "on" | "before" | "after" | "of" | "grant" | "revoke" | "or"
                         );
                         if !non_dml {
-                            if depth == 0 {
-                                in_insert = false;
-                                allow_upsert_update = false;
-                            }
+                            in_insert = false;
+                            allow_upsert_update = false;
                             deletes.push(DeleteState {
                                 depth,
                                 saw_where: false,
                             });
                         }
                     }
-                    "insert" if depth == 0 => {
+                    "insert" => {
                         in_insert = true;
                         allow_upsert_update = false;
                     }
@@ -107,9 +105,7 @@ pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
                             allow_upsert_update = false;
                             in_insert = false;
                         } else if !non_dml {
-                            if depth == 0 {
-                                in_insert = false;
-                            }
+                            in_insert = false;
                             updates.push(UpdateState {
                                 depth,
                                 saw_where: false,
@@ -457,6 +453,64 @@ mod tests {
     }
 
     #[test]
+    fn detects_destructive_statements_inside_ctes() {
+        assert_eq!(
+            sql_risk(
+                "WITH moved AS (DELETE FROM users RETURNING *) SELECT * FROM moved;",
+                Engine::Postgres
+            ),
+            Some(SqlRisk::UnfilteredDelete)
+        );
+        assert_eq!(
+            sql_risk(
+                "WITH bumped AS (UPDATE users SET active = false RETURNING *) SELECT * FROM bumped;",
+                Engine::Postgres
+            ),
+            Some(SqlRisk::UnfilteredUpdate)
+        );
+        assert_eq!(
+            sql_risk(
+                "WITH bumped AS (UPDATE users SET active = false WHERE id = 1 RETURNING *) SELECT * FROM bumped;",
+                Engine::Postgres
+            ),
+            None
+        );
+        assert_eq!(
+            sql_risk("DELETE FROM t;", Engine::Postgres),
+            Some(SqlRisk::UnfilteredDelete)
+        );
+        assert_eq!(
+            sql_risk("GRANT SELECT, DELETE ON users TO bob;", Engine::Postgres),
+            None
+        );
+        assert_eq!(
+            sql_risk(
+                "INSERT INTO users(id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1;",
+                Engine::Postgres
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn dollar_quoted_bodies_do_not_leak_keywords() {
+        assert_eq!(
+            sql_risk(
+                "CREATE FUNCTION wipe() RETURNS void AS $$ BEGIN DELETE FROM users; END $$ LANGUAGE plpgsql;",
+                Engine::Postgres
+            ),
+            None
+        );
+        assert_eq!(
+            sql_risk(
+                "CREATE FUNCTION wipe() RETURNS void AS $body$ BEGIN DELETE FROM users; END $body$ LANGUAGE plpgsql;",
+                Engine::Postgres
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn detects_unfiltered_update_and_ddl() {
         assert_eq!(
             sql_risk("UPDATE users SET active = false;", Engine::Postgres),
@@ -575,6 +629,13 @@ mod tests {
         assert_eq!(
             sql_risk(
                 "INSERT INTO users(id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1;",
+                Engine::Postgres
+            ),
+            None
+        );
+        assert_eq!(
+            sql_risk(
+                "WITH u AS (INSERT INTO users(id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1 RETURNING *) SELECT * FROM u;",
                 Engine::Postgres
             ),
             None

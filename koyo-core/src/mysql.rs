@@ -3,10 +3,9 @@ use crate::common::{
     TableMeta,
 };
 use crate::models::{
-    ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, FilterOperator,
-    ForeignKeyInfo, GridChange, GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet,
-    SchemaObject, SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort,
-    TableSummary,
+    ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, ForeignKeyInfo, GridChange,
+    GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
+    SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use mysql_async::consts::{ColumnFlags, StatusFlags};
 use mysql_async::prelude::Queryable;
@@ -703,40 +702,25 @@ fn build_filter_predicate(
     filters: &[TableFilter],
     params: &mut Vec<Value>,
 ) -> Result<Option<String>, String> {
-    let mut predicates = Vec::with_capacity(filters.len());
-    for filter in filters {
-        let column = common::find_column(columns, &filter.column)?;
-        common::ensure_filter_operator(column, filter.operator)?;
-        let identifier = quote_identifier(&column.name);
-        let value = filter.value.as_deref().filter(|value| !value.is_empty());
-        let predicate = match filter.operator {
-            FilterOperator::Contains => {
-                let value = value
-                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
+    common::build_filter_predicate(
+        columns,
+        filters,
+        params,
+        common::FilterDialect {
+            quote: quote_identifier,
+            bind: |params: &mut Vec<Value>, value: &str| {
                 params.push(Value::Bytes(value.as_bytes().to_vec()));
-                format!("LOCATE(LOWER(?), LOWER(CAST({identifier} AS CHAR))) > 0")
-            }
-            FilterOperator::Equals
-            | FilterOperator::NotEquals
-            | FilterOperator::LessThan
-            | FilterOperator::LessThanOrEqual
-            | FilterOperator::GreaterThan
-            | FilterOperator::GreaterThanOrEqual => {
-                let value = value
-                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
-                let operator =
-                    common::comparison_sql(filter.operator).expect("comparison operator");
-                params.push(Value::Bytes(value.as_bytes().to_vec()));
-                format!("{identifier} {operator} ?")
-            }
-            FilterOperator::IsNull => format!("{identifier} IS NULL"),
-            FilterOperator::IsNotNull => format!("{identifier} IS NOT NULL"),
-            FilterOperator::IsTrue => format!("{identifier} = 1"),
-            FilterOperator::IsFalse => format!("{identifier} = 0"),
-        };
-        predicates.push(predicate);
-    }
-    Ok((!predicates.is_empty()).then(|| predicates.join(" AND ")))
+                "?".to_string()
+            },
+            contains: |identifier: &str, placeholder: &str| {
+                format!("LOCATE(LOWER({placeholder}), LOWER(CAST({identifier} AS CHAR))) > 0")
+            },
+            boolean: |identifier: &str, is_true: bool| {
+                format!("{identifier} = {}", u8::from(is_true))
+            },
+            wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+        },
+    )
 }
 
 fn build_insert(
@@ -950,7 +934,7 @@ fn quote_identifier(identifier: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Engine, GridChange, SchemaObjectKind};
+    use crate::models::{Engine, FilterOperator, GridChange, SchemaObjectKind};
     use std::collections::BTreeMap;
 
     fn test_profile(engine: Engine, port: u16) -> ConnectionProfile {

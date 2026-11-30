@@ -21,23 +21,23 @@ pub(crate) enum NotificationPreference {
 
 impl KoyoApp {
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_open
-            || self.dialog.is_some()
-            || self.confirm.is_some()
-            || self.export.is_some()
+        if self.settings.open
+            || self.workspace.dialog.is_some()
+            || self.workspace.confirm.is_some()
+            || self.workspace.export.is_some()
         {
             return;
         }
-        self.settings_open = true;
-        self.settings_focus.focus(window, cx);
+        self.settings.open = true;
+        self.settings.focus.focus(window, cx);
         cx.notify();
     }
 
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_open {
-            self.settings_open = false;
-            let was_capturing = self.shortcut_capture.take().is_some();
-            self.shortcut_error.clear();
+        if self.settings.open {
+            self.settings.open = false;
+            let was_capturing = self.settings.shortcut_capture.take().is_some();
+            self.settings.shortcut_error.clear();
             if was_capturing {
                 self.apply_shortcut_bindings(cx);
             }
@@ -51,13 +51,13 @@ impl KoyoApp {
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_section != section {
-            self.settings_section = section;
-            let was_capturing = self.shortcut_capture.take().is_some();
+        if self.settings.section != section {
+            self.settings.section = section;
+            let was_capturing = self.settings.shortcut_capture.take().is_some();
             if was_capturing {
                 self.apply_shortcut_bindings(cx);
             }
-            self.shortcut_error.clear();
+            self.settings.shortcut_error.clear();
             cx.notify();
         }
     }
@@ -68,18 +68,18 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.shortcut_capture = Some(action);
-        self.shortcut_error.clear();
-        self.settings_focus.focus(window, cx);
+        self.settings.shortcut_capture = Some(action);
+        self.settings.shortcut_error.clear();
+        self.settings.focus.focus(window, cx);
         self.apply_shortcut_bindings(cx);
         cx.notify();
     }
 
     pub(crate) fn cancel_shortcut_capture(&mut self, cx: &mut Context<Self>) {
-        if self.shortcut_capture.take().is_some() {
+        if self.settings.shortcut_capture.take().is_some() {
             self.apply_shortcut_bindings(cx);
         }
-        self.shortcut_error.clear();
+        self.settings.shortcut_error.clear();
         cx.notify();
     }
 
@@ -90,54 +90,55 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         let Some(spec) = SHORTCUTS.iter().find(|spec| spec.id == action) else {
-            self.shortcut_error = "Unknown shortcut action.".into();
+            self.settings.shortcut_error = "Unknown shortcut action.".into();
             cx.notify();
             return;
         };
         let os = cx.platform_info().os;
-        let current = keys_for(&self.shortcuts, spec);
+        let current = keys_for(&self.settings.shortcuts, spec);
         if keys_equal(&keys, current, os) {
-            self.shortcut_capture = None;
-            self.shortcut_error.clear();
+            self.settings.shortcut_capture = None;
+            self.settings.shortcut_error.clear();
             self.apply_shortcut_bindings(cx);
             cx.notify();
             return;
         }
         if let Err(error) = validate_keys(action, &keys, cx) {
-            self.shortcut_error = error;
+            self.settings.shortcut_error = error;
             cx.notify();
             return;
         }
-        if let Some(label) = shortcut_conflict(&self.shortcuts, action, &keys, os) {
-            self.shortcut_error = format!("{} is already used by {label}.", display_keys(&keys));
+        if let Some(label) = shortcut_conflict(&self.settings.shortcuts, action, &keys, os) {
+            self.settings.shortcut_error =
+                format!("{} is already used by {label}.", display_keys(&keys));
             cx.notify();
             return;
         }
         if keys_equal(&keys, spec.default_keys, os) {
-            self.shortcuts.remove(action);
+            self.settings.shortcuts.remove(action);
         } else {
             if let Some(owner) = external_shortcut_conflict(&keys, os, cx) {
-                self.shortcut_error =
+                self.settings.shortcut_error =
                     format!("{} is already used by {owner}.", display_keys(&keys));
                 cx.notify();
                 return;
             }
-            self.shortcuts.insert(action.to_string(), keys);
+            self.settings.shortcuts.insert(action.to_string(), keys);
         }
-        self.shortcut_capture = None;
-        self.shortcut_error.clear();
+        self.settings.shortcut_capture = None;
+        self.settings.shortcut_error.clear();
         self.apply_shortcut_bindings(cx);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn reset_shortcut(&mut self, action: &'static str, cx: &mut Context<Self>) {
-        self.shortcut_capture = None;
-        if self.shortcuts.remove(action).is_some() {
+        self.settings.shortcut_capture = None;
+        if self.settings.shortcuts.remove(action).is_some() {
             self.persist_state(cx);
         }
         self.apply_shortcut_bindings(cx);
-        self.shortcut_error.clear();
+        self.settings.shortcut_error.clear();
         cx.notify();
     }
 
@@ -148,57 +149,59 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         match preference {
-            NotificationPreference::Enabled => self.notifications.enabled = value,
-            NotificationPreference::Connections => self.notifications.connections = value,
-            NotificationPreference::Queries => self.notifications.queries = value,
-            NotificationPreference::Data => self.notifications.data = value,
-            NotificationPreference::Exports => self.notifications.exports = value,
+            NotificationPreference::Enabled => self.settings.notifications.enabled = value,
+            NotificationPreference::Connections => self.settings.notifications.connections = value,
+            NotificationPreference::Queries => self.settings.notifications.queries = value,
+            NotificationPreference::Data => self.settings.notifications.data = value,
+            NotificationPreference::Exports => self.settings.notifications.exports = value,
         }
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn set_idle_pool_size(&mut self, size: usize, cx: &mut Context<Self>) {
-        self.idle_pool_size = size.min(MAX_IDLE_POOL_SIZE);
+        self.settings.idle_pool_size = size.min(MAX_IDLE_POOL_SIZE);
         self.trim_idle_pool(cx);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn set_idle_pool_ttl_secs(&mut self, seconds: u64, cx: &mut Context<Self>) {
-        self.idle_pool_ttl_secs = seconds.clamp(MIN_IDLE_POOL_TTL_SECS, MAX_IDLE_POOL_TTL_SECS);
+        self.settings.idle_pool_ttl_secs =
+            seconds.clamp(MIN_IDLE_POOL_TTL_SECS, MAX_IDLE_POOL_TTL_SECS);
         self.trim_idle_pool(cx);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn set_page_limit(&mut self, rows: u32, cx: &mut Context<Self>) {
-        self.page_limit = rows.clamp(MIN_PAGE_LIMIT, MAX_PAGE_LIMIT);
+        self.settings.page_limit = rows.clamp(MIN_PAGE_LIMIT, MAX_PAGE_LIMIT);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn set_query_timeout_secs(&mut self, seconds: u64, cx: &mut Context<Self>) {
-        self.query_timeout_secs = seconds.clamp(MIN_QUERY_TIMEOUT_SECS, MAX_QUERY_TIMEOUT_SECS);
+        self.settings.query_timeout_secs =
+            seconds.clamp(MIN_QUERY_TIMEOUT_SECS, MAX_QUERY_TIMEOUT_SECS);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn set_history_limit(&mut self, entries: usize, cx: &mut Context<Self>) {
-        self.history_limit = entries.clamp(MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT);
-        trim_history(&mut self.history, self.history_limit);
+        self.settings.history_limit = entries.clamp(MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT);
+        trim_history(&mut self.settings.history, self.settings.history_limit);
         self.persist_state(cx);
         cx.notify();
     }
 
     pub(crate) fn disconnect_idle_connections(&mut self, cx: &mut Context<Self>) {
-        let idle = std::mem::take(&mut self.parked_connections);
+        let idle = std::mem::take(&mut self.workspace.parked_connections);
         let count = idle.len();
         for parked in idle {
             self.disconnect_session(parked.connection.session_id);
         }
         if count > 0 {
-            self.status = format!("Closed {count} idle connections.");
+            self.workspace.status = format!("Closed {count} idle connections.");
             self.push_toast(
                 ToastCategory::Connections,
                 "idle-pool",
@@ -218,18 +221,18 @@ impl KoyoApp {
     }
 
     fn trim_idle_pool(&mut self, cx: &mut Context<Self>) {
-        while self.parked_connections.len() > self.idle_pool_size {
-            let evicted = self.parked_connections.remove(0);
+        while self.workspace.parked_connections.len() > self.settings.idle_pool_size {
+            let evicted = self.workspace.parked_connections.remove(0);
             self.disconnect_session(evicted.connection.session_id);
         }
-        let ttl = std::time::Duration::from_secs(self.idle_pool_ttl_secs);
+        let ttl = std::time::Duration::from_secs(self.settings.idle_pool_ttl_secs);
         let mut index = 0;
-        while index < self.parked_connections.len() {
-            if self.parked_connections[index].parked_at.elapsed() <= ttl {
+        while index < self.workspace.parked_connections.len() {
+            if self.workspace.parked_connections[index].parked_at.elapsed() <= ttl {
                 index += 1;
                 continue;
             }
-            let expired = self.parked_connections.remove(index);
+            let expired = self.workspace.parked_connections.remove(index);
             self.disconnect_session(expired.connection.session_id);
         }
         cx.notify();

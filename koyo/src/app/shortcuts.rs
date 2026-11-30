@@ -559,12 +559,13 @@ impl super::KoyoApp {
     pub(crate) fn apply_shortcut_bindings(&mut self, cx: &mut Context<Self>) {
         let os = cx.platform_info().os;
         let custom = self
+            .settings
             .shortcuts
             .iter()
             .filter(|(_, keys)| external_shortcut_conflict(keys, os, cx).is_none())
             .map(|(id, keys)| (id.clone(), keys.clone()))
             .collect::<BTreeMap<_, _>>();
-        self.shortcuts = sanitize_shortcuts(&custom, os);
+        self.settings.shortcuts = sanitize_shortcuts(&custom, os);
         let existing = cx
             .key_bindings()
             .borrow()
@@ -574,10 +575,10 @@ impl super::KoyoApp {
             .collect::<Vec<_>>();
         // While recording, remove Koyo actions so pressing an old shortcut
         // cannot run it before the settings key listener sees the event.
-        let configured = if self.shortcut_capture.is_some() {
+        let configured = if self.settings.shortcut_capture.is_some() {
             Vec::new()
         } else {
-            bindings_for(&self.shortcuts, cx)
+            bindings_for(&self.settings.shortcuts, cx)
         };
         cx.clear_key_bindings();
         cx.bind_keys(existing);

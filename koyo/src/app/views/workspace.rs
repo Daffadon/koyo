@@ -25,20 +25,45 @@ impl Render for PaneSplitDrag {
 struct TabDrag {
     tab_id: u64,
     title: SharedString,
+    engine: Option<koyo_core::models::Engine>,
+    table: bool,
 }
 
 impl Render for TabDrag {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
+        let theme = cx.theme();
+        let icon = match self.engine {
+            Some(engine) => super::connection::engine_icon(engine),
+            None => Icon::new(if self.table {
+                IconName::LayoutDashboard
+            } else {
+                IconName::SquareTerminal
+            }),
+        };
+        h_flex()
+            .items_center()
+            .gap_2()
+            .px_2()
             .py_1()
+            .max_w(px(240.0))
             .rounded_md()
             .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .text_sm()
-            .child(self.title.clone())
+            .border_color(theme.border)
+            .bg(theme.secondary)
+            .text_color(theme.foreground)
+            .child(
+                icon.with_size(Size::Small)
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .text_sm()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.title.clone()),
+            )
     }
 }
 
@@ -53,11 +78,11 @@ impl KoyoApp {
         let primary = self.pane_index(Pane::Primary).unwrap_or(0);
         let focused = self.focused_index().unwrap_or(primary);
         let first = self.render_pane(Pane::Primary, primary, true, palette, cx);
-        let content = match self.split {
+        let content = match self.workspace.split {
             Some(SplitAxis::Vertical) => {
                 let secondary = self.pane_index(Pane::Secondary).unwrap_or(primary);
                 let second = self.render_pane(Pane::Secondary, secondary, false, palette, cx);
-                let ratio = self.split_ratio;
+                let ratio = self.workspace.split_ratio;
                 h_flex()
                     .flex_1()
                     .min_w(px(0.0))
@@ -72,8 +97,8 @@ impl KoyoApp {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if this.split_resizing {
-                                this.split_resizing = false;
+                            if this.workspace.split_resizing {
+                                this.workspace.split_resizing = false;
                                 this.persist_state(cx);
                             }
                         }),
@@ -117,7 +142,7 @@ impl KoyoApp {
             Some(SplitAxis::Horizontal) => {
                 let secondary = self.pane_index(Pane::Secondary).unwrap_or(primary);
                 let second = self.render_pane(Pane::Secondary, secondary, false, palette, cx);
-                let ratio = self.split_ratio;
+                let ratio = self.workspace.split_ratio;
                 v_flex()
                     .flex_1()
                     .min_w(px(0.0))
@@ -132,8 +157,8 @@ impl KoyoApp {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if this.split_resizing {
-                                this.split_resizing = false;
+                            if this.workspace.split_resizing {
+                                this.workspace.split_resizing = false;
                                 this.persist_state(cx);
                             }
                         }),
@@ -177,7 +202,7 @@ impl KoyoApp {
             None => first,
         };
 
-        let Some(tab) = self.tabs.get(focused) else {
+        let Some(tab) = self.workspace.tabs.get(focused) else {
             return v_flex().flex_1().min_w(px(0.0)).h_full().child(content);
         };
         let profile = tab.profile.clone();
@@ -264,7 +289,7 @@ impl KoyoApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(tab) = self.tabs.get(index) else {
+        let Some(tab) = self.workspace.tabs.get(index) else {
             return div().into_any_element();
         };
         let tab_id = tab.id;
@@ -275,10 +300,10 @@ impl KoyoApp {
         };
         let tabs = self.tab_elements(pane, cx);
         let selected = self.pane_selected(pane);
-        let focused = self.focus == pane;
-        let sidebar_open = self.sidebar_open;
-        let ai_open = self.ai_open;
-        let split = self.split;
+        let focused = self.workspace.focus == pane;
+        let sidebar_open = self.workspace.sidebar_open;
+        let ai_open = self.ai.open;
+        let split = self.workspace.split;
         let tab_bar_id: SharedString = match pane {
             Pane::Primary => "primary-tabs".into(),
             Pane::Secondary => "secondary-tabs".into(),
@@ -293,6 +318,7 @@ impl KoyoApp {
             .when(split != Some(SplitAxis::Horizontal), |this| this.h_full())
             .when(split == Some(SplitAxis::Horizontal), |this| this.w_full())
             .relative()
+            .overflow_hidden()
             .bg(palette.canvas)
             .on_mouse_down(
                 MouseButton::Left,
@@ -486,7 +512,7 @@ impl KoyoApp {
             .enumerate()
             .filter_map(|(order, tab_id)| {
                 let index = self.tab_index(*tab_id)?;
-                let tab = &self.tabs[index];
+                let tab = &self.workspace.tabs[index];
                 let icon = match tab.profile.as_ref() {
                     Some(profile) => super::connection::engine_icon(profile.engine),
                     None => Icon::new(match tab.body {
@@ -499,6 +525,8 @@ impl KoyoApp {
                 let drag = TabDrag {
                     tab_id,
                     title: title.clone(),
+                    engine: tab.profile.as_ref().map(|profile| profile.engine),
+                    table: matches!(tab.body, TabBody::Table(_)),
                 };
                 Some(
                     BarTab::new()

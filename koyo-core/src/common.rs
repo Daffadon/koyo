@@ -1,4 +1,4 @@
-use crate::models::{ColumnInfo, FilterKind, FilterOperator, TableSort};
+use crate::models::{ColumnInfo, FilterKind, FilterOperator, TableFilter, TableSort};
 use std::fmt::Write;
 
 pub const QUERY_ROW_LIMIT: usize = 1_000;
@@ -230,6 +230,79 @@ pub fn comparison_sql(operator: FilterOperator) -> Option<&'static str> {
         FilterOperator::GreaterThanOrEqual => Some(">="),
         _ => None,
     }
+}
+
+/// Engine pieces shared by every filter-predicate builder. The loop is the
+/// same for every engine; only quoting, placeholder syntax, and the
+/// boolean/contains expressions differ, so those come in as closures.
+pub struct FilterDialect<Q, B, C, T, W> {
+    /// Quote one identifier (`"col"`, `` `col` ``, `[col]`).
+    pub quote: Q,
+    /// Push one bound value and return the placeholder that refers to it.
+    pub bind: B,
+    /// Build the `contains` predicate from (quoted identifier, placeholder).
+    pub contains: C,
+    /// Build the true/false predicate from the quoted identifier.
+    pub boolean: T,
+    /// Wrap a comparison placeholder in a cast when the engine needs one.
+    pub wrap: W,
+}
+
+/// Build the shared `WHERE` predicate for table filters. Returns `None` when
+/// there are no filters, otherwise the predicates joined with `AND`.
+pub fn build_filter_predicate<P, Q, B, C, T, W>(
+    columns: &[ColumnInfo],
+    filters: &[TableFilter],
+    params: &mut Vec<P>,
+    dialect: FilterDialect<Q, B, C, T, W>,
+) -> Result<Option<String>, String>
+where
+    Q: Fn(&str) -> String,
+    B: FnMut(&mut Vec<P>, &str) -> String,
+    C: Fn(&str, &str) -> String,
+    T: Fn(&str, bool) -> String,
+    W: Fn(&ColumnInfo, &str) -> String,
+{
+    let FilterDialect {
+        quote,
+        mut bind,
+        contains,
+        boolean,
+        wrap,
+    } = dialect;
+    let mut predicates = Vec::with_capacity(filters.len());
+    for filter in filters {
+        let column = find_column(columns, &filter.column)?;
+        ensure_filter_operator(column, filter.operator)?;
+        let identifier = quote(&column.name);
+        let value = filter.value.as_deref().filter(|value| !value.is_empty());
+        let predicate = match filter.operator {
+            FilterOperator::Contains => {
+                let value = value
+                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
+                let placeholder = bind(params, value);
+                contains(&identifier, &placeholder)
+            }
+            FilterOperator::Equals
+            | FilterOperator::NotEquals
+            | FilterOperator::LessThan
+            | FilterOperator::LessThanOrEqual
+            | FilterOperator::GreaterThan
+            | FilterOperator::GreaterThanOrEqual => {
+                let value = value
+                    .ok_or_else(|| format!("Filter on column {} needs a value.", column.name))?;
+                let operator = comparison_sql(filter.operator).expect("comparison operator");
+                let placeholder = bind(params, value);
+                format!("{identifier} {operator} {}", wrap(column, &placeholder))
+            }
+            FilterOperator::IsNull => format!("{identifier} IS NULL"),
+            FilterOperator::IsNotNull => format!("{identifier} IS NOT NULL"),
+            FilterOperator::IsTrue => boolean(&identifier, true),
+            FilterOperator::IsFalse => boolean(&identifier, false),
+        };
+        predicates.push(predicate);
+    }
+    Ok((!predicates.is_empty()).then(|| predicates.join(" AND ")))
 }
 
 pub fn ensure_writable(column: &ColumnInfo) -> Result<(), String> {
@@ -506,5 +579,124 @@ mod tests {
         assert_eq!(quote_identifier("a\"b"), "\"a\"\"b\"");
         assert_eq!(quote_mysql_identifier("a`b"), "`a``b`");
         assert_eq!(quote_mssql_identifier("a]b"), "[a]]b]");
+    }
+
+    fn typed_column(name: &str, filter_kind: FilterKind) -> ColumnInfo {
+        let mut column = column(name, false, true);
+        column.filter_kind = filter_kind;
+        column
+    }
+
+    fn build_test_predicate(
+        columns: &[ColumnInfo],
+        filters: &[TableFilter],
+        params: &mut Vec<Option<String>>,
+    ) -> Result<Option<String>, String> {
+        build_filter_predicate(
+            columns,
+            filters,
+            params,
+            FilterDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<Option<String>>, value: &str| {
+                    params.push(Some(value.to_string()));
+                    format!("${}", params.len())
+                },
+                contains: |identifier: &str, placeholder: &str| {
+                    format!("strpos(lower({identifier}::text), lower({placeholder})) > 0")
+                },
+                boolean: |identifier: &str, is_true: bool| {
+                    format!(
+                        "{identifier} {}",
+                        if is_true { "IS TRUE" } else { "IS FALSE" }
+                    )
+                },
+                wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+            },
+        )
+    }
+
+    #[test]
+    fn filter_predicate_reports_missing_columns() {
+        let mut params = Vec::new();
+        let filters = vec![TableFilter {
+            column: "missing".into(),
+            operator: FilterOperator::IsNull,
+            value: None,
+        }];
+        let error = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
+            .expect_err("missing column");
+        assert!(error.contains("does not exist"));
+        assert!(params.is_empty());
+    }
+
+    #[test]
+    fn filter_predicate_rejects_unsupported_operators() {
+        let mut params = Vec::new();
+        let filters = vec![TableFilter {
+            column: "name".into(),
+            operator: FilterOperator::GreaterThan,
+            value: Some("a".into()),
+        }];
+        let error = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
+            .expect_err("unsupported operator");
+        assert!(error.contains("not valid for column name"));
+        assert!(params.is_empty());
+    }
+
+    #[test]
+    fn filter_predicate_is_null_does_not_bind() {
+        let mut params = Vec::new();
+        let filters = vec![TableFilter {
+            column: "name".into(),
+            operator: FilterOperator::IsNull,
+            value: None,
+        }];
+        let predicate = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
+            .expect("predicate")
+            .expect("some predicate");
+        assert_eq!(predicate, "\"name\" IS NULL");
+        assert!(params.is_empty());
+    }
+
+    #[test]
+    fn filter_predicate_binds_once_for_contains() {
+        let mut params = Vec::new();
+        let filters = vec![TableFilter {
+            column: "name".into(),
+            operator: FilterOperator::Contains,
+            value: Some("a_b%".into()),
+        }];
+        let predicate = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
+            .expect("predicate")
+            .expect("some predicate");
+        assert_eq!(predicate, "strpos(lower(\"name\"::text), lower($1)) > 0");
+        assert_eq!(params, vec![Some("a_b%".to_string())]);
+    }
+
+    #[test]
+    fn filter_predicates_join_with_and() {
+        let columns = vec![
+            typed_column("id", FilterKind::Number),
+            typed_column("active", FilterKind::Boolean),
+        ];
+        let filters = vec![
+            TableFilter {
+                column: "id".into(),
+                operator: FilterOperator::GreaterThan,
+                value: Some("2".into()),
+            },
+            TableFilter {
+                column: "active".into(),
+                operator: FilterOperator::IsTrue,
+                value: None,
+            },
+        ];
+        let mut params = Vec::new();
+        let predicate = build_test_predicate(&columns, &filters, &mut params)
+            .expect("predicate")
+            .expect("some predicate");
+        assert_eq!(predicate, "\"id\" > $1 AND \"active\" IS TRUE");
+        assert_eq!(params, vec![Some("2".to_string())]);
     }
 }

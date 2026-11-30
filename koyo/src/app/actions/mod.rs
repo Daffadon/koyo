@@ -1,7 +1,10 @@
 pub(crate) mod ai;
+pub(crate) mod catalog;
+pub(crate) mod connection_dialog;
 pub(crate) mod connections;
 pub(crate) mod editing;
 pub(crate) mod notifications;
+mod planning;
 pub(crate) mod queries;
 pub(crate) mod quick_open;
 pub(crate) mod settings;

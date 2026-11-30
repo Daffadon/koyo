@@ -40,7 +40,7 @@ impl KoyoApp {
         notification: Notification,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.notifications.allows(category) {
+        if !self.settings.notifications.allows(category) {
             return false;
         }
         let notification = match category {

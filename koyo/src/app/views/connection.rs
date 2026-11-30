@@ -48,7 +48,13 @@ pub(super) fn render_dialog(
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
     let busy = dialog.busy;
-    let search = app.profile_filter.read(cx).value().trim().to_lowercase();
+    let search = app
+        .workspace
+        .profile_filter
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
     let visible = app
         .profiles
         .iter()
@@ -131,7 +137,7 @@ pub(super) fn render_dialog(
                         .child("Search saved connections"),
                 )
                 .child(
-                    Input::new(&app.profile_filter)
+                    Input::new(&app.workspace.profile_filter)
                         .aria_label("Search saved connections")
                         .w_full()
                         .cleanable(true)

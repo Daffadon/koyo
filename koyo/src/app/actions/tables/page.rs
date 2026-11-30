@@ -12,10 +12,10 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
-        if self.tabs.iter().any(|tab| {
+        if self.workspace.tabs.iter().any(|tab| {
             tab.catalog_loading
                 && tab
                     .connection
@@ -26,7 +26,7 @@ impl KoyoApp {
             // the focused table page when it finishes.
             return;
         }
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if table.loading {
@@ -83,7 +83,7 @@ impl KoyoApp {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
-                let TabBody::Table(table) = &mut this.tabs[index].body else {
+                let TabBody::Table(table) = &mut this.workspace.tabs[index].body else {
                     return;
                 };
                 if table.load_sequence != sequence || table.operation_id != Some(operation_id) {
@@ -133,7 +133,7 @@ impl KoyoApp {
                             cx,
                         );
                     } else {
-                        this.tabs[index].notice = error;
+                        this.workspace.tabs[index].notice = error;
                     }
                 }
                 cx.notify();
@@ -148,14 +148,14 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(session_id) = self.tabs[index]
+        let Some(session_id) = self.workspace.tabs[index]
             .connection
             .as_ref()
             .map(|connection| connection.session_id)
         else {
             return;
         };
-        let TabBody::Table(table) = &self.tabs[index].body else {
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
         if table.page.is_some() || table.loading {
@@ -163,7 +163,7 @@ impl KoyoApp {
         }
         // Catalog loading owns the session for several queries. Waiting for
         // its callback avoids a guaranteed "session is busy" failure.
-        if self.tabs.iter().any(|tab| {
+        if self.workspace.tabs.iter().any(|tab| {
             tab.catalog_loading
                 && tab
                     .connection
@@ -182,7 +182,7 @@ impl KoyoApp {
             return;
         };
         let should_load = {
-            let TabBody::Table(table) = &mut self.tabs[index].body else {
+            let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
                 return;
             };
             table.mode = mode;
@@ -200,14 +200,14 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
         let session_id = connection.session_id;
         if self.session_is_busy(session_id) {
             return;
         }
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if table.foreign_keys_loading {
@@ -242,7 +242,7 @@ impl KoyoApp {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
-                if this.tabs[index]
+                if this.workspace.tabs[index]
                     .connection
                     .as_ref()
                     .map(|connection| connection.session_id)
@@ -250,7 +250,7 @@ impl KoyoApp {
                 {
                     return;
                 }
-                let error = if let TabBody::Table(table) = &mut this.tabs[index].body {
+                let error = if let TabBody::Table(table) = &mut this.workspace.tabs[index].body {
                     if table.diagram_generation != generation {
                         return;
                     }
@@ -277,7 +277,7 @@ impl KoyoApp {
                             cx,
                         );
                     } else {
-                        this.tabs[index].notice = error;
+                        this.workspace.tabs[index].notice = error;
                     }
                 }
                 cx.notify();
@@ -295,7 +295,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &self.tabs[index].body else {
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
         if table.loading {
@@ -323,13 +323,13 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        self.tabs[index].notice.clear();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        self.workspace.tabs[index].notice.clear();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if !table.staged.is_empty() {
             this_notice(
-                &mut self.tabs[index],
+                &mut self.workspace.tabs[index],
                 "Apply or discard staged edits to sort.",
             );
             cx.notify();
@@ -370,7 +370,7 @@ impl KoyoApp {
     ) -> bool {
         let Some((tab_id, columns, value, cursor)) = self
             .focused_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.workspace.tabs.get(index))
             .and_then(|tab| {
                 let TabBody::Table(table) = &tab.body else {
                     return None;
@@ -407,7 +407,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if table.loading || !table.staged.is_empty() {
@@ -430,8 +430,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        self.tabs[index].notice.clear();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        self.workspace.tabs[index].notice.clear();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         table.filter_error.clear();
@@ -470,8 +470,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        self.tabs[index].notice.clear();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        self.workspace.tabs[index].notice.clear();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         table.filter_error.clear();
@@ -492,7 +492,7 @@ impl KoyoApp {
                     let window_handle = this.window_handle;
                     if let Some(filter_input) = this
                         .tab_index(tab_id)
-                        .and_then(|index| this.tabs[index].body.table())
+                        .and_then(|index| this.workspace.tabs[index].body.table())
                         .map(|table| table.filter_input.clone())
                     {
                         cx.defer(move |cx| {
@@ -516,7 +516,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         table.filter_input.update(cx, |input, cx| {
@@ -528,7 +528,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let had_filters = !table.filters.is_empty();
@@ -543,7 +543,10 @@ impl KoyoApp {
     }
 
     pub(crate) fn refresh_active_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.focused_index().and_then(|index| self.tabs.get(index)) else {
+        let Some(tab) = self
+            .focused_index()
+            .and_then(|index| self.workspace.tabs.get(index))
+        else {
             return;
         };
         if !matches!(tab.body, TabBody::Table(_)) {
@@ -562,7 +565,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if table.loading {
@@ -581,7 +584,7 @@ impl KoyoApp {
                 move |this, cx| {
                     this.discard_changes(tab_id, cx);
                     if let Some(index) = this.tab_index(tab_id)
-                        && let TabBody::Table(table) = &mut this.tabs[index].body
+                        && let TabBody::Table(table) = &mut this.workspace.tabs[index].body
                     {
                         table.total_rows_cache = None;
                     }

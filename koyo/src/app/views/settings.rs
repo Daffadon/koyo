@@ -112,7 +112,7 @@ fn category_row(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let selected = app.settings_section == section;
+    let selected = app.settings.section == section;
     div()
         .id(("settings-category", index))
         .w_full()
@@ -173,7 +173,7 @@ fn theme_row(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let selected = app.theme_choice == choice;
+    let selected = app.settings.theme_choice == choice;
     div()
         .id(("settings-theme", index))
         .w_full()
@@ -274,7 +274,7 @@ fn data_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> Any
         .child(option_row(
             "Table page size",
             "Rows loaded per page in newly opened table tabs.",
-            app.page_limit,
+            app.settings.page_limit,
             &[(50, "50"), (100, "100"), (200, "200")],
             KoyoApp::set_page_limit,
             palette,
@@ -283,7 +283,7 @@ fn data_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> Any
         .child(option_row(
             "Query timeout",
             "Cancel a running query after this duration.",
-            app.query_timeout_secs,
+            app.settings.query_timeout_secs,
             &[
                 (60, "1 min"),
                 (300, "5 min"),
@@ -297,7 +297,7 @@ fn data_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> Any
         .child(option_row(
             "Query history",
             "Newest distinct SQL statements kept. Lowering this trims history now.",
-            app.history_limit,
+            app.settings.history_limit,
             &[(50, "50"), (100, "100"), (250, "250"), (500, "500")],
             KoyoApp::set_history_limit,
             palette,
@@ -313,18 +313,18 @@ fn shortcuts_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -
         .child(div().text_xs().text_color(palette.muted).child(
             "Click Change, then press the new keys. Escape cancels. Reset restores the default. Koyo, editor, and system shortcuts cannot overlap.",
         ))
-        .when(!app.shortcut_error.is_empty(), |this| {
+        .when(!app.settings.shortcut_error.is_empty(), |this| {
             this.child(
                 div()
                     .text_xs()
                     .text_color(palette.danger)
-                    .child(app.shortcut_error.clone()),
+                    .child(app.settings.shortcut_error.clone()),
             )
         })
         .children(SHORTCUTS.iter().enumerate().map(|(index, spec)| {
-            let keys = keys_for(&app.shortcuts, spec);
-            let capturing = app.shortcut_capture == Some(spec.id);
-            let changed = app.shortcuts.contains_key(spec.id);
+            let keys = keys_for(&app.settings.shortcuts, spec);
+            let capturing = app.settings.shortcut_capture == Some(spec.id);
+            let changed = app.settings.shortcuts.contains_key(spec.id);
             h_flex()
                 .id(("shortcut-row", index))
                 .items_center()
@@ -336,7 +336,9 @@ fn shortcuts_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -
                 .child(div().flex_1().min_w(px(0.0)).text_sm().child(spec.label))
                 .child(
                     div()
-                        .min_w(px(150.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_center()
                         .text_xs()
                         .font_family(mono.clone())
                         .text_color(if capturing {
@@ -351,31 +353,39 @@ fn shortcuts_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -
                         }),
                 )
                 .child(
-                    Button::new(("shortcut-change", index))
-                        .secondary()
-                        .compact()
-                        .label(if capturing { "Listening" } else { "Change" })
-                        .disabled(capturing)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.begin_shortcut_capture(spec.id, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new(("shortcut-reset", index))
-                        .ghost()
-                        .compact()
-                        .label("Reset")
-                        .disabled(!changed)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.reset_shortcut(spec.id, cx);
-                        })),
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new(("shortcut-change", index))
+                                .secondary()
+                                .compact()
+                                .label(if capturing { "Listening" } else { "Change" })
+                                .disabled(capturing)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.begin_shortcut_capture(spec.id, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(("shortcut-reset", index))
+                                .ghost()
+                                .compact()
+                                .label("Reset")
+                                .disabled(!changed)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.reset_shortcut(spec.id, cx);
+                                })),
+                        ),
                 )
         }))
         .into_any_element()
 }
 
 fn notifications_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
-    let notifications = &app.notifications;
+    let notifications = &app.settings.notifications;
     let categories = notifications.enabled;
     v_flex()
         .gap_3()
@@ -452,8 +462,8 @@ fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>)
                 .text_color(palette.muted)
                 .child(format!(
                     "{} of {} slots in use. Pooled sessions are reused by new tabs and checked every 15 seconds.",
-                    app.parked_connections.len(),
-                    app.idle_pool_size
+                    app.workspace.parked_connections.len(),
+                    app.settings.idle_pool_size
                 )),
         )
         .child(
@@ -475,8 +485,8 @@ fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>)
                         } else {
                             size.to_string()
                         })
-                        .when(app.idle_pool_size == size, |this| this.primary())
-                        .when(app.idle_pool_size != size, |this| this.ghost())
+                        .when(app.settings.idle_pool_size == size, |this| this.primary())
+                        .when(app.settings.idle_pool_size != size, |this| this.ghost())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_idle_pool_size(size, cx);
                         }))
@@ -505,8 +515,8 @@ fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>)
                         Button::new(format!("pool-ttl-{seconds}"))
                             .compact()
                             .label(label)
-                            .when(app.idle_pool_ttl_secs == seconds, |this| this.primary())
-                            .when(app.idle_pool_ttl_secs != seconds, |this| this.ghost())
+                            .when(app.settings.idle_pool_ttl_secs == seconds, |this| this.primary())
+                            .when(app.settings.idle_pool_ttl_secs != seconds, |this| this.ghost())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_idle_pool_ttl_secs(seconds, cx);
                             }))
@@ -518,7 +528,7 @@ fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>)
                 .secondary()
                 .compact()
                 .label("Disconnect idle")
-                .disabled(app.parked_connections.is_empty())
+                .disabled(app.workspace.parked_connections.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.disconnect_idle_connections(cx);
                 })),
@@ -618,7 +628,7 @@ pub(super) fn render_settings(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let section = app.settings_section;
+    let section = app.settings.section;
     let body = match section {
         SettingsSection::Appearance => appearance_body(app, palette, cx),
         SettingsSection::Data => data_body(app, palette, cx),
@@ -728,15 +738,17 @@ pub(super) fn render_settings(
                 ),
         );
 
-    div()
-        .id("settings-overlay")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
+    h_flex()
+        .id("settings-page")
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .overflow_hidden()
+        .bg(palette.background)
+        .track_focus(&app.settings.focus)
+        .focus_trap("settings-focus-trap", &app.settings.focus)
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if let Some(action) = this.shortcut_capture {
+            if let Some(action) = this.settings.shortcut_capture {
                 if event.keystroke.key == "escape" {
                     this.cancel_shortcut_capture(cx);
                 } else {
@@ -748,35 +760,7 @@ pub(super) fn render_settings(
                 this.close_settings(window, cx);
             }
         }))
-        .child(
-            div()
-                .id("settings-backdrop")
-                .absolute()
-                .inset_0()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_settings(window, cx);
-                })),
-        )
-        .child(
-            h_flex()
-                .id("settings-card")
-                .relative()
-                .occlude()
-                .w(px(760.0))
-                .h(px(560.0))
-                .max_w(relative(0.94))
-                .max_h(relative(0.92))
-                .overflow_hidden()
-                .track_focus(&app.settings_focus)
-                .focus_trap("settings-focus-trap", &app.settings_focus)
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .shadow_lg()
-                .child(sidebar)
-                .child(content),
-        )
+        .child(sidebar)
+        .child(content)
         .into_any_element()
 }

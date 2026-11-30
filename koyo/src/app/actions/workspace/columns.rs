@@ -11,7 +11,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let column_count = table
@@ -35,7 +35,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Table(table) = &mut self.tabs[index].body {
+        if let TabBody::Table(table) = &mut self.workspace.tabs[index].body {
             table.resize_pointer_x = None;
             table.resize_column = None;
         }
@@ -46,7 +46,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return false;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return false;
         };
         let resized = table.column_resized;
@@ -64,7 +64,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if table.resize_column != Some(column) {
@@ -95,7 +95,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let column_count = table
@@ -125,7 +125,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &mut self.tabs[index].body else {
+        let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let column_count = query
@@ -153,7 +153,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let Some(page) = table.page.as_ref() else {
@@ -201,7 +201,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(column) = self.tabs[index]
+        let Some(column) = self.workspace.tabs[index]
             .body
             .table()
             .and_then(|table| table.resize_column)

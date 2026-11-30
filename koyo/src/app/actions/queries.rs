@@ -46,7 +46,10 @@ fn definition_from_output(
 
 impl KoyoApp {
     pub(crate) fn run_active_query(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.focused_index().and_then(|index| self.tabs.get(index)) else {
+        let Some(tab) = self
+            .focused_index()
+            .and_then(|index| self.workspace.tabs.get(index))
+        else {
             return;
         };
         if !matches!(tab.body, TabBody::Query(_)) {
@@ -57,7 +60,10 @@ impl KoyoApp {
     }
 
     pub(crate) fn format_active_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.focused_index().and_then(|index| self.tabs.get(index)) else {
+        let Some(tab) = self
+            .focused_index()
+            .and_then(|index| self.workspace.tabs.get(index))
+        else {
             return;
         };
         if !matches!(tab.body, TabBody::Query(_)) {
@@ -76,10 +82,10 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let engine = self.tabs[index]
+        let engine = self.workspace.tabs[index]
             .engine()
             .unwrap_or(koyo_core::models::Engine::Sqlite);
-        let TabBody::Query(query) = &mut self.tabs[index].body else {
+        let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let (value, range, cursor) = {
@@ -133,13 +139,13 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &self.tabs[index].body else {
+        let TabBody::Query(query) = &self.workspace.tabs[index].body else {
             return;
         };
         if query.running {
             return;
         }
-        if let Some(connection) = self.tabs[index].connection.as_ref() {
+        if let Some(connection) = self.workspace.tabs[index].connection.as_ref() {
             let engine = connection.profile.engine;
             let (selected, full) = {
                 let editor = query.editor.read(cx);
@@ -188,12 +194,12 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
-            self.tabs[index].notice = "Connect a database to run SQL.".into();
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
+            self.workspace.tabs[index].notice = "Connect a database to run SQL.".into();
             cx.notify();
             return;
         };
-        let TabBody::Query(query) = &self.tabs[index].body else {
+        let TabBody::Query(query) = &self.workspace.tabs[index].body else {
             return;
         };
         if query.running {
@@ -212,15 +218,15 @@ impl KoyoApp {
             selected
         };
         if sql.trim().is_empty() {
-            self.tabs[index].notice = "Enter SQL to run.".into();
+            self.workspace.tabs[index].notice = "Enter SQL to run.".into();
             cx.notify();
             return;
         }
         let history_sql = sql.clone();
         let transaction_sql = sql.clone();
-        let history_profile = self.tabs[index].profile.clone();
+        let history_profile = self.workspace.tabs[index].profile.clone();
         let operation_id = Uuid::new_v4();
-        let TabBody::Query(query) = &mut self.tabs[index].body else {
+        let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
             return;
         };
         query.running = true;
@@ -232,14 +238,14 @@ impl KoyoApp {
         query.duration_ms = None;
         query.result_resize_pointer_x = None;
         query.result_resize_column = None;
-        self.tabs[index].notice.clear();
+        self.workspace.tabs[index].notice.clear();
         cx.notify();
 
         let started = Instant::now();
         let manager = self.manager.clone();
         let session_id = connection.session_id;
         let engine = connection.profile.engine;
-        let query_timeout = Duration::from_secs(self.query_timeout_secs);
+        let query_timeout = Duration::from_secs(self.settings.query_timeout_secs);
         self.spawn_task(
             cx,
             tab_id,
@@ -264,8 +270,8 @@ impl KoyoApp {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
-                let engine = this.tabs[index].engine().unwrap_or(engine);
-                let TabBody::Query(query) = &mut this.tabs[index].body else {
+                let engine = this.workspace.tabs[index].engine().unwrap_or(engine);
+                let TabBody::Query(query) = &mut this.workspace.tabs[index].body else {
                     return;
                 };
                 if query.operation_id != Some(operation_id) {
@@ -343,7 +349,7 @@ impl KoyoApp {
                     }
                 };
                 if let Some(definition) = pending_definition {
-                    this.tabs[index].pending_starter = Some(definition.into());
+                    this.workspace.tabs[index].pending_starter = Some(definition.into());
                 }
                 if !is_definition {
                     this.record_query_history(
@@ -378,33 +384,33 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
-        let running = match &self.tabs[index].body {
+        let running = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => !table_only && query.running,
             TabBody::Table(table) => table.loading,
         };
         if !running {
             return;
         }
-        let operation_id = match &self.tabs[index].body {
+        let operation_id = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => query.operation_id,
             TabBody::Table(table) => table.operation_id,
         };
         let Some(operation_id) = operation_id else {
-            self.tabs[index].notice = "This operation cannot be cancelled.".into();
+            self.workspace.tabs[index].notice = "This operation cannot be cancelled.".into();
             cx.notify();
             return;
         };
-        match &mut self.tabs[index].body {
+        match &mut self.workspace.tabs[index].body {
             TabBody::Query(query) => query.cancelling = true,
             TabBody::Table(table) => table.cancelling = true,
         }
         cx.notify();
 
         let manager = self.manager.clone();
-        let engine = self.tabs[index]
+        let engine = self.workspace.tabs[index]
             .profile
             .as_ref()
             .map(|profile| profile.engine);
@@ -418,7 +424,7 @@ impl KoyoApp {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
-                let same_operation = match &this.tabs[index].body {
+                let same_operation = match &this.workspace.tabs[index].body {
                     TabBody::Query(query) => query.operation_id == Some(operation_id),
                     TabBody::Table(table) => table.operation_id == Some(operation_id),
                 };
@@ -435,15 +441,15 @@ impl KoyoApp {
                                 cx,
                             );
                         } else {
-                            this.tabs[index].notice = "Cancellation requested.".into();
+                            this.workspace.tabs[index].notice = "Cancellation requested.".into();
                         }
                     }
                     Err(error) => {
-                        match &mut this.tabs[index].body {
+                        match &mut this.workspace.tabs[index].body {
                             TabBody::Query(query) => query.cancelling = false,
                             TabBody::Table(table) => table.cancelling = false,
                         }
-                        this.tabs[index].notice = error;
+                        this.workspace.tabs[index].notice = error;
                     }
                 }
                 cx.notify();
@@ -453,10 +459,13 @@ impl KoyoApp {
 
     pub(crate) fn focused_query_editor(&self) -> Option<Entity<EditorState>> {
         self.focused_index().and_then(|index| {
-            self.tabs.get(index).and_then(|tab| match &tab.body {
-                TabBody::Query(query) => Some(query.editor.clone()),
-                TabBody::Table(_) => None,
-            })
+            self.workspace
+                .tabs
+                .get(index)
+                .and_then(|tab| match &tab.body {
+                    TabBody::Query(query) => Some(query.editor.clone()),
+                    TabBody::Table(_) => None,
+                })
         })
     }
 
@@ -509,7 +518,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let csv = match &self.tabs[index].body {
+        let csv = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => query.output.as_ref().and_then(|output| {
                 let result = output.result_sets.get(
                     query
@@ -524,7 +533,7 @@ impl KoyoApp {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(csv));
-        self.tabs[index].notice = "Copied active result as CSV.".into();
+        self.workspace.tabs[index].notice = "Copied active result as CSV.".into();
         cx.notify();
     }
 
@@ -537,7 +546,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let exported = match &self.tabs[index].body {
+        let exported = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => query.output.as_ref().and_then(|output| {
                 let result = output.result_sets.get(
                     query
@@ -584,7 +593,7 @@ impl KoyoApp {
                     Ok(()) => {
                         let message =
                             format!("Downloaded active result to {}.{suffix}", path.display());
-                        this.tabs[index].notice = message;
+                        this.workspace.tabs[index].notice = message;
                         let file_name = path
                             .file_name()
                             .and_then(|name| name.to_str())
@@ -599,7 +608,7 @@ impl KoyoApp {
                     Err(error) => {
                         log::error!("CSV download failed: {error}");
                         let message = format!("CSV download failed: {error}");
-                        this.tabs[index].notice = message.clone();
+                        this.workspace.tabs[index].notice = message.clone();
                         this.push_toast(
                             ToastCategory::Exports,
                             tab_id.to_string(),
@@ -619,7 +628,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let json = match &self.tabs[index].body {
+        let json = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => query.output.as_ref().and_then(|output| {
                 let result = output.result_sets.get(
                     query
@@ -634,7 +643,7 @@ impl KoyoApp {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(json));
-        self.tabs[index].notice = "Copied active result as JSON.".into();
+        self.workspace.tabs[index].notice = "Copied active result as JSON.".into();
         cx.notify();
     }
 
@@ -645,7 +654,7 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.status = message.into();
+        self.workspace.status = message.into();
         cx.notify();
     }
 
@@ -662,9 +671,10 @@ impl KoyoApp {
             return;
         }
         let profile_id = profile.as_ref().map(|profile| profile.id.to_string());
-        self.history
+        self.settings
+            .history
             .retain(|entry| !(entry.sql == sql && entry.profile_id == profile_id));
-        self.history.insert(
+        self.settings.history.insert(
             0,
             QueryHistoryEntry {
                 sql,
@@ -678,7 +688,7 @@ impl KoyoApp {
                 at: unix_seconds(),
             },
         );
-        trim_history(&mut self.history, self.history_limit);
+        trim_history(&mut self.settings.history, self.settings.history_limit);
         self.persist_state(cx);
     }
 
@@ -700,7 +710,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &mut self.tabs[index].body else {
+        let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
             return;
         };
         query.editor.update(cx, |editor, cx| {
@@ -722,13 +732,13 @@ impl KoyoApp {
         cx: &mut Context<Self>,
     ) {
         self.new_sql_tab(window, cx);
-        let Some(tab_id) = self.pane_active_id(self.focus) else {
+        let Some(tab_id) = self.pane_active_id(self.workspace.focus) else {
             return;
         };
         let sql = table_preview_sql(engine, schema, table);
         self.set_history_sql(tab_id, &sql, window, cx);
         self.focus_query_editor(tab_id, window, cx);
-        self.status = format!("Loaded a preview query for {schema}.{table}.");
+        self.workspace.status = format!("Loaded a preview query for {schema}.{table}.");
         cx.notify();
     }
 
@@ -738,27 +748,27 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.history.get(index).cloned() else {
+        let Some(entry) = self.settings.history.get(index).cloned() else {
             return;
         };
         let profile = self.history_profile(&entry);
         let tab_id = if let Some(tab_index) = self.focused_index() {
             if matches!(
-                &self.tabs[tab_index].body,
+                &self.workspace.tabs[tab_index].body,
                 TabBody::Query(query) if !query.running && !query_has_unsaved_sql(query, cx)
             ) {
-                self.tabs[tab_index].id
+                self.workspace.tabs[tab_index].id
             } else {
                 let tab = self.make_query_tab(profile, window, cx);
-                self.add_tab(tab, self.focus)
+                self.add_tab(tab, self.workspace.focus)
             }
         } else {
             let tab = self.make_query_tab(profile, window, cx);
-            self.add_tab(tab, self.focus)
+            self.add_tab(tab, self.workspace.focus)
         };
         self.set_history_sql(tab_id, &entry.sql, window, cx);
         self.focus_query_editor(tab_id, window, cx);
-        self.status = "Loaded query from history.".into();
+        self.workspace.status = "Loaded query from history.".into();
         cx.notify();
     }
 
@@ -768,7 +778,7 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.history.get(index).cloned() else {
+        let Some(entry) = self.settings.history.get(index).cloned() else {
             return;
         };
         let desired_profile = self.history_profile(&entry);
@@ -780,38 +790,39 @@ impl KoyoApp {
         };
         let tab_id = self
             .focused_index()
-            .filter(|index| match &self.tabs[*index].body {
+            .filter(|index| match &self.workspace.tabs[*index].body {
                 TabBody::Query(query) => {
                     !query.running
                         && !query_has_unsaved_sql(query, cx)
-                        && matches_profile(self.tabs[*index].profile.as_ref())
+                        && matches_profile(self.workspace.tabs[*index].profile.as_ref())
                 }
                 TabBody::Table(_) => false,
             })
-            .map(|index| self.tabs[index].id)
+            .map(|index| self.workspace.tabs[index].id)
             .unwrap_or_else(|| {
                 let tab = self.make_query_tab(desired_profile.clone(), window, cx);
-                self.add_tab(tab, self.focus)
+                self.add_tab(tab, self.workspace.focus)
             });
         self.set_history_sql(tab_id, &entry.sql, window, cx);
         let connected = self
             .tab_index(tab_id)
-            .is_some_and(|index| self.tabs[index].connection.is_some());
+            .is_some_and(|index| self.workspace.tabs[index].connection.is_some());
         if connected {
             self.run_query(tab_id, cx);
         } else if let Some(profile) = desired_profile.or_else(|| {
             self.tab_index(tab_id)
-                .and_then(|index| self.tabs[index].profile.clone())
+                .and_then(|index| self.workspace.tabs[index].profile.clone())
         }) {
             if let Some(index) = self.tab_index(tab_id)
-                && let TabBody::Query(query) = &mut self.tabs[index].body
+                && let TabBody::Query(query) = &mut self.workspace.tabs[index].body
             {
                 query.pending_run = true;
             }
             self.connect_profile(profile.id, Some(tab_id), false, window, cx);
         } else {
             if let Some(index) = self.tab_index(tab_id) {
-                self.tabs[index].notice = "Connect a database to re-run this query.".into();
+                self.workspace.tabs[index].notice =
+                    "Connect a database to re-run this query.".into();
             }
             cx.notify();
         }
@@ -828,7 +839,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
-        self.history.clear();
+        self.settings.history.clear();
         self.persist_state(cx);
         cx.notify();
     }
@@ -844,7 +855,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &mut self.tabs[index].body else {
+        let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let column_count = query
@@ -878,7 +889,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &self.tabs[index].body else {
+        let TabBody::Query(query) = &self.workspace.tabs[index].body else {
             return;
         };
         let Some((result_index, column)) = query.result_resize_column else {
@@ -898,7 +909,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Query(query) = &mut self.tabs[index].body else {
+        let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if query.result_resize_column != Some((result_index, column)) {
@@ -926,7 +937,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Query(query) = &mut self.tabs[index].body {
+        if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
             query.result_resize_pointer_x = None;
             query.result_resize_column = None;
         }
@@ -937,7 +948,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Query(query) = &mut self.tabs[index].body {
+        if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
             query.results_collapsed = !query.results_collapsed;
             cx.notify();
         }
@@ -952,7 +963,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Query(query) = &mut self.tabs[index].body {
+        if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
             query.result_view = view;
             cx.notify();
         }
@@ -962,7 +973,7 @@ impl KoyoApp {
         let Some(tab_index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Query(query) = &mut self.tabs[tab_index].body {
+        if let TabBody::Query(query) = &mut self.workspace.tabs[tab_index].body {
             query.active_result = index;
         }
         cx.notify();

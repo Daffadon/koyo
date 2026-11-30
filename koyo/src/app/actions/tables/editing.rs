@@ -12,7 +12,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &self.tabs[index].body else {
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
         let deletes = table
@@ -37,10 +37,10 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(connection) = self.tabs[index].connection.clone() else {
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if table.staged.is_empty() || table.loading {
@@ -124,7 +124,7 @@ impl KoyoApp {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
-                let TabBody::Table(table) = &mut this.tabs[index].body else {
+                let TabBody::Table(table) = &mut this.workspace.tabs[index].body else {
                     return;
                 };
                 if table.operation_id != Some(operation_id) {
@@ -142,7 +142,7 @@ impl KoyoApp {
                             summary.applied,
                             if summary.applied == 1 { "change" } else { "changes" }
                         );
-                        this.tabs[index].notice = message.clone();
+                        this.workspace.tabs[index].notice = message.clone();
                         this.push_toast(
                             ToastCategory::Data,
                             tab_id.to_string(),
@@ -158,7 +158,7 @@ impl KoyoApp {
                             table.selected_keys.clear();
                             table.total_rows_cache = None;
                             let message = "Commit result could not be confirmed. Page reloaded; verify data before retrying.";
-                            this.tabs[index].notice = message.into();
+                            this.workspace.tabs[index].notice = message.into();
                             this.push_toast(
                                 ToastCategory::Data,
                                 tab_id.to_string(),
@@ -177,7 +177,7 @@ impl KoyoApp {
                                 cx,
                             );
                         } else {
-                            this.tabs[index].notice = error.clone();
+                            this.workspace.tabs[index].notice = error.clone();
                             this.push_toast(
                                 ToastCategory::Data,
                                 tab_id.to_string(),
@@ -200,8 +200,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        self.tabs[index].notice.clear();
-        if let TabBody::Table(table) = &mut self.tabs[index].body {
+        self.workspace.tabs[index].notice.clear();
+        if let TabBody::Table(table) = &mut self.workspace.tabs[index].body {
             table.staged.clear();
         }
         cx.notify();
@@ -217,8 +217,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let connected = self.tabs[index].connection.is_some();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let connected = self.workspace.tabs[index].connection.is_some();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if !connected || table.loading {
@@ -260,8 +260,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let connected = self.tabs[index].connection.is_some();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let connected = self.workspace.tabs[index].connection.is_some();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if !connected || table.loading {
@@ -290,8 +290,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let connected = self.tabs[index].connection.is_some();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let connected = self.workspace.tabs[index].connection.is_some();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if !connected || table.loading || table.selected_keys.is_empty() {
@@ -323,7 +323,7 @@ impl KoyoApp {
         }
         table.selected_keys.clear();
         this_notice(
-            &mut self.tabs[index],
+            &mut self.workspace.tabs[index],
             &if skipped > 0 {
                 format!(
                     "{staged} row{} marked for deletion; {skipped} skipped because the primary key was truncated.",
@@ -344,7 +344,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if let TabBody::Table(table) = &mut self.tabs[index].body {
+        if let TabBody::Table(table) = &mut self.workspace.tabs[index].body {
             table.selected_keys.clear();
         }
         cx.notify();
@@ -359,8 +359,8 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let connected = self.tabs[index].connection.is_some();
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let connected = self.workspace.tabs[index].connection.is_some();
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         if !connected || table.loading {
@@ -380,7 +380,7 @@ impl KoyoApp {
         };
         if key_truncated {
             this_notice(
-                &mut self.tabs[index],
+                &mut self.workspace.tabs[index],
                 "The primary key was truncated for display. Filter the row before deleting it.",
             );
             cx.notify();
@@ -397,7 +397,7 @@ impl KoyoApp {
             table.selected_keys.remove(&row.key);
         }
         this_notice(
-            &mut self.tabs[index],
+            &mut self.workspace.tabs[index],
             if deleted {
                 "Row marked for deletion. Apply changes to delete it."
             } else {
@@ -411,16 +411,16 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        self.tabs[index].notice.clear();
-        let editable = self.tabs[index]
+        self.workspace.tabs[index].notice.clear();
+        let editable = self.workspace.tabs[index]
             .body
             .table()
             .and_then(|table| table.page.as_ref())
             .is_some_and(|page| page.editable);
-        if !editable || self.tabs[index].connection.is_none() {
+        if !editable || self.workspace.tabs[index].connection.is_none() {
             return;
         }
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         let local_id = table.next_insert_id;

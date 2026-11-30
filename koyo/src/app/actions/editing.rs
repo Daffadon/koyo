@@ -16,10 +16,10 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.tabs[index].connection.is_none() {
+        if self.workspace.tabs[index].connection.is_none() {
             return;
         }
-        let TabBody::Table(table) = &self.tabs[index].body else {
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
         if table.loading {
@@ -42,7 +42,7 @@ impl KoyoApp {
         }
         if key_is_truncated(page, row_data) {
             this_notice(
-                &mut self.tabs[index],
+                &mut self.workspace.tabs[index],
                 "The primary key was truncated for display. Filter the row before editing it.",
             );
             cx.notify();
@@ -50,7 +50,7 @@ impl KoyoApp {
         }
         if row_data.truncated.get(column).copied().unwrap_or(false) {
             this_notice(
-                &mut self.tabs[index],
+                &mut self.workspace.tabs[index],
                 "This cell was truncated for display. Filter the row before editing it.",
             );
             cx.notify();
@@ -79,7 +79,7 @@ impl KoyoApp {
                 .auto_grow(6, 18)
         });
         let handle = input.read(cx).focus_handle(cx);
-        self.cell_edit = Some(CellEdit {
+        self.workspace.cell_edit = Some(CellEdit {
             tab_id,
             target: CellTarget::Update {
                 key: row_data.key.clone(),
@@ -111,7 +111,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &self.tabs[index].body else {
+        let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
         if table.loading {
@@ -148,7 +148,7 @@ impl KoyoApp {
                 .auto_grow(6, 18)
         });
         let handle = input.read(cx).focus_handle(cx);
-        self.cell_edit = Some(CellEdit {
+        self.workspace.cell_edit = Some(CellEdit {
             tab_id,
             target: CellTarget::Insert { local_id, column },
             input,
@@ -163,7 +163,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn set_cell_null(&mut self, is_null: bool, cx: &mut Context<Self>) {
-        if let Some(edit) = self.cell_edit.as_mut() {
+        if let Some(edit) = self.workspace.cell_edit.as_mut() {
             edit.is_null = is_null;
             if is_null {
                 edit.insert_is_default = false;
@@ -173,7 +173,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn set_cell_default(&mut self, is_default: bool, cx: &mut Context<Self>) {
-        if let Some(edit) = self.cell_edit.as_mut() {
+        if let Some(edit) = self.workspace.cell_edit.as_mut() {
             edit.insert_is_default = is_default;
             if is_default {
                 edit.is_null = false;
@@ -183,13 +183,13 @@ impl KoyoApp {
     }
 
     pub(crate) fn close_cell_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cell_edit = None;
+        self.workspace.cell_edit = None;
         self.root_focus.focus(window, cx);
         cx.notify();
     }
 
     pub(crate) fn apply_cell_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.cell_edit.as_ref() else {
+        let Some(edit) = self.workspace.cell_edit.as_ref() else {
             return;
         };
         if !edit.nullable && edit.is_null && !edit.insert_is_default {
@@ -220,7 +220,7 @@ impl KoyoApp {
         };
         let is_null = edit.is_null;
         let is_default = edit.insert_is_default;
-        self.cell_edit = None;
+        self.workspace.cell_edit = None;
         self.root_focus.focus(window, cx);
         self.update_cell_value(tab_id, target, is_null, is_default, value, cx);
         cx.notify();
@@ -238,7 +238,7 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Table(table) = &mut self.tabs[index].body else {
+        let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
         match target {

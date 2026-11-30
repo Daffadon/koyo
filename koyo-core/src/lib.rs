@@ -4,6 +4,7 @@ pub mod models;
 mod mssql;
 mod mysql;
 mod oracle;
+mod postgres;
 mod sqlite;
 pub mod storage;
 

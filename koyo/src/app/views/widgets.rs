@@ -47,8 +47,8 @@ pub(super) fn prune_control_focus(app: &KoyoApp, window: &Window) {
     CONTROL_FOCUS.with(|handles| {
         let mut handles = handles.borrow_mut();
         handles.retain(|(tab_id, _), (handle, last_seen)| {
-            let tab_alive =
-                *tab_id == SETTINGS_FOCUS_SCOPE || app.tabs.iter().any(|tab| tab.id == *tab_id);
+            let tab_alive = *tab_id == SETTINGS_FOCUS_SCOPE
+                || app.workspace.tabs.iter().any(|tab| tab.id == *tab_id);
             tab_alive && (*last_seen == previous || handle.is_focused(window))
         });
         if handles.capacity() > handles.len().saturating_mul(4).max(16) {
@@ -297,8 +297,11 @@ pub(super) fn render_cell_editor(
                                 })
                                 .disabled(!can_be_null && !edit.is_null)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let next =
-                                        !this.cell_edit.as_ref().is_some_and(|edit| edit.is_null);
+                                    let next = !this
+                                        .workspace
+                                        .cell_edit
+                                        .as_ref()
+                                        .is_some_and(|edit| edit.is_null);
                                     this.set_cell_null(next, cx);
                                 })),
                         ),
@@ -409,7 +412,7 @@ pub(super) fn render_quick_open(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let Some(open) = app.quick_open.as_ref() else {
+    let Some(open) = app.workspace.quick_open.as_ref() else {
         return div().into_any_element();
     };
     let query = open.input.read(cx).value().to_string();

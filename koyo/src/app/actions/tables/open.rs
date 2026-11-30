@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
 
 use koyo_core::models::{ConnectionInfo, ConnectionProfile};
 
@@ -33,22 +34,31 @@ impl KoyoApp {
     ) {
         let source = self
             .sidebar_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.workspace.tabs.get(index))
             .map(|tab| {
                 (
                     tab.profile.clone(),
                     tab.connection.clone(),
-                    CatalogSnapshot::from_tab(tab),
+                    Arc::clone(&tab.catalog),
                     tab.expanded.clone(),
                 )
             });
         let Some((Some(profile), shared, catalog, expanded)) = source else {
-            self.status = "Open a connection before browsing tables.".into();
+            self.workspace.status = "Open a connection before browsing tables.".into();
             cx.notify();
             return;
         };
         self.open_table_source(
-            profile, shared, catalog, expanded, schema, table, self.focus, false, window, cx,
+            profile,
+            shared,
+            catalog,
+            expanded,
+            schema,
+            table,
+            self.workspace.focus,
+            false,
+            window,
+            cx,
         );
     }
 
@@ -68,29 +78,29 @@ impl KoyoApp {
             return;
         };
         let (profile, shared, catalog, expanded) = {
-            let tab = &self.tabs[index];
+            let tab = &self.workspace.tabs[index];
             (
                 tab.profile.clone(),
                 tab.connection.clone(),
-                CatalogSnapshot::from_tab(tab),
+                Arc::clone(&tab.catalog),
                 tab.expanded.clone(),
             )
         };
         let Some(profile) = profile else {
-            self.status = "Open a connection before browsing tables.".into();
+            self.workspace.status = "Open a connection before browsing tables.".into();
             cx.notify();
             return;
         };
-        let source_pane = if self.primary_tabs.contains(&source_tab_id) {
+        let source_pane = if self.workspace.primary_tabs.contains(&source_tab_id) {
             Pane::Primary
-        } else if self.secondary_tabs.contains(&source_tab_id) {
+        } else if self.workspace.secondary_tabs.contains(&source_tab_id) {
             Pane::Secondary
         } else {
-            self.focus
+            self.workspace.focus
         };
         let (target_pane, force_new) = related_table_target(source_pane, mode);
-        if target_pane == Pane::Secondary && self.split.is_none() {
-            self.split = Some(SplitAxis::Vertical);
+        if target_pane == Pane::Secondary && self.workspace.split.is_none() {
+            self.workspace.split = Some(SplitAxis::Vertical);
         }
         self.open_table_source(
             profile,
@@ -115,7 +125,7 @@ impl KoyoApp {
         &mut self,
         profile: ConnectionProfile,
         shared: Option<ConnectionInfo>,
-        catalog: CatalogSnapshot,
+        catalog: Arc<CatalogSnapshot>,
         expanded: BTreeSet<String>,
         schema: String,
         table: String,
@@ -131,7 +141,7 @@ impl KoyoApp {
                 &schema,
                 &table,
                 shared.clone(),
-                catalog.clone(),
+                Arc::clone(&catalog),
                 window,
                 cx,
             )
@@ -150,10 +160,7 @@ impl KoyoApp {
 
         let mut tab =
             self.make_table_tab(profile.clone(), schema.clone(), table.clone(), window, cx);
-        tab.tables = catalog.tables.clone();
-        tab.schema_objects = catalog.schema_objects.clone();
-        tab.metadata_groups = catalog.metadata_groups.clone();
-        tab.columns = catalog.columns.clone();
+        tab.catalog = Arc::clone(&catalog);
         tab.expanded = expanded;
         if let Some(connection) = shared {
             tab.connection = Some(connection);
@@ -165,8 +172,8 @@ impl KoyoApp {
             self.attach_profile_session(profile.id, tab_id, cx);
             let needs_catalog = self
                 .tab_index(tab_id)
-                .is_some_and(|index| self.tabs[index].tables.is_empty())
-                && !self.tabs.iter().any(|tab| {
+                .is_some_and(|index| self.workspace.tabs[index].catalog.tables.is_empty())
+                && !self.workspace.tabs.iter().any(|tab| {
                     tab.catalog_loading
                         && tab
                             .connection
@@ -197,7 +204,7 @@ impl KoyoApp {
         let tab_id = self.add_tab(tab, target_pane);
         let operation_id = Uuid::new_v4();
         if let Some(index) = self.tab_index(tab_id)
-            && let TabBody::Table(table_tab) = &mut self.tabs[index].body
+            && let TabBody::Table(table_tab) = &mut self.workspace.tabs[index].body
         {
             table_tab.operation_id = Some(operation_id);
         }
@@ -210,7 +217,7 @@ impl KoyoApp {
         let profile_name = profile.name.clone();
         let schema_for_task = schema.clone();
         let table_for_task = table.clone();
-        let page_limit = self.page_limit;
+        let page_limit = self.settings.page_limit;
         self.spawn_task(
             cx,
             tab_id,
@@ -296,7 +303,7 @@ impl KoyoApp {
                 };
                 match result {
                     Ok((info, tables, objects, metadata, columns, page, catalog_error)) => {
-                        let operation_matches = this.tabs[index]
+                        let operation_matches = this.workspace.tabs[index]
                             .body
                             .table()
                             .is_some_and(|table| table.operation_id == Some(operation_id));
@@ -304,17 +311,19 @@ impl KoyoApp {
                             this.disconnect_session(info.session_id);
                             return;
                         }
-                        this.tabs[index].connection = Some(info.clone());
-                        this.tabs[index].profile = Some(profile.clone());
-                        this.tabs[index].connecting = false;
-                        this.tabs[index].tables = tables;
-                        this.tabs[index].schema_objects = objects;
-                        this.tabs[index].metadata_groups = metadata;
-                        this.tabs[index].columns = columns;
+                        this.workspace.tabs[index].connection = Some(info.clone());
+                        this.workspace.tabs[index].profile = Some(profile.clone());
+                        this.workspace.tabs[index].connecting = false;
+                        this.workspace.tabs[index].catalog = Arc::new(CatalogSnapshot {
+                            tables,
+                            schema_objects: objects,
+                            metadata_groups: metadata,
+                            columns,
+                        });
                         if let Some(error) = catalog_error {
-                            this.tabs[index].notice = error;
+                            this.workspace.tabs[index].notice = error;
                         }
-                        if let TabBody::Table(table_tab) = &mut this.tabs[index].body {
+                        if let TabBody::Table(table_tab) = &mut this.workspace.tabs[index].body {
                             table_tab.operation_id = None;
                             table_tab.loading = false;
                             match page {
@@ -322,7 +331,7 @@ impl KoyoApp {
                                     table_tab.total_rows_cache = page.total_rows;
                                     table_tab.page = Some(page);
                                 }
-                                Err(error) => this.tabs[index].notice = error,
+                                Err(error) => this.workspace.tabs[index].notice = error,
                             }
                         }
                         let attached = this.attach_profile_session(info.profile.id, tab_id, cx);
@@ -344,20 +353,20 @@ impl KoyoApp {
                         );
                     }
                     Err(error) => {
-                        let operation_matches = this.tabs[index]
+                        let operation_matches = this.workspace.tabs[index]
                             .body
                             .table()
                             .is_some_and(|table| table.operation_id == Some(operation_id));
                         if !operation_matches {
                             return;
                         }
-                        this.tabs[index].connecting = false;
-                        this.tabs[index].notice = error.clone();
-                        if let TabBody::Table(table_tab) = &mut this.tabs[index].body {
+                        this.workspace.tabs[index].connecting = false;
+                        this.workspace.tabs[index].notice = error.clone();
+                        if let TabBody::Table(table_tab) = &mut this.workspace.tabs[index].body {
                             table_tab.loading = false;
                             table_tab.operation_id = None;
                         }
-                        for waiting in &mut this.tabs {
+                        for waiting in &mut this.workspace.tabs {
                             if waiting.id != tab_id
                                 && waiting.connection.is_none()
                                 && !waiting.connecting
@@ -400,21 +409,22 @@ impl KoyoApp {
     ) {
         let source = self
             .sidebar_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.workspace.tabs.get(index))
             .map(|tab| {
                 (
                     tab.profile.clone(),
                     tab.connection.clone(),
-                    CatalogSnapshot::from_tab(tab),
+                    Arc::clone(&tab.catalog),
                     tab.expanded.clone(),
                 )
             });
         let Some((Some(profile), shared, catalog, expanded)) = source else {
-            self.status = "Open a connection before inspecting functions or triggers.".into();
+            self.workspace.status =
+                "Open a connection before inspecting functions or triggers.".into();
             cx.notify();
             return;
         };
-        let target_pane = self.focus;
+        let target_pane = self.workspace.focus;
         let (shared, catalog) = match shared {
             Some(connection) => (Some(connection), catalog),
             None => match self.connection_for_profile(&profile) {
@@ -425,10 +435,7 @@ impl KoyoApp {
         let sql = object_definition_sql(profile.engine, kind, &schema, &name);
         let mut tab = self.make_query_tab(Some(profile.clone()), window, cx);
         tab.title = format!("{schema}.{name}").into();
-        tab.tables = catalog.tables;
-        tab.schema_objects = catalog.schema_objects;
-        tab.metadata_groups = catalog.metadata_groups;
-        tab.columns = catalog.columns;
+        tab.catalog = catalog;
         tab.expanded = expanded;
         if let TabBody::Query(query) = &mut tab.body {
             query.editor.update(cx, |editor, cx| {
@@ -446,7 +453,7 @@ impl KoyoApp {
             self.run_query(tab_id, cx);
         } else {
             if let Some(index) = self.tab_index(tab_id)
-                && let TabBody::Query(query) = &mut self.tabs[index].body
+                && let TabBody::Query(query) = &mut self.workspace.tabs[index].body
             {
                 query.pending_run = true;
             }
@@ -464,18 +471,19 @@ impl KoyoApp {
         schema: &str,
         table: &str,
         connection: Option<koyo_core::models::ConnectionInfo>,
-        catalog: CatalogSnapshot,
+        catalog: Arc<CatalogSnapshot>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let candidates = self
+            .workspace
             .tabs
             .iter()
             .filter_map(|tab| {
                 let open = tab.body.table()?;
-                let pane = if self.primary_tabs.contains(&tab.id) {
+                let pane = if self.workspace.primary_tabs.contains(&tab.id) {
                     Pane::Primary
-                } else if self.secondary_tabs.contains(&tab.id) {
+                } else if self.workspace.secondary_tabs.contains(&tab.id) {
                     Pane::Secondary
                 } else {
                     return None;
@@ -499,13 +507,14 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return false;
         };
-        let needs_connect = self.tabs[index].connection.is_none() && !self.tabs[index].connecting;
-        self.status = format!("Focused {schema}.{table}.");
+        let needs_connect = self.workspace.tabs[index].connection.is_none()
+            && !self.workspace.tabs[index].connecting;
+        self.workspace.status = format!("Focused {schema}.{table}.");
         if needs_connect {
             if let Some(connection) = connection {
                 let profile_name = connection.profile.name.clone();
                 if self.attach_connection_to_tab(tab_id, connection, catalog, cx) {
-                    self.status = format!("Connected to {profile_name}.");
+                    self.workspace.status = format!("Connected to {profile_name}.");
                     self.ensure_table_page(tab_id, cx);
                 }
             } else {
