@@ -254,7 +254,6 @@ pub(super) fn render(
                         active_result,
                         palette,
                         &mono,
-                        cx,
                     )
                 } else {
                     grid::result_grid(

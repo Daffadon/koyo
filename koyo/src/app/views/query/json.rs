@@ -16,7 +16,6 @@ pub(super) fn result_json(
     result_index: usize,
     palette: &Palette,
     mono: &SharedString,
-    _cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
     let (lines, width) = {
         let mut cache = cached.borrow_mut();
@@ -63,6 +62,8 @@ pub(super) fn result_json(
                 .collect::<Vec<_>>()
         },
     )
+    .flex_1()
+    .debug_selector(|| "result-json-lines".to_string())
     .track_scroll(&scroll_handle)
     .w(px(width))
     .min_w(px(width))
@@ -134,8 +135,7 @@ fn push_json_string(output: &mut String, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::json_result_lines;
-    use koyo_core::models::QueryResultSet;
+    use super::*;
 
     fn result(columns: &[&str], rows: Vec<Vec<Option<&str>>>) -> QueryResultSet {
         QueryResultSet {
@@ -151,7 +151,7 @@ mod tests {
         }
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn json_view_is_an_array_of_row_objects() {
         let result = result(
             &["id", "note", "missing"],
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(rows[1]["missing"], "ok");
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn json_view_keeps_empty_strings_distinct_from_null() {
         let result = result(&["empty", "missing"], vec![vec![Some(""), None]]);
         let lines = json_result_lines(&result);
@@ -187,11 +187,57 @@ mod tests {
         assert!(lines.iter().any(|line| line == "    \"missing\": null"));
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn json_view_has_no_rows_when_the_result_is_empty() {
         assert_eq!(
             json_result_lines(&result(&["id"], Vec::new())),
             vec!["[", "]"]
+        );
+    }
+
+    struct Probe {
+        result: QueryResultSet,
+        cached: RefCell<Option<(usize, Rc<Vec<String>>, f32)>>,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = crate::app::palette(crate::app::ThemeChoice::Dark, cx);
+            result_json(
+                &self.result,
+                &self.cached,
+                9,
+                0,
+                &palette,
+                &SharedString::from("monospace"),
+            )
+            .into_any_element()
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn json_view_paints_lines_inside_its_viewport() {
+        let result = QueryResultSet {
+            columns: vec!["id".into(), "note".into()],
+            rows: vec![
+                vec![Some("1".into()), Some("alpha".into())],
+                vec![Some("2".into()), None],
+            ],
+        };
+        let mut app = gpui_kit::TestAppContext::single();
+        app.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (_, cx) = app.add_window_view(|_, _| Probe {
+            result,
+            cached: RefCell::new(None),
+        });
+        let list = cx.debug_bounds("result-json-lines").expect("list bounds");
+        assert!(
+            list.size.height > px(100.0),
+            "list height {}",
+            list.size.height
         );
     }
 }
