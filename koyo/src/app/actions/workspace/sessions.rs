@@ -653,20 +653,32 @@ impl KoyoApp {
         cx.notify();
     }
 
-    pub(crate) fn request_disconnect(
+    /// Disconnect every tab and parked session for a profile.
+    pub(crate) fn request_disconnect_profile(
         &mut self,
-        tab_id: u64,
+        profile_id: Uuid,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.tab_index(tab_id) else {
-            return;
-        };
-        let Some(profile) = self.tabs[index]
-            .connection
-            .as_ref()
-            .map(|connection| connection.profile.clone())
-            .or_else(|| self.tabs[index].profile.clone())
+        let Some(profile) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .cloned()
+            .or_else(|| {
+                self.tabs.iter().find_map(|tab| {
+                    tab.connection
+                        .as_ref()
+                        .map(|connection| connection.profile.clone())
+                        .filter(|profile| profile.id == profile_id)
+                })
+            })
+            .or_else(|| {
+                self.parked_connections
+                    .iter()
+                    .find(|parked| parked.profile.id == profile_id)
+                    .map(|parked| parked.profile.clone())
+            })
         else {
             return;
         };

@@ -4,7 +4,7 @@ use gpui_kit::InteractiveElement;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, IconName, Size};
 use gpui_kit::component::{h_flex, v_flex};
@@ -147,6 +147,7 @@ impl KoyoApp {
             .map(|profile| profile.id)
             .collect::<Vec<_>>();
         let connection_rows = merge_connection_entries(candidates, &saved_order);
+        let connection_menu_app = cx.entity().downgrade();
         let selected_profile = connection
             .as_ref()
             .map(|info| info.profile.id)
@@ -964,6 +965,36 @@ impl KoyoApp {
                                                 } else {
                                                     dot.into_any_element()
                                                 }
+                                            })
+                                            .child({
+                                                let menu_app = connection_menu_app.clone();
+                                                Button::new(SharedString::from(format!(
+                                                    "connection-menu-{profile_id}"
+                                                )))
+                                                .ghost()
+                                                .compact()
+                                                .icon(IconName::Ellipsis)
+                                                .accessibility_label("Connection actions")
+                                                .tooltip("Connection actions")
+                                                .dropdown_menu(move |menu, _, _| {
+                                                    let menu_app = menu_app.clone();
+                                                    menu.item(
+                                                        PopupMenuItem::new("Disconnect").on_click(
+                                                            move |_, window, cx| {
+                                                                let _ = menu_app.update(
+                                                                    cx,
+                                                                    |this, cx| {
+                                                                        this.request_disconnect_profile(
+                                                                            profile_id,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            },
+                                                        ),
+                                                    )
+                                                })
                                             }),
                                     )
                                     .into_any_element()
@@ -1021,18 +1052,6 @@ impl KoyoApp {
                                                 this.refresh_tables(tab_id, cx);
                                             })),
                                         "Refresh tables",
-                                    ))
-                                })
-                                .when(live, |this| {
-                                    this.child(super::widgets::button_tooltip(
-                                        Button::new("disconnect-connection")
-                                            .ghost()
-                                            .compact()
-                                            .icon(IconName::CircleX)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.request_disconnect(tab_id, window, cx);
-                                            })),
-                                        "Disconnect",
                                     ))
                                 }),
                         )
