@@ -14,33 +14,10 @@ concurrency:
 
 jobs:
   release:
-    name: Build ${{ matrix.name }}
+    name: Build Windows x64
     permissions:
       contents: read
-    runs-on: ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-x64
-            platform: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            archive: koyo-linux-x64.tar.gz
-            binary: koyo
-            binary_suffix: ""
-          - name: windows-x64
-            platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive: koyo-windows-x64.zip
-            binary: koyo.exe
-            binary_suffix: .exe
-          - name: macos-apple-silicon
-            platform: macos-15
-            target: aarch64-apple-darwin
-            archive: koyo-macos-arm64.tar.gz
-            binary: koyo
-            binary_suffix: ""
-
+    runs-on: windows-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -49,25 +26,11 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          targets: ${{ matrix.target }}
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: . -> target
-
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            mold \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libx11-xcb-dev \
-            libwayland-dev \
-            libxcb1-dev
 
       - name: Check version and tag
         shell: bash
@@ -87,83 +50,14 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build release binary
-        run: cargo build --locked --release -p koyo --target ${{ matrix.target }}
-
-      - name: Package Linux application
-        if: matrix.platform == 'ubuntu-22.04'
-        shell: bash
-        run: |
-          STAGE="$RUNNER_TEMP/koyo-linux"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
-          cp "target/${{ matrix.target }}/release/koyo" "$STAGE/koyo"
-          cp koyo/assets/koyo.png "$STAGE/koyo.png"
-          cp packaging/linux/koyo.desktop packaging/linux/install.sh "$STAGE/"
-          chmod +x "$STAGE/koyo" "$STAGE/install.sh"
-          tar -czf "$GITHUB_WORKSPACE/${{ matrix.archive }}" -C "$STAGE" \
-            koyo koyo.desktop koyo.png install.sh
-
-      - name: Package macOS app
-        if: matrix.platform == 'macos-15'
-        shell: bash
-        run: |
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' koyo/Cargo.toml | head -n1)
-          APP="$GITHUB_WORKSPACE/Koyo.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/koyo" "$APP/Contents/MacOS/koyo"
-          cp koyo/assets/koyo.icns "$APP/Contents/Resources/koyo.icns"
-          cat > "$APP/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleDevelopmentRegion</key>
-            <string>en</string>
-            <key>CFBundleDisplayName</key>
-            <string>Koyo</string>
-            <key>CFBundleExecutable</key>
-            <string>koyo</string>
-            <key>CFBundleIconFile</key>
-            <string>koyo.icns</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.daffadon.koyo</string>
-            <key>CFBundleName</key>
-            <string>Koyo</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${VERSION}</string>
-            <key>CFBundleVersion</key>
-            <string>${VERSION}</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>11.0</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          PLIST
-          chmod +x "$APP/Contents/MacOS/koyo"
-          tar -czf "$GITHUB_WORKSPACE/${{ matrix.archive }}" -C "$GITHUB_WORKSPACE" Koyo.app
-
-      - name: Package macOS disk image
-        if: matrix.platform == 'macos-15'
-        shell: bash
-        run: |
-          rm -rf dist
-          mkdir -p dist
-          cp -R Koyo.app dist/Koyo.app
-          ln -s /Applications dist/Applications
-          hdiutil create -volname "Koyo" -srcfolder dist -ov -format UDZO \
-            "$GITHUB_WORKSPACE/koyo-macos-arm64.dmg"
+        run: cargo build --locked --release -p koyo
 
       - name: Package Windows binary
-        if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
-          Compress-Archive -Path "target/${{ matrix.target }}/release/koyo.exe" -DestinationPath "${{ matrix.archive }}"
+          Compress-Archive -Path "target/release/koyo.exe" -DestinationPath "koyo-windows-x64.zip"
 
       - name: Build Windows installer
-        if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
           $nsisSha256 = "fb603934e8dd7f04d4d3ec757dc7ff990bd8cf372c082619b9c187b120ef4bd9"
@@ -223,7 +117,7 @@ jobs:
           $version = (Select-String -Path koyo/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $root = (Get-Location).Path
           $icon = Join-Path $root "koyo\assets\koyo.ico"
-          $exe = Join-Path $root "target\${{ matrix.target }}\release\koyo.exe"
+          $exe = Join-Path $root "target\release\koyo.exe"
           $out = Join-Path $root "koyo-windows-x64-setup.exe"
           foreach ($path in @($icon, $exe)) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -239,34 +133,25 @@ jobs:
         shell: bash
         run: |
           mkdir -p staged-binary
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" \
-             "staged-binary/koyo-${{ matrix.target }}${{ matrix.binary_suffix }}"
+          cp "target/release/koyo.exe" "staged-binary/koyo-x86_64-pc-windows-msvc.exe"
 
       - name: Upload executable for checksum verification
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: koyo-binary-${{ matrix.target }}
+          name: koyo-binary-x86_64-pc-windows-msvc
           path: staged-binary/*
 
       - name: Upload release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.archive }}
-          path: ${{ matrix.archive }}
+          name: koyo-windows-x64.zip
+          path: koyo-windows-x64.zip
 
       - name: Upload Windows installer
-        if: matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: koyo-windows-x64-setup.exe
           path: koyo-windows-x64-setup.exe
-
-      - name: Upload macOS disk image
-        if: matrix.platform == 'macos-15'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: koyo-macos-arm64.dmg
-          path: koyo-macos-arm64.dmg
 
   publish:
     name: Publish draft release
@@ -314,10 +199,9 @@ jobs:
             echo
             echo "## Installation"
             echo
-            echo "Koyo desktop builds for Windows, macOS, and Linux."
+            echo "Koyo currently ships a Windows x64 build."
             echo
-            echo "Linux requires libxkbcommon, libxkbcommon-x11, X11, Wayland, and fontconfig runtime libraries."
-            echo "These builds are unsigned. Verify downloads with SHA256SUMS. Build provenance is attached and can be checked with \`gh attestation verify <archive> --repo $GITHUB_REPOSITORY\`. On macOS, right-click the app and choose Open. On Windows, SmartScreen may warn."
+            echo "These builds are unsigned. Verify downloads with SHA256SUMS. Build provenance is attached and can be checked with \`gh attestation verify <archive> --repo $GITHUB_REPOSITORY\`. SmartScreen may warn when you launch the app."
           } > release-notes.md
 
       - name: Download artifacts

@@ -16,7 +16,7 @@ concurrency:
 jobs:
   checks:
     name: Format, check, and test
-    runs-on: ubuntu-22.04
+    runs-on: windows-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,17 +30,6 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: . -> target
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            mold \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libx11-xcb-dev \
-            libwayland-dev \
-            libxcb1-dev
 
       - name: Check formatting
         run: cargo fmt --all -- --check
