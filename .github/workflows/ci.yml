@@ -1,10 +1,8 @@
 name: CI
 
+# Deactivated: manual dispatch only until hosted CI is available again.
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +14,7 @@ concurrency:
 jobs:
   checks:
     name: Format, check, and test
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -25,11 +23,28 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: . -> target
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            mold \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            clang lld llvm
+
+      - name: Install cargo-xwin
+        run: cargo install cargo-xwin --version 0.23.1 --locked
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -39,3 +54,6 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked
+
+      - name: Cross-check Windows target
+        run: cargo xwin check --locked -p koyo --target x86_64-pc-windows-msvc
