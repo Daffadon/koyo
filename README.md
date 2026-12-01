@@ -94,6 +94,36 @@ Checks and database integration tests are documented in [CONTRIBUTING.md](CONTRI
 
 </details>
 
+### Build release assets locally
+
+GitHub Actions is intentionally manual-dispatch only. Build the same archives yourself.
+
+**Linux or WSL:**
+
+```sh
+scripts/release-local.sh
+```
+
+This produces `dist/koyo-linux-x64.tar.gz`, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `--skip-tests` to skip the test run, or `OUT_DIR=out scripts/release-local.sh` to change the output directory.
+
+**Windows:**
+
+```powershell
+pwsh -File scripts/release-local.ps1
+```
+
+This produces `dist/koyo-windows-x64.zip`, the installer `dist/koyo-windows-x64-setup.exe` when NSIS is installed, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `-SkipTests` or `-SkipInstaller` to skip those steps.
+
+**macOS:**
+
+```sh
+scripts/release-local.sh --targets macos
+```
+
+This produces `dist/koyo-macos-arm64.tar.gz` and `dist/koyo-macos-arm64.dmg`.
+
+Build each platform on its own host. A Windows release cannot be cross-compiled from Linux because the GPUI renderer compiles HLSL with `fxc.exe` from the Windows SDK; likewise the macOS app needs Xcode tooling. Upload the files from `dist/` to a GitHub release.
+
 ## Private by default
 
 - Passwords live in Windows Credential Manager, macOS Keychain, or Linux Secret Service.
