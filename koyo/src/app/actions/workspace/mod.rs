@@ -262,30 +262,15 @@ impl KoyoApp {
             || self.ai.settings_open
     }
 
+    /// Keep the workspace usable without resurrecting a closed connection.
+    /// Closed sessions stay in the sidebar; a new blank editor is better than
+    /// silently reattaching the connection the user just closed.
     pub(crate) fn ensure_workspace_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.workspace.primary_tabs.is_empty() {
             return;
         }
-        let parked = self.workspace.parked_connections.pop();
-        let has_connection = parked.is_some();
-        let mut tab = self.make_query_tab(
-            parked.as_ref().map(|parked| parked.profile.clone()),
-            window,
-            cx,
-        );
-        if let Some(parked) = parked {
-            tab.connection = Some(parked.connection);
-            tab.catalog = parked.catalog;
-            tab.connecting = false;
-        }
-        let id = tab.id;
-        self.workspace.tabs.push(tab);
-        self.workspace.primary_tabs.push(id);
-        self.workspace.primary_active = id;
-        self.workspace.sidebar_tab = Some(id);
-        if has_connection {
-            self.load_tables(id, cx);
-        }
+        let tab = self.make_query_tab(None, window, cx);
+        self.add_tab(tab, Pane::Primary);
     }
 
     pub(crate) fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
