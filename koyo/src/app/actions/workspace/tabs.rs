@@ -575,21 +575,6 @@ impl KoyoApp {
         {
             abort.abort();
         }
-        if let Some(connection) = self.workspace.tabs[index].connection.clone()
-            && close_session_action(self.session_in_use(connection.session_id, Some(tab_id)))
-                == CloseSessionAction::Park
-        {
-            let profile = self.workspace.tabs[index]
-                .profile
-                .clone()
-                .unwrap_or_else(|| connection.profile.clone());
-            self.workspace.parked_connections.push(LiveConnection {
-                profile,
-                connection,
-                catalog: Arc::clone(&self.workspace.tabs[index].catalog),
-            });
-        }
-        self.workspace.tabs[index].connection = None;
         if self
             .workspace
             .cell_edit
@@ -606,33 +591,53 @@ impl KoyoApp {
         {
             self.workspace.export = None;
         }
-        let pane = if self.workspace.primary_tabs.contains(&tab_id) {
-            Some(Pane::Primary)
-        } else if self.workspace.secondary_tabs.contains(&tab_id) {
-            Some(Pane::Secondary)
-        } else {
-            None
-        };
-        if let Some(pane) = pane {
-            let ids = match pane {
-                Pane::Primary => &mut self.workspace.primary_tabs,
-                Pane::Secondary => &mut self.workspace.secondary_tabs,
-            };
-            let closed_position = ids.iter().position(|id| *id == tab_id).unwrap_or(0);
-            ids.retain(|id| *id != tab_id);
-            let active = match pane {
-                Pane::Primary => &mut self.workspace.primary_active,
-                Pane::Secondary => &mut self.workspace.secondary_active,
-            };
-            if *active == tab_id {
-                *active = neighbor_after_close(ids, closed_position);
+
+        let pane = self.detach_tab_from_pane(tab_id);
+        let has_connection = self.workspace.tabs[index].connection.is_some();
+        // The tab backing the explorer becomes a background tab: its session
+        // and schema stay available even though no editor tab is visible.
+        if pane.is_some() && has_connection && self.workspace.sidebar_tab == Some(tab_id) {
+            self.normalize_panes();
+            self.reveal_active_tab(pane.unwrap());
+            if let Some(active) = self.pane_active_id(self.workspace.focus) {
+                self.auto_connect_tab(active, cx);
             }
+            self.persist_state(cx);
+            cx.notify();
+            return;
         }
+
+        if let Some(connection) = self.workspace.tabs[index].connection.clone()
+            && close_session_action(self.session_in_use(connection.session_id, Some(tab_id)))
+                == CloseSessionAction::Park
+        {
+            let profile = self.workspace.tabs[index]
+                .profile
+                .clone()
+                .unwrap_or_else(|| connection.profile.clone());
+            self.workspace.parked_connections.push(LiveConnection {
+                profile,
+                connection,
+                catalog: Arc::clone(&self.workspace.tabs[index].catalog),
+            });
+        }
+        self.workspace.tabs[index].connection = None;
         self.workspace.tabs.remove(index);
         self.normalize_panes();
         if self.workspace.sidebar_tab == Some(tab_id) {
             self.workspace.sidebar_tab = self
                 .pane_active_id(self.workspace.focus)
+                .filter(|id| {
+                    self.tab_index(*id)
+                        .is_some_and(|index| self.workspace.tabs[index].connection.is_some())
+                })
+                .or_else(|| {
+                    self.workspace
+                        .tabs
+                        .iter()
+                        .find(|tab| tab.connection.is_some())
+                        .map(|tab| tab.id)
+                })
                 .or_else(|| self.workspace.tabs.first().map(|tab| tab.id));
         }
         if let Some(pane) = pane {
@@ -643,6 +648,31 @@ impl KoyoApp {
         }
         self.persist_state(cx);
         cx.notify();
+    }
+
+    fn detach_tab_from_pane(&mut self, tab_id: u64) -> Option<Pane> {
+        let pane = if self.workspace.primary_tabs.contains(&tab_id) {
+            Some(Pane::Primary)
+        } else if self.workspace.secondary_tabs.contains(&tab_id) {
+            Some(Pane::Secondary)
+        } else {
+            None
+        };
+        let pane = pane?;
+        let ids = match pane {
+            Pane::Primary => &mut self.workspace.primary_tabs,
+            Pane::Secondary => &mut self.workspace.secondary_tabs,
+        };
+        let closed_position = ids.iter().position(|id| *id == tab_id).unwrap_or(0);
+        ids.retain(|id| *id != tab_id);
+        let active = match pane {
+            Pane::Primary => &mut self.workspace.primary_active,
+            Pane::Secondary => &mut self.workspace.secondary_active,
+        };
+        if *active == tab_id {
+            *active = neighbor_after_close(ids, closed_position);
+        }
+        Some(pane)
     }
 
     pub(crate) fn reorder_tab(

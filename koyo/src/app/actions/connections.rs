@@ -514,19 +514,6 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // An editor tab with no connection accepts the selected profile.
-        if let Some(active) = self.pane_active_id(self.workspace.focus)
-            && let Some(index) = self.tab_index(active)
-            && self.workspace.tabs[index].profile.is_none()
-            && self.workspace.tabs[index].connection.is_none()
-            && matches!(self.workspace.tabs[index].body, TabBody::Query(_))
-        {
-            self.connect_profile(profile_id, Some(active), false, window, cx);
-            self.workspace.sidebar_tab = Some(active);
-            cx.notify();
-            return;
-        }
-
         let open_tab = self
             .workspace
             .tabs
@@ -558,6 +545,8 @@ impl KoyoApp {
             .iter()
             .position(|parked| parked.profile.id == profile_id)
         {
+            // Promote the live session into a background tab so the explorer
+            // can browse it without opening an editor.
             let parked = self.workspace.parked_connections.remove(index);
             let catalog = parked.catalog;
             let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
@@ -570,9 +559,12 @@ impl KoyoApp {
                     &catalog.columns,
                 );
             }
-            let tab_id = self.add_tab(tab, self.workspace.focus);
+            let tab_id = tab.id;
+            self.workspace.tabs.push(tab);
             self.workspace.sidebar_tab = Some(tab_id);
-            self.load_tables(tab_id, cx);
+            if catalog.tables.is_empty() {
+                self.load_tables(tab_id, cx);
+            }
             self.persist_state(cx);
             cx.notify();
             return;

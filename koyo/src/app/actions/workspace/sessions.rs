@@ -317,6 +317,14 @@ impl KoyoApp {
                 }
             }
         }
+        // Background tabs exist only to keep a connection browsable. Once the
+        // session is gone they are dead weight.
+        self.workspace.tabs.retain(|tab| {
+            self.workspace.primary_tabs.contains(&tab.id)
+                || self.workspace.secondary_tabs.contains(&tab.id)
+                || tab.connection.is_some()
+                || tab.connecting
+        });
         if self
             .workspace
             .sidebar_tab
