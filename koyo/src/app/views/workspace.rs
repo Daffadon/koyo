@@ -202,7 +202,12 @@ impl KoyoApp {
             None => first,
         };
 
-        let Some(tab) = self.workspace.tabs.get(focused) else {
+        let Some(tab) = self
+            .workspace
+            .tabs
+            .get(focused)
+            .filter(|tab| self.pane_tab_ids(self.workspace.focus).contains(&tab.id))
+        else {
             return v_flex().flex_1().min_w(px(0.0)).h_full().child(content);
         };
         let profile = tab.profile.clone();
@@ -289,16 +294,18 @@ impl KoyoApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tab_id = self.workspace.tabs.get(index).map(|tab| tab.id);
-        let notice = self
+        let tab = self
             .workspace
             .tabs
             .get(index)
-            .map(|tab| tab.notice.clone())
-            .unwrap_or_default();
-        let body = match self.workspace.tabs.get(index).map(|tab| &tab.body) {
-            Some(TabBody::Query(_)) => query::render(self, index, palette, cx),
-            Some(TabBody::Table(_)) => table::render(self, index, palette, cx),
+            .filter(|tab| self.pane_tab_ids(pane).contains(&tab.id));
+        let tab_id = tab.map(|tab| tab.id);
+        let notice = tab.map(|tab| tab.notice.clone()).unwrap_or_default();
+        let body = match tab {
+            Some(tab) => match tab.body {
+                TabBody::Query(_) => query::render(self, index, palette, cx),
+                TabBody::Table(_) => table::render(self, index, palette, cx),
+            },
             None => self.render_empty_editor(pane, palette, cx),
         };
         let tabs = self.tab_elements(pane, cx);
@@ -563,7 +570,7 @@ impl KoyoApp {
                 div()
                     .text_xs()
                     .text_color(palette.muted)
-                    .child("The explorer stays connected. Open a new SQL tab to work."),
+                    .child("Select a table in the explorer, or add a new SQL tab."),
             )
             .child(
                 Button::new(if pane == Pane::Primary {
