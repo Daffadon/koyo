@@ -25,7 +25,6 @@ enum MainView {
 
 impl Render for KoyoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_workspace_tab(window, cx);
         self.normalize_panes();
         query::prune_scroll_handles(self);
         table::prune_scroll_handles(self);

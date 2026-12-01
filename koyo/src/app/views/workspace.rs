@@ -289,14 +289,17 @@ impl KoyoApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(tab) = self.workspace.tabs.get(index) else {
-            return div().into_any_element();
-        };
-        let tab_id = tab.id;
-        let notice = tab.notice.clone();
-        let body = match tab.body {
-            TabBody::Query(_) => query::render(self, index, palette, cx),
-            TabBody::Table(_) => table::render(self, index, palette, cx),
+        let tab_id = self.workspace.tabs.get(index).map(|tab| tab.id);
+        let notice = self
+            .workspace
+            .tabs
+            .get(index)
+            .map(|tab| tab.notice.clone())
+            .unwrap_or_default();
+        let body = match self.workspace.tabs.get(index).map(|tab| &tab.body) {
+            Some(TabBody::Query(_)) => query::render(self, index, palette, cx),
+            Some(TabBody::Table(_)) => table::render(self, index, palette, cx),
+            None => self.render_empty_editor(pane, palette, cx),
         };
         let tabs = self.tab_elements(pane, cx);
         let selected = self.pane_selected(pane);
@@ -366,16 +369,20 @@ impl KoyoApp {
                                     h_flex()
                                         .items_center()
                                         .gap_1()
-                                        .child(widgets::top_bar_tooltip(
-                                            Button::new(("pane-close-tab", index))
-                                                .ghost()
-                                                .compact()
-                                                .icon(IconName::Close)
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.close_active_tab(window, cx);
-                                                })),
-                                            "Close tab",
-                                        ))
+                                        .when_some(tab_id, |this, _| {
+                                            this.child(widgets::top_bar_tooltip(
+                                                Button::new(("pane-close-tab", index))
+                                                    .ghost()
+                                                    .compact()
+                                                    .icon(IconName::Close)
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.close_active_tab(window, cx);
+                                                        },
+                                                    )),
+                                                "Close tab",
+                                            ))
+                                        })
                                         .child(widgets::top_bar_tooltip(
                                             Button::new(("pane-new-tab", index))
                                                 .ghost()
@@ -392,7 +399,10 @@ impl KoyoApp {
                                 ),
                         ),
                     )
-                    .when(split.is_some(), |this| {
+                    .when(split.is_some() && tab_id.is_some(), |this| {
+                        let Some(tab_id) = tab_id else {
+                            return this;
+                        };
                         let target = match pane {
                             Pane::Primary => Pane::Secondary,
                             Pane::Secondary => Pane::Primary,
@@ -497,14 +507,16 @@ impl KoyoApp {
                         .text_color(palette.muted)
                         .child(div().flex_1().min_w(px(0.0)).child(notice))
                         .child(
-                            Button::new(("notice-dismiss", tab_id))
+                            Button::new(("notice-dismiss", tab_id.unwrap_or_default()))
                                 .ghost()
                                 .compact()
                                 .icon(IconName::Close)
                                 .accessibility_label("Dismiss notice")
                                 .tooltip("Dismiss")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.dismiss_notice(tab_id, cx);
+                                    if let Some(tab_id) = tab_id {
+                                        this.dismiss_notice(tab_id, cx);
+                                    }
                                 })),
                         ),
                 )
@@ -519,6 +531,54 @@ impl KoyoApp {
                     .min_h(px(0.0))
                     .overflow_hidden()
                     .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn render_empty_editor(
+        &mut self,
+        pane: Pane,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .w_full()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                Icon::new(IconName::SquareTerminal)
+                    .with_size(Size::Large)
+                    .text_color(palette.muted),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("No tabs open"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("The explorer stays connected. Open a new SQL tab to work."),
+            )
+            .child(
+                Button::new(if pane == Pane::Primary {
+                    "empty-new-tab"
+                } else {
+                    "empty-new-tab-secondary"
+                })
+                .primary()
+                .compact()
+                .icon(IconName::Plus)
+                .label("New SQL tab")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus_pane(pane, cx);
+                    this.new_sql_tab(window, cx);
+                })),
             )
             .into_any_element()
     }
