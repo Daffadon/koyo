@@ -266,18 +266,7 @@ impl KoyoApp {
         if !self.workspace.primary_tabs.is_empty() {
             return;
         }
-        let parked = loop {
-            let Some(parked) = self.workspace.parked_connections.pop() else {
-                break None;
-            };
-            if parked.parked_at.elapsed()
-                > std::time::Duration::from_secs(self.settings.idle_pool_ttl_secs)
-            {
-                self.disconnect_session(parked.connection.session_id);
-                continue;
-            }
-            break Some(parked);
-        };
+        let parked = self.workspace.parked_connections.pop();
         let has_connection = parked.is_some();
         let mut tab = self.make_query_tab(
             parked.as_ref().map(|parked| parked.profile.clone()),

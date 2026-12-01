@@ -138,24 +138,15 @@ impl KoyoApp {
             let connection = tab.connection.clone()?;
             return Some((connection, self.tab_catalog(index)));
         }
-        loop {
-            let parked = self
-                .workspace
-                .parked_connections
-                .iter()
-                .position(|parked| {
-                    parked.profile.id == profile.id
-                        && same_connection_target(&parked.profile, profile)
-                })?;
-            let parked = self.workspace.parked_connections.remove(parked);
-            if parked.parked_at.elapsed()
-                > std::time::Duration::from_secs(self.settings.idle_pool_ttl_secs)
-            {
-                self.disconnect_session(parked.connection.session_id);
-                continue;
-            }
-            return Some((parked.connection, parked.catalog));
-        }
+        let parked = self
+            .workspace
+            .parked_connections
+            .iter()
+            .position(|parked| {
+                parked.profile.id == profile.id && same_connection_target(&parked.profile, profile)
+            })?;
+        let parked = self.workspace.parked_connections.remove(parked);
+        Some((parked.connection, parked.catalog))
     }
 
     pub(crate) fn profile_tab_ids(&self, profile_id: Uuid) -> Vec<u64> {
@@ -757,59 +748,5 @@ impl KoyoApp {
         } else {
             self.disconnect_profile(profile.id, &notice, DisconnectReason::Manual, false, cx);
         }
-    }
-
-    pub(super) fn spawn_pool_probe(&self, session_id: Uuid, cx: &mut Context<Self>) {
-        let manager = self.manager.clone();
-        let runtime = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(PARKED_CONNECTION_PROBE)
-                    .await;
-                let parked = this
-                    .update(cx, |this, _| {
-                        this.workspace
-                            .parked_connections
-                            .iter()
-                            .any(|parked| parked.connection.session_id == session_id)
-                    })
-                    .unwrap_or(false);
-                if !parked {
-                    break;
-                }
-                let ping_manager = manager.clone();
-                let alive = runtime
-                    .spawn(async move { database::ping(&ping_manager, session_id).await.is_ok() })
-                    .await
-                    .unwrap_or(false);
-                if !alive {
-                    log::info!("parked session {session_id} ping failed; checking idle TTL");
-                }
-                let keep = this.update(cx, |this, cx| {
-                    let Some(index) = this
-                        .workspace
-                        .parked_connections
-                        .iter()
-                        .position(|parked| parked.connection.session_id == session_id)
-                    else {
-                        return false;
-                    };
-                    let expired = this.workspace.parked_connections[index].parked_at.elapsed()
-                        > std::time::Duration::from_secs(this.settings.idle_pool_ttl_secs);
-                    if alive && !expired {
-                        return true;
-                    }
-                    let parked = this.workspace.parked_connections.remove(index);
-                    this.disconnect_session(parked.connection.session_id);
-                    cx.notify();
-                    false
-                });
-                if !matches!(keep, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 }

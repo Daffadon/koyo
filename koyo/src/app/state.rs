@@ -45,7 +45,6 @@ pub(crate) const MAX_IDLE_POOL_SIZE: usize = 8;
 pub(crate) const DEFAULT_IDLE_POOL_TTL_SECS: u64 = 300;
 pub(crate) const MIN_IDLE_POOL_TTL_SECS: u64 = 30;
 pub(crate) const MAX_IDLE_POOL_TTL_SECS: u64 = 3600;
-pub(crate) const PARKED_CONNECTION_PROBE: std::time::Duration = std::time::Duration::from_secs(15);
 pub(crate) const INACTIVE_CONNECTION_RECHECK: std::time::Duration =
     std::time::Duration::from_secs(180);
 
@@ -178,7 +177,6 @@ pub(crate) struct LiveConnection {
     pub(crate) profile: ConnectionProfile,
     pub(crate) connection: ConnectionInfo,
     pub(crate) catalog: Arc<CatalogSnapshot>,
-    pub(crate) parked_at: std::time::Instant,
 }
 
 #[derive(Clone, Default)]

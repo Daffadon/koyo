@@ -731,7 +731,7 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.new_sql_tab(window, cx);
+        self.new_linked_sql_tab(window, cx);
         let Some(tab_id) = self.pane_active_id(self.workspace.focus) else {
             return;
         };

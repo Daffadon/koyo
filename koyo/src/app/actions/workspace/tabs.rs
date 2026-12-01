@@ -458,6 +458,16 @@ impl KoyoApp {
     }
 
     pub(crate) fn new_sql_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.make_query_tab(None, window, cx);
+        let tab_id = self.add_tab(tab, self.workspace.focus);
+        self.focus_query_editor(tab_id, window, cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// A new SQL tab that keeps the current explorer connection, for actions
+    /// started from the schema tree.
+    pub(crate) fn new_linked_sql_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self
             .sidebar_index()
             .and_then(|index| self.workspace.tabs.get(index))
@@ -547,7 +557,7 @@ impl KoyoApp {
                 window,
                 cx,
                 "Close tab?",
-                "The editor has SQL, a query or export is running, a transaction is open, or edits are staged. Closing discards them.",
+                "The editor has SQL, a query or export is running, a transaction is open, or edits are staged. Closing loses this tab; its connection stays open.",
                 move |this, cx| this.close_tab_now(tab_id, cx),
             );
         } else {
@@ -565,49 +575,19 @@ impl KoyoApp {
         {
             abort.abort();
         }
-        if let Some(connection) = self.workspace.tabs[index].connection.clone() {
-            let busy = self.session_transaction_open(connection.session_id)
-                || self.session_is_busy(connection.session_id);
-            match close_session_action(
-                self.session_in_use(connection.session_id, Some(tab_id)),
-                busy,
-                self.settings.idle_pool_size,
-            ) {
-                CloseSessionAction::Keep => {}
-                CloseSessionAction::Disconnect => {
-                    self.disconnect_session(connection.session_id);
-                }
-                CloseSessionAction::Park => {
-                    let profile = self.workspace.tabs[index]
-                        .profile
-                        .clone()
-                        .unwrap_or_else(|| connection.profile.clone());
-                    let pooled_session_id = connection.session_id;
-                    // Idle connections are pooled for reuse. Keep one per profile
-                    // so session state cannot leak between two profiles, and cap
-                    // the pool so closed tabs cannot leave hidden sessions forever.
-                    let previous = std::mem::take(&mut self.workspace.parked_connections);
-                    for parked in previous {
-                        if parked.profile.id == profile.id {
-                            self.disconnect_session(parked.connection.session_id);
-                        } else {
-                            self.workspace.parked_connections.push(parked);
-                        }
-                    }
-                    self.workspace.parked_connections.push(LiveConnection {
-                        profile,
-                        connection,
-                        catalog: Arc::clone(&self.workspace.tabs[index].catalog),
-                        parked_at: std::time::Instant::now(),
-                    });
-                    let limit = self.settings.idle_pool_size.min(MAX_IDLE_POOL_SIZE);
-                    while self.workspace.parked_connections.len() > limit {
-                        let evicted = self.workspace.parked_connections.remove(0);
-                        self.disconnect_session(evicted.connection.session_id);
-                    }
-                    self.spawn_pool_probe(pooled_session_id, cx);
-                }
-            }
+        if let Some(connection) = self.workspace.tabs[index].connection.clone()
+            && close_session_action(self.session_in_use(connection.session_id, Some(tab_id)))
+                == CloseSessionAction::Park
+        {
+            let profile = self.workspace.tabs[index]
+                .profile
+                .clone()
+                .unwrap_or_else(|| connection.profile.clone());
+            self.workspace.parked_connections.push(LiveConnection {
+                profile,
+                connection,
+                catalog: Arc::clone(&self.workspace.tabs[index].catalog),
+            });
         }
         self.workspace.tabs[index].connection = None;
         if self

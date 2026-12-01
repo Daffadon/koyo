@@ -50,22 +50,14 @@ pub(crate) fn plan_connect_target(
 pub(crate) enum CloseSessionAction {
     /// Another tab still uses the session; leave it alone.
     Keep,
-    /// Kill the session instead of parking it.
-    Disconnect,
-    /// Keep the session in the idle pool for reuse.
+    /// Keep the session without a tab so the connection stays open.
     Park,
 }
 
-/// Decide whether closing the last tab on a session kills it or parks it.
-pub(crate) fn close_session_action(
-    session_in_use: bool,
-    busy: bool,
-    pool_size: usize,
-) -> CloseSessionAction {
+/// Closing the last tab never closes its connection.
+pub(crate) fn close_session_action(session_in_use: bool) -> CloseSessionAction {
     if session_in_use {
         CloseSessionAction::Keep
-    } else if busy || pool_size == 0 {
-        CloseSessionAction::Disconnect
     } else {
         CloseSessionAction::Park
     }
@@ -119,37 +111,11 @@ mod tests {
 
     #[test]
     fn in_use_session_is_kept() {
-        assert_eq!(
-            close_session_action(true, true, 0),
-            CloseSessionAction::Keep
-        );
-        assert_eq!(
-            close_session_action(true, false, 4),
-            CloseSessionAction::Keep
-        );
+        assert_eq!(close_session_action(true), CloseSessionAction::Keep);
     }
 
     #[test]
-    fn busy_session_is_disconnected() {
-        assert_eq!(
-            close_session_action(false, true, 4),
-            CloseSessionAction::Disconnect
-        );
-    }
-
-    #[test]
-    fn disabled_pool_disconnects() {
-        assert_eq!(
-            close_session_action(false, false, 0),
-            CloseSessionAction::Disconnect
-        );
-    }
-
-    #[test]
-    fn clean_session_is_parked() {
-        assert_eq!(
-            close_session_action(false, false, 4),
-            CloseSessionAction::Park
-        );
+    fn last_tab_parks_the_session() {
+        assert_eq!(close_session_action(false), CloseSessionAction::Park);
     }
 }

@@ -7,20 +7,13 @@ use crate::app::QueryTab;
 
 pub(crate) fn query_tab_title(profile: Option<&ConnectionProfile>) -> SharedString {
     let Some(profile) = profile else {
-        return "SQL".into();
+        return "sql".into();
     };
-    let mut database = profile.database.trim().to_string();
-    if database.is_empty() && profile.engine.is_sqlite() {
-        database = std::path::Path::new(&profile.sqlite_path)
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .unwrap_or("SQLite")
-            .to_string();
-    }
-    if database.is_empty() {
-        "SQL".into()
+    let name = profile.name.trim();
+    if name.is_empty() {
+        "sql".into()
     } else {
-        format!("SQL-{database}").into()
+        format!("sql-{name}").into()
     }
 }
 
@@ -115,4 +108,32 @@ pub(crate) fn object_definition_sql(
 /// connection setup may still replace.
 pub(crate) fn query_has_unsaved_sql(query: &QueryTab, cx: &App) -> bool {
     query.editor.read(cx).value() != query.starter
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koyo_core::models::SslMode;
+    use uuid::Uuid;
+
+    fn profile(name: &str) -> ConnectionProfile {
+        ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            engine: Engine::Postgres,
+            host: "127.0.0.1".into(),
+            port: 5432,
+            database: "koyo".into(),
+            username: "koyo".into(),
+            ssl_mode: SslMode::VerifyFull,
+            sqlite_path: String::new(),
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn title_uses_the_profile_name() {
+        assert_eq!(query_tab_title(Some(&profile("Local"))), "sql-Local");
+        assert_eq!(query_tab_title(Some(&profile("  "))), "sql");
+        assert_eq!(query_tab_title(None), "sql");
+    }
 }

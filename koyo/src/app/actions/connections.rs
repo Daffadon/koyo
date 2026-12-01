@@ -514,6 +514,19 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An editor tab with no connection accepts the selected profile.
+        if let Some(active) = self.pane_active_id(self.workspace.focus)
+            && let Some(index) = self.tab_index(active)
+            && self.workspace.tabs[index].profile.is_none()
+            && self.workspace.tabs[index].connection.is_none()
+            && matches!(self.workspace.tabs[index].body, TabBody::Query(_))
+        {
+            self.connect_profile(profile_id, Some(active), false, window, cx);
+            self.workspace.sidebar_tab = Some(active);
+            cx.notify();
+            return;
+        }
+
         let open_tab = self
             .workspace
             .tabs
@@ -532,19 +545,10 @@ impl KoyoApp {
             })
             .map(|tab| tab.id);
         if let Some(tab_id) = open_tab {
-            // The row and the visible editor should name the same connection:
-            // select the explorer owner, then bring its tab forward.
+            // The explorer follows the selected connection; the editor tab
+            // stays where the user left it.
             self.workspace.sidebar_tab = Some(tab_id);
-            let pane = if self.workspace.primary_tabs.contains(&tab_id) {
-                Pane::Primary
-            } else {
-                Pane::Secondary
-            };
-            if let Some(index) = self.pane_tab_ids(pane).iter().position(|id| *id == tab_id) {
-                self.switch_tab(pane, index, window, cx);
-            } else {
-                cx.notify();
-            }
+            cx.notify();
             return;
         }
 

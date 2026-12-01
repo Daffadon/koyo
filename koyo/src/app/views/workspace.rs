@@ -362,17 +362,34 @@ impl KoyoApp {
                                 .max_width(px(260.0))
                                 .selected_index(selected)
                                 .children(tabs)
-                                .suffix(widgets::top_bar_tooltip(
-                                    Button::new(("pane-new-tab", index))
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Plus)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.focus_pane(pane, cx);
-                                            this.new_sql_tab(window, cx);
-                                        })),
-                                    "New tab",
-                                )),
+                                .suffix(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(widgets::top_bar_tooltip(
+                                            Button::new(("pane-close-tab", index))
+                                                .ghost()
+                                                .compact()
+                                                .icon(IconName::Close)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.close_active_tab(window, cx);
+                                                })),
+                                            "Close tab",
+                                        ))
+                                        .child(widgets::top_bar_tooltip(
+                                            Button::new(("pane-new-tab", index))
+                                                .ghost()
+                                                .compact()
+                                                .icon(IconName::Plus)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.focus_pane(pane, cx);
+                                                        this.new_sql_tab(window, cx);
+                                                    },
+                                                )),
+                                            "New tab",
+                                        )),
+                                ),
                         ),
                     )
                     .when(split.is_some(), |this| {
