@@ -162,6 +162,27 @@ fn main() {
         }
     };
 
+    #[cfg(target_os = "linux")]
+    {
+        // GPUI lays out large table views recursively. Run the event loop on a
+        // dedicated thread so that work does not hit the 8 MiB main stack.
+        let ui_runtime = runtime.clone();
+        match std::thread::Builder::new()
+            .name("koyo-ui".into())
+            .stack_size(64 * 1024 * 1024)
+            .spawn(move || run_ui(ui_runtime))
+        {
+            Ok(handle) => {
+                let _ = handle.join();
+            }
+            Err(error) => log::error!("could not start the UI thread: {error}"),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    run_ui(runtime);
+}
+
+fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -193,7 +214,6 @@ fn main() {
             )]);
 
             let bounds = Bounds::centered(None, size(px(1440.0), px(960.0)), cx);
-            let runtime = runtime.clone();
             let mut options = TitleBar::window_options();
             options.window_bounds = Some(WindowBounds::Windowed(bounds));
             options.window_decorations = Some(WindowDecorations::Client);
