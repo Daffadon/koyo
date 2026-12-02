@@ -221,7 +221,6 @@ impl KoyoApp {
             );
         }
         app.restore_workspace(&saved.workspace, window, cx);
-        app.ensure_workspace_tab(window, cx);
         app.focus_active_query_editor(window, cx);
 
         let weak = cx.entity().downgrade();
@@ -260,17 +259,6 @@ impl KoyoApp {
             || self.workspace.export.is_some()
             || self.workspace.quick_open.is_some()
             || self.ai.settings_open
-    }
-
-    /// Keep the workspace usable without resurrecting a closed connection.
-    /// Closed sessions stay in the sidebar; a new blank editor is better than
-    /// silently reattaching the connection the user just closed.
-    pub(crate) fn ensure_workspace_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.workspace.primary_tabs.is_empty() {
-            return;
-        }
-        let tab = self.make_query_tab(None, window, cx);
-        self.add_tab(tab, Pane::Primary);
     }
 
     pub(crate) fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
