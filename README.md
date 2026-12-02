@@ -109,8 +109,10 @@ This produces `dist/koyo-linux-x64.tar.gz`, `dist/SHA256SUMS`, and `dist/release
 **Windows:**
 
 ```powershell
-pwsh -File scripts/release-local.ps1
+powershell -ExecutionPolicy Bypass -File scripts/release-local.ps1
 ```
+
+Windows PowerShell is built into Windows; PowerShell 7 (`pwsh`) is not required.
 
 This produces `dist/koyo-windows-x64.zip`, the installer `dist/koyo-windows-x64-setup.exe` when NSIS is installed, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `-SkipTests` or `-SkipInstaller` to skip those steps.
 

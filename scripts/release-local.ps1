@@ -1,9 +1,11 @@
 # Build Koyo Windows release assets locally when GitHub Actions is unavailable.
 #
 # Usage:
-#   pwsh -File scripts/release-local.ps1
-#   pwsh -File scripts/release-local.ps1 -SkipTests
-#   pwsh -File scripts/release-local.ps1 -OutDir dist -SkipInstaller
+#   powershell -ExecutionPolicy Bypass -File scripts/release-local.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts/release-local.ps1 -SkipTests
+#   powershell -ExecutionPolicy Bypass -File scripts/release-local.ps1 -OutDir dist -SkipInstaller
+#
+# Windows PowerShell 5.1 is enough; PowerShell 7 (pwsh) is optional.
 param(
     [switch]$SkipTests,
     [switch]$SkipInstaller,
