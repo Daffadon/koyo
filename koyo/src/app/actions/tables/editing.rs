@@ -429,6 +429,9 @@ impl KoyoApp {
             local_id,
             values: BTreeMap::new(),
         }));
+        // The diagram has no editable cells; show the staged row in Data.
+        table.mode = TableMode::Data;
+        crate::app::views::table::reveal_last_row(tab_id);
         cx.notify();
     }
 }
