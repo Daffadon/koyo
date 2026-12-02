@@ -413,7 +413,7 @@ impl KoyoApp {
         cx.observe(&filter_input, |_, _, cx| cx.notify()).detach();
         Tab {
             id,
-            title: format!("{schema}.{table}").into(),
+            title: table_tab_title(&profile, &schema, &table),
             profile: Some(profile),
             connection: None,
             catalog: Arc::default(),
@@ -457,17 +457,9 @@ impl KoyoApp {
         }
     }
 
+    /// New SQL tabs use the connection selected in the explorer. With no live
+    /// selection they stay empty until the user connects them.
     pub(crate) fn new_sql_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.make_query_tab(None, window, cx);
-        let tab_id = self.add_tab(tab, self.workspace.focus);
-        self.focus_query_editor(tab_id, window, cx);
-        self.persist_state(cx);
-        cx.notify();
-    }
-
-    /// A new SQL tab that keeps the current explorer connection, for actions
-    /// started from the schema tree.
-    pub(crate) fn new_linked_sql_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self
             .sidebar_index()
             .and_then(|index| self.workspace.tabs.get(index))

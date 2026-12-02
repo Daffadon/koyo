@@ -17,6 +17,19 @@ pub(crate) fn query_tab_title(profile: Option<&ConnectionProfile>) -> SharedStri
     }
 }
 
+pub(crate) fn table_tab_title(
+    profile: &ConnectionProfile,
+    schema: &str,
+    table: &str,
+) -> SharedString {
+    let name = profile.name.trim();
+    if name.is_empty() {
+        format!("{schema}.{table}").into()
+    } else {
+        format!("{name} · {schema}.{table}").into()
+    }
+}
+
 pub(crate) fn format_sql(engine: Engine, sql: &str) -> String {
     let dialect = match engine {
         Engine::Postgres => SqlDialect::PostgreSql,
@@ -135,5 +148,14 @@ mod tests {
         assert_eq!(query_tab_title(Some(&profile("Local"))), "sql-Local");
         assert_eq!(query_tab_title(Some(&profile("  "))), "sql");
         assert_eq!(query_tab_title(None), "sql");
+    }
+
+    #[::core::prelude::v1::test]
+    fn table_title_includes_the_profile() {
+        let profile = profile("Local");
+        assert_eq!(
+            table_tab_title(&profile, "public", "users"),
+            "Local · public.users"
+        );
     }
 }
