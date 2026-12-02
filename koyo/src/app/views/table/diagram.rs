@@ -636,6 +636,7 @@ fn ddl_panel(
     let ddl_for_copy = ddl.clone();
     v_flex()
         .w_full()
+        .flex_shrink_0()
         .rounded_md()
         .border_1()
         .border_color(palette.border)
