@@ -31,17 +31,119 @@ pub(super) fn with_window(
 }
 
 impl KoyoApp {
+    fn render_sidebar_without_tab(
+        &self,
+        palette: &Palette,
+        include_header: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let history = &self.settings.history;
+        let history_search = self
+            .settings
+            .history_filter
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let history_indices = history
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| history_matches(entry, &history_search))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let candidates = self
+            .workspace
+            .tabs
+            .iter()
+            .filter_map(|tab| {
+                let profile = tab
+                    .profile
+                    .as_ref()
+                    .or_else(|| tab.connection.as_ref().map(|info| &info.profile))?;
+                Some(ConnectionEntry {
+                    profile,
+                    session_id: tab.connection.as_ref().map(|info| info.session_id),
+                    connecting: tab.connecting,
+                })
+            })
+            .chain(
+                self.workspace
+                    .parked_connections
+                    .iter()
+                    .map(|parked| ConnectionEntry {
+                        profile: &parked.profile,
+                        session_id: Some(parked.connection.session_id),
+                        connecting: false,
+                    }),
+            )
+            .collect::<Vec<_>>();
+        let saved_order = self
+            .profiles
+            .iter()
+            .map(|profile| profile.id)
+            .collect::<Vec<_>>();
+        let connection_rows = merge_connection_entries(candidates, &saved_order);
+        let history_panel =
+            self.render_history_panel(0, history, &history_search, &history_indices, palette, cx);
+
+        v_flex()
+            .w(px(self.workspace.sidebar_width))
+            .h_full()
+            .flex_shrink_0()
+            .bg(palette.sidebar_gradient)
+            .when(include_header, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px_4()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(palette.sidebar_border)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(super::widgets::logo_mark(28.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Koyo"),
+                                ),
+                        )
+                        .child(super::widgets::button_tooltip(
+                            Button::new("sidebar-settings-empty")
+                                .ghost()
+                                .compact()
+                                .icon(IconName::Settings2)
+                                .accessibility_label("Open settings")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_settings(window, cx);
+                                })),
+                            "Settings",
+                        )),
+                )
+            })
+            .child(self.render_connections(palette, 0, &connection_rows, None, cx))
+            .when_some(history_panel, |this, panel| this.child(panel))
+            .child(render_status_bar(None, false, palette))
+            .into_any_element()
+    }
+
     pub(super) fn render_sidebar(
         &self,
         palette: &Palette,
         include_header: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let Some(tab) = self
             .sidebar_index()
             .and_then(|index| self.workspace.tabs.get(index))
         else {
-            return div();
+            return self.render_sidebar_without_tab(palette, include_header, cx);
         };
         let tab_id = tab.id;
         let profile = tab.profile.clone();
@@ -257,5 +359,6 @@ impl KoyoApp {
             })
             .when_some(history_panel, |this, panel| this.child(panel))
             .child(render_status_bar(connection.as_ref(), live, palette))
+            .into_any_element()
     }
 }
