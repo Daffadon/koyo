@@ -182,6 +182,9 @@ pub(super) fn render_dialog(
                     } else {
                         format!("Database: {}", profile.database)
                     };
+                    // The list is filtered by the selected engine tab; the
+                    // label only helps when search pulls in other engines.
+                    let show_engine = !search.is_empty() && profile.engine != dialog.engine;
                     v_flex()
                         .id(("saved-profile", index))
                         .gap_1()
@@ -213,12 +216,14 @@ pub(super) fn render_dialog(
                                         .text_ellipsis()
                                         .child(profile.name.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.muted)
-                                        .child(engine_label(profile.engine)),
-                                )
+                                .when(show_engine, |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(palette.muted)
+                                            .child(engine_label(profile.engine)),
+                                    )
+                                })
                                 .child(button_tooltip(
                                     Button::new(("profile-edit", index))
                                         .ghost()
