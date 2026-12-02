@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::widgets::{button_tooltip, empty_state};
-use crate::app::{KoyoApp, Palette, TabBody, TableMode};
+use crate::app::{KoyoApp, Palette, StagedChange, TabBody, TableMode};
 
 fn loading_state(palette: &Palette) -> AnyElement {
     v_flex()
@@ -126,6 +126,11 @@ pub(super) fn render(
     let engine = tab.engine();
     let cancel_supported = engine != Some(koyo_core::models::Engine::Oracle);
     let has_staged = !table.staged.is_empty();
+    let new_rows = table
+        .staged
+        .iter()
+        .filter(|change| matches!(change, StagedChange::Insert(_)))
+        .count();
     let exporting = table.exporting;
     let mode = table.mode;
 
@@ -273,7 +278,15 @@ pub(super) fn render(
                     .text_xs()
                     .text_color(palette.warning)
                     .whitespace_nowrap()
-                    .child(format!("{} pending", table.staged.len())),
+                    .child(if new_rows == table.staged.len() {
+                        format!(
+                            "{} new {}",
+                            new_rows,
+                            if new_rows == 1 { "row" } else { "rows" }
+                        )
+                    } else {
+                        format!("{} pending", table.staged.len())
+                    }),
             )
         });
 

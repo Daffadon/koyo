@@ -279,32 +279,34 @@ fn render_virtual_row(
     frozen_left: Pixels,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let insert = staged
+    let insert_count = staged
         .iter()
-        .filter_map(|change| match change {
-            StagedChange::Insert(insert) => Some(insert),
-            _ => None,
-        })
-        .nth(row_index);
-    if let Some(insert) = insert {
-        return render_insert_row(
-            tab_id,
-            page,
-            insert,
-            palette,
-            mono,
-            column_widths,
-            frozen_left,
-            cx,
-        );
+        .filter(|change| matches!(change, StagedChange::Insert(_)))
+        .count();
+    if row_index < insert_count {
+        // Newest insert first, so Add row always lands at the visible top.
+        let insert = staged
+            .iter()
+            .filter_map(|change| match change {
+                StagedChange::Insert(insert) => Some(insert),
+                _ => None,
+            })
+            .nth(insert_count - 1 - row_index);
+        if let Some(insert) = insert {
+            return render_insert_row(
+                tab_id,
+                page,
+                insert,
+                palette,
+                mono,
+                column_widths,
+                frozen_left,
+                cx,
+            );
+        }
     }
 
-    let data_index = row_index.saturating_sub(
-        staged
-            .iter()
-            .filter(|change| matches!(change, StagedChange::Insert(_)))
-            .count(),
-    );
+    let data_index = row_index.saturating_sub(insert_count);
     let Some(row) = page.rows.get(data_index) else {
         return div().h(px(ROW_HEIGHT)).into_any_element();
     };
