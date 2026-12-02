@@ -119,17 +119,24 @@ impl KoyoApp {
             return;
         };
 
-        // Live tabs are pinned to the connection they opened. Switching the
-        // sidebar to another profile must not steal that tab: open a fresh SQL
-        // tab for the new connection so both sessions stay live in one pane.
-        // Empty/disconnected tabs may be retargeted in place.
+        // Live tabs are pinned to the connection they opened. Empty or
+        // disconnected tabs may be retargeted in place. A brand-new connection
+        // from the dialog becomes a background tab: the explorer shows it
+        // without forcing an editor open.
         let plan = self.plan_connect(&profile, target, from_dialog);
         let adopt_sidebar = plan.adopt_sidebar;
         let tab_id = match plan.tab {
             ConnectTab::Existing(id) => id,
             ConnectTab::New => {
                 let tab = self.make_query_tab(Some(profile.clone()), window, cx);
-                self.add_tab(tab, self.workspace.focus)
+                let id = tab.id;
+                if from_dialog && target.is_none() {
+                    self.workspace.tabs.push(tab);
+                    self.workspace.sidebar_tab = Some(id);
+                    id
+                } else {
+                    self.add_tab(tab, self.workspace.focus)
+                }
             }
         };
         let Some(index) = self.tab_index(tab_id) else {
