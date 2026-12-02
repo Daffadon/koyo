@@ -50,14 +50,41 @@ pub(super) fn result_json(
         .into_any_element()
 }
 
-/// Pretty JSON by default for reading; compact is the unchecked option.
 fn json_result_text(result: &QueryResultSet, pretty: bool) -> String {
-    let lines = json_result_lines(result);
     if pretty {
-        lines.join("\n")
+        json_result_lines(result).join("\n")
     } else {
-        lines.iter().map(|line| line.trim()).collect()
+        json_compact(result)
     }
+}
+
+/// One array element per line, with each row object on a single line.
+fn json_compact(result: &QueryResultSet) -> String {
+    let mut output = String::from("[");
+    for (row_index, row) in result.rows.iter().enumerate() {
+        output.push('\n');
+        output.push_str("  {");
+        for (column_index, column) in result.columns.iter().enumerate() {
+            if column_index > 0 {
+                output.push_str(", ");
+            }
+            push_json_string(&mut output, column);
+            output.push_str(": ");
+            match row.get(column_index).and_then(Option::as_deref) {
+                Some(value) => push_json_string(&mut output, value),
+                None => output.push_str("null"),
+            }
+        }
+        output.push('}');
+        if row_index + 1 < result.rows.len() {
+            output.push(',');
+        }
+    }
+    if !result.rows.is_empty() {
+        output.push('\n');
+    }
+    output.push(']');
+    output
 }
 
 /// Wrap JSON in a fenced code block so Markdown does not interpret characters
@@ -197,11 +224,11 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn json_output_is_compact_by_default_and_pretty_on_request() {
-        let result = result(&["id"], vec![vec![Some("1")]]);
+        let result = result(&["id", "note"], vec![vec![Some("1"), None]]);
         let compact = json_result_text(&result, false);
-        assert_eq!(compact, "[{\"id\": \"1\"}]");
+        assert_eq!(compact, "[\n  {\"id\": \"1\", \"note\": null}\n]");
         let pretty = json_result_text(&result, true);
-        assert!(pretty.contains("\n"));
+        assert!(pretty.contains("\n    \"id\": \"1\""));
         serde_json::from_str::<serde_json::Value>(&compact).expect("valid compact JSON");
         serde_json::from_str::<serde_json::Value>(&pretty).expect("valid pretty JSON");
     }
