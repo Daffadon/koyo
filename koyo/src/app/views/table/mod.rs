@@ -55,12 +55,11 @@ fn table_scroll_handle(tab_id: u64) -> ScrollHandle {
     })
 }
 
-/// Reveal the staged insert that `add_row` appends after the loaded rows.
-/// The next render clamps this offset to the real content height.
-pub(crate) fn reveal_last_row(tab_id: u64) {
+/// Reveal the staged insert that `add_row` puts at the top of the grid.
+pub(crate) fn reveal_first_row(tab_id: u64) {
     let handle = table_scroll_handle(tab_id);
     let current = handle.offset();
-    handle.set_offset(point(current.x, px(-1_000_000.0)));
+    handle.set_offset(point(current.x, px(0.0)));
 }
 
 /// Return the tab handle and reset only its vertical offset when the table

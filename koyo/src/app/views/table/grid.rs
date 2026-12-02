@@ -261,8 +261,8 @@ pub(super) fn render_grid(
     )
 }
 
-/// Render one virtual row. Database rows come first and staged inserts follow
-/// them, matching the order the grid used before it was virtualized.
+/// Render one virtual row. Staged inserts come first so a new row is visible
+/// without scrolling; database rows follow.
 #[allow(clippy::too_many_arguments)]
 fn render_virtual_row(
     tab_id: u64,
@@ -279,35 +279,15 @@ fn render_virtual_row(
     frozen_left: Pixels,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    if let Some(row) = page.rows.get(row_index) {
-        return render_data_row(
-            tab_id,
-            page,
-            staged,
-            selected_keys,
-            row_index,
-            row,
-            editable,
-            connected,
-            loading,
-            palette,
-            mono,
-            column_widths,
-            frozen_left,
-            cx,
-        );
-    }
-
-    let insert_index = row_index.saturating_sub(page.rows.len());
     let insert = staged
         .iter()
         .filter_map(|change| match change {
             StagedChange::Insert(insert) => Some(insert),
             _ => None,
         })
-        .nth(insert_index);
-    match insert {
-        Some(insert) => render_insert_row(
+        .nth(row_index);
+    if let Some(insert) = insert {
+        return render_insert_row(
             tab_id,
             page,
             insert,
@@ -316,9 +296,34 @@ fn render_virtual_row(
             column_widths,
             frozen_left,
             cx,
-        ),
-        None => div().h(px(ROW_HEIGHT)).into_any_element(),
+        );
     }
+
+    let data_index = row_index.saturating_sub(
+        staged
+            .iter()
+            .filter(|change| matches!(change, StagedChange::Insert(_)))
+            .count(),
+    );
+    let Some(row) = page.rows.get(data_index) else {
+        return div().h(px(ROW_HEIGHT)).into_any_element();
+    };
+    render_data_row(
+        tab_id,
+        page,
+        staged,
+        selected_keys,
+        data_index,
+        row,
+        editable,
+        connected,
+        loading,
+        palette,
+        mono,
+        column_widths,
+        frozen_left,
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
