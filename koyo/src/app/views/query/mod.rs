@@ -1,4 +1,5 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab as BarTab, TabBar};
@@ -217,6 +218,7 @@ pub(super) fn render(
                     json::result_json(
                         result,
                         &query.cached_json_result,
+                        query.json_pretty,
                         tab_id,
                         active_result,
                         palette,
@@ -315,7 +317,17 @@ pub(super) fn render(
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_result_view(tab_id, ResultView::Json, cx);
                                 })),
-                        ),
+                        )
+                        .when(result_view == ResultView::Json, |this| {
+                            this.child(
+                                Checkbox::new(("json-pretty", tab_id))
+                                    .checked(query.json_pretty)
+                                    .label("Prettify")
+                                    .on_change(cx.listener(move |this, checked, _, cx| {
+                                        this.set_json_pretty(tab_id, *checked, cx);
+                                    })),
+                            )
+                        }),
                 )
                 .when_some(duration, |this, duration| {
                     this.child(format!("{duration} ms"))

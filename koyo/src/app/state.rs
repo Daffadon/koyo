@@ -113,6 +113,7 @@ pub(crate) struct QueryTab {
     pub(crate) cached_json_result: RefCell<Option<Entity<TextViewState>>>,
     pub(crate) active_result: usize,
     pub(crate) result_view: ResultView,
+    pub(crate) json_pretty: bool,
     pub(crate) error: String,
     pub(crate) running: bool,
     pub(crate) cancelling: bool,

@@ -381,6 +381,7 @@ impl KoyoApp {
                 cached_json_result: RefCell::new(None),
                 active_result: 0,
                 result_view: ResultView::Table,
+                json_pretty: false,
                 error: String::new(),
                 running: false,
                 cancelling: false,

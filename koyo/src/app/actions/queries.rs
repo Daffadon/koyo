@@ -969,6 +969,19 @@ impl KoyoApp {
         }
     }
 
+    pub(crate) fn set_json_pretty(&mut self, tab_id: u64, pretty: bool, cx: &mut Context<Self>) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
+            if query.json_pretty != pretty {
+                query.json_pretty = pretty;
+                query.cached_json_result.borrow_mut().take();
+            }
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_active_result(&mut self, tab_id: u64, index: usize, cx: &mut Context<Self>) {
         let Some(tab_index) = self.tab_index(tab_id) else {
             return;

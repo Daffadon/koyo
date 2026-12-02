@@ -9,6 +9,7 @@ use crate::app::*;
 pub(super) fn result_json(
     result: &QueryResultSet,
     cached: &RefCell<Option<Entity<TextViewState>>>,
+    pretty: bool,
     tab_id: u64,
     result_index: usize,
     palette: &Palette,
@@ -19,7 +20,7 @@ pub(super) fn result_json(
     let state = match cached_state {
         Some(state) => state,
         None => {
-            let markdown = json_markdown(&json_result_lines(result));
+            let markdown = json_markdown(&json_result_text(result, pretty));
             let state = cx.new(|cx| TextViewState::markdown(&markdown, cx));
             *cached.borrow_mut() = Some(state.clone());
             state
@@ -49,10 +50,19 @@ pub(super) fn result_json(
         .into_any_element()
 }
 
+/// Pretty JSON by default for reading; compact is the unchecked option.
+fn json_result_text(result: &QueryResultSet, pretty: bool) -> String {
+    let lines = json_result_lines(result);
+    if pretty {
+        lines.join("\n")
+    } else {
+        lines.iter().map(|line| line.trim()).collect()
+    }
+}
+
 /// Wrap JSON in a fenced code block so Markdown does not interpret characters
 /// inside values. The fence is longer than any backtick run in the content.
-fn json_markdown(lines: &[String]) -> String {
-    let body = lines.join("\n");
+fn json_markdown(body: &str) -> String {
     let mut run = 0usize;
     let mut longest = 0usize;
     for character in body.chars() {
@@ -180,10 +190,20 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn json_markdown_fence_cannot_be_closed_by_values() {
-        let lines = vec!["[".into(), "  ```".into(), "]".into()];
-        let markdown = json_markdown(&lines);
+        let markdown = json_markdown("[\n  ```\n]");
         assert!(markdown.starts_with("````json\n"), "{markdown}");
         assert!(markdown.ends_with("\n````"), "{markdown}");
+    }
+
+    #[::core::prelude::v1::test]
+    fn json_output_is_compact_by_default_and_pretty_on_request() {
+        let result = result(&["id"], vec![vec![Some("1")]]);
+        let compact = json_result_text(&result, false);
+        assert_eq!(compact, "[{\"id\": \"1\"}]");
+        let pretty = json_result_text(&result, true);
+        assert!(pretty.contains("\n"));
+        serde_json::from_str::<serde_json::Value>(&compact).expect("valid compact JSON");
+        serde_json::from_str::<serde_json::Value>(&pretty).expect("valid pretty JSON");
     }
 
     struct Probe {
@@ -197,6 +217,7 @@ mod tests {
             result_json(
                 &self.result,
                 &self.cached,
+                false,
                 9,
                 0,
                 &palette,
