@@ -687,7 +687,8 @@ fn ddl_panel(
                 .id(("table-ddl", tab_id))
                 .w_full()
                 .max_h(px(300.0))
-                .overflow_y_scroll()
+                .items_start()
+                .overflow_scroll()
                 .p_3()
                 .gap_0p5()
                 .children(ddl.lines().map(|line| {
