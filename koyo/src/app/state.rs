@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{EditorState, InputState, TextareaState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::models::{
@@ -109,7 +110,7 @@ pub(crate) struct QueryTab {
     /// from SQL the user typed before the first connection completed.
     pub(crate) starter: SharedString,
     pub(crate) output: Option<QueryOutput>,
-    pub(crate) cached_json_result: RefCell<Option<(usize, Rc<Vec<String>>, f32)>>,
+    pub(crate) cached_json_result: RefCell<Option<Entity<TextViewState>>>,
     pub(crate) active_result: usize,
     pub(crate) result_view: ResultView,
     pub(crate) error: String,

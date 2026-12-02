@@ -1,73 +1,30 @@
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::models::QueryResultSet;
 use std::cell::RefCell;
-use std::rc::Rc;
 
-use super::result_json_scroll_handle;
 use crate::app::*;
-
-const JSON_LINE_HEIGHT: f32 = 22.0;
 
 pub(super) fn result_json(
     result: &QueryResultSet,
-    cached: &RefCell<Option<(usize, Rc<Vec<String>>, f32)>>,
+    cached: &RefCell<Option<Entity<TextViewState>>>,
     tab_id: u64,
     result_index: usize,
     palette: &Palette,
     mono: &SharedString,
+    cx: &mut Context<impl Sized>,
 ) -> AnyElement {
-    let (lines, width) = {
-        let mut cache = cached.borrow_mut();
-        if let Some((cached_index, lines, width)) = cache.as_ref()
-            && *cached_index == result_index
-        {
-            (Rc::clone(lines), *width)
-        } else {
-            let lines = Rc::new(json_result_lines(result));
-            let widest = lines
-                .iter()
-                .map(|line| line.chars().count())
-                .max()
-                .unwrap_or(2);
-            // monospace 14px text is roughly 8px/character; keep a comfortable gutter.
-            let width = ((widest as f32) * 8.0 + 48.0).max(420.0);
-            *cache = Some((result_index, Rc::clone(&lines), width));
-            (lines, width)
+    let cached_state = cached.borrow().clone();
+    let state = match cached_state {
+        Some(state) => state,
+        None => {
+            let markdown = json_markdown(&json_result_lines(result));
+            let state = cx.new(|cx| TextViewState::markdown(&markdown, cx));
+            *cached.borrow_mut() = Some(state.clone());
+            state
         }
     };
-    let scroll_handle = result_json_scroll_handle(tab_id, result_index);
-    let palette = *palette;
-    let lines_for_render = Rc::clone(&lines);
-    let list = uniform_list(
-        SharedString::from(format!("result-json-lines-{tab_id}-{result_index}")),
-        lines.len(),
-        move |range, _, _| {
-            range
-                .map(|line_index| {
-                    div()
-                        .id(SharedString::from(format!(
-                            "result-json-line-{tab_id}-{result_index}-{line_index}"
-                        )))
-                        .flex_shrink_0()
-                        .h(px(JSON_LINE_HEIGHT))
-                        .px_4()
-                        .flex()
-                        .items_center()
-                        .whitespace_nowrap()
-                        .text_sm()
-                        .text_color(palette.foreground)
-                        .child(lines_for_render[line_index].clone())
-                })
-                .collect::<Vec<_>>()
-        },
-    )
-    .flex_1()
-    .debug_selector(|| "result-json-lines".to_string())
-    .track_scroll(&scroll_handle)
-    .w(px(width))
-    .min_w(px(width))
-    .with_horizontal_sizing_behavior(gpui_kit::ListHorizontalSizingBehavior::Unconstrained);
 
     div()
         .id(SharedString::from(format!(
@@ -76,12 +33,38 @@ pub(super) fn result_json(
         .flex()
         .flex_col()
         .flex_1()
+        .w_full()
         .min_h(px(0.0))
         .overflow_hidden()
         .bg(palette.background)
-        .child(list)
-        .font_family(mono.clone())
+        .child(
+            TextView::new(&state)
+                .selectable(true)
+                .scrollable(true)
+                .font_family(mono.clone())
+                .flex_1()
+                .min_h(px(0.0)),
+        )
+        .debug_selector(|| "result-json-body".to_string())
         .into_any_element()
+}
+
+/// Wrap JSON in a fenced code block so Markdown does not interpret characters
+/// inside values. The fence is longer than any backtick run in the content.
+fn json_markdown(lines: &[String]) -> String {
+    let body = lines.join("\n");
+    let mut run = 0usize;
+    let mut longest = 0usize;
+    for character in body.chars() {
+        if character == '`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}json\n{body}\n{fence}")
 }
 
 fn json_result_lines(result: &QueryResultSet) -> Vec<String> {
@@ -195,9 +178,17 @@ mod tests {
         );
     }
 
+    #[::core::prelude::v1::test]
+    fn json_markdown_fence_cannot_be_closed_by_values() {
+        let lines = vec!["[".into(), "  ```".into(), "]".into()];
+        let markdown = json_markdown(&lines);
+        assert!(markdown.starts_with("````json\n"), "{markdown}");
+        assert!(markdown.ends_with("\n````"), "{markdown}");
+    }
+
     struct Probe {
         result: QueryResultSet,
-        cached: RefCell<Option<(usize, Rc<Vec<String>>, f32)>>,
+        cached: RefCell<Option<Entity<TextViewState>>>,
     }
 
     impl Render for Probe {
@@ -210,6 +201,7 @@ mod tests {
                 0,
                 &palette,
                 &SharedString::from("monospace"),
+                cx,
             )
             .into_any_element()
         }
@@ -233,11 +225,11 @@ mod tests {
             result,
             cached: RefCell::new(None),
         });
-        let list = cx.debug_bounds("result-json-lines").expect("list bounds");
+        let body = cx.debug_bounds("result-json-body").expect("json bounds");
         assert!(
-            list.size.height > px(100.0),
-            "list height {}",
-            list.size.height
+            body.size.height > px(100.0),
+            "json height {}",
+            body.size.height
         );
     }
 }

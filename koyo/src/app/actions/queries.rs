@@ -974,7 +974,10 @@ impl KoyoApp {
             return;
         };
         if let TabBody::Query(query) = &mut self.workspace.tabs[tab_index].body {
-            query.active_result = index;
+            if query.active_result != index {
+                query.active_result = index;
+                query.cached_json_result.borrow_mut().take();
+            }
         }
         cx.notify();
     }
