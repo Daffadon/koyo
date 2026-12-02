@@ -201,11 +201,6 @@ pub(super) fn render_dialog(
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    engine_icon(profile.engine)
-                                        .with_size(Size::Small)
-                                        .text_color(palette.muted),
-                                )
-                                .child(
                                     div()
                                         .flex_1()
                                         .min_w(px(0.0))
