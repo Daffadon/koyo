@@ -431,7 +431,13 @@ impl KoyoApp {
         }));
         // The diagram has no editable cells; show the staged row in Data.
         table.mode = TableMode::Data;
-        crate::app::views::table::reveal_first_row(tab_id);
+        let insert_index = table
+            .staged
+            .iter()
+            .filter(|change| matches!(change, StagedChange::Insert(_)))
+            .count()
+            .saturating_sub(1);
+        crate::app::views::table::reveal_insert_row(tab_id, insert_index);
         cx.notify();
     }
 }

@@ -7,6 +7,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use super::data_grid::ROW_HEIGHT;
 use super::widgets::{button_tooltip, empty_state};
 use crate::app::{KoyoApp, Palette, StagedChange, TabBody, TableMode};
 
@@ -55,11 +56,13 @@ fn table_scroll_handle(tab_id: u64) -> ScrollHandle {
     })
 }
 
-/// Reveal the staged insert that `add_row` puts at the top of the grid.
-pub(crate) fn reveal_first_row(tab_id: u64) {
+/// Reveal the staged insert `add_row` just appended. Inserts keep their
+/// insertion order at the top of the grid, so the newest one sits after the
+/// older pending inserts.
+pub(crate) fn reveal_insert_row(tab_id: u64, insert_index: usize) {
     let handle = table_scroll_handle(tab_id);
     let current = handle.offset();
-    handle.set_offset(point(current.x, px(0.0)));
+    handle.set_offset(point(current.x, px(insert_index as f32 * ROW_HEIGHT)));
 }
 
 /// Return the tab handle and reset only its vertical offset when the table

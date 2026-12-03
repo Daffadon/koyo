@@ -284,14 +284,13 @@ fn render_virtual_row(
         .filter(|change| matches!(change, StagedChange::Insert(_)))
         .count();
     if row_index < insert_count {
-        // Newest insert first, so Add row always lands at the visible top.
         let insert = staged
             .iter()
             .filter_map(|change| match change {
                 StagedChange::Insert(insert) => Some(insert),
                 _ => None,
             })
-            .nth(insert_count - 1 - row_index);
+            .nth(row_index);
         if let Some(insert) = insert {
             return render_insert_row(
                 tab_id,
