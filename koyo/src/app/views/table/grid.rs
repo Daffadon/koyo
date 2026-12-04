@@ -512,6 +512,7 @@ fn render_data_row(
             .items_center()
             .justify_between()
             .px_1p5()
+            .occlude()
             .bg(palette.background)
             .text_xs()
             .text_color(palette.muted)
