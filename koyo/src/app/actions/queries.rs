@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::EditorState;
+use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Entity, Focusable, Window};
@@ -45,7 +46,7 @@ fn definition_from_output(
 }
 
 impl KoyoApp {
-    pub(crate) fn run_active_query(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn run_active_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self
             .focused_index()
             .and_then(|index| self.workspace.tabs.get(index))
@@ -56,7 +57,7 @@ impl KoyoApp {
             return;
         }
         let tab_id = tab.id;
-        self.run_query(tab_id, cx);
+        self.run_query(tab_id, window, cx);
     }
 
     pub(crate) fn format_active_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,7 +136,7 @@ impl KoyoApp {
         query.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
-    pub(crate) fn run_query(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+    pub(crate) fn run_query(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
@@ -181,24 +182,124 @@ impl KoyoApp {
                 self.confirm_deferred(
                     title,
                     description,
-                    move |this, cx| this.run_query_sql(tab_id, cx),
+                    move |this, cx| this.run_query_sql_deferred(tab_id, cx),
                     cx,
                 );
                 return;
             }
         }
-        self.run_query_sql(tab_id, cx);
+        self.run_query_sql(tab_id, window, cx);
     }
 
-    fn run_query_sql(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(index) = self.tab_index(tab_id) else {
+    pub(crate) fn run_query_deferred(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let weak = cx.entity().downgrade();
+        let window_handle = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.run_query(tab_id, window, cx));
+            });
+        });
+    }
+
+    pub(crate) fn run_query_sql_deferred(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let weak = cx.entity().downgrade();
+        let window_handle = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.run_query_sql(tab_id, window, cx));
+            });
+        });
+    }
+
+    fn open_query_parameters(
+        &mut self,
+        tab_id: u64,
+        sql: String,
+        placeholders: Vec<Placeholder>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fields = unique_keys(&placeholders)
+            .into_iter()
+            .map(|key| {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
+                QueryParameterField {
+                    key,
+                    input,
+                    raw: false,
+                }
+            })
+            .collect::<Vec<_>>();
+        let focus = self.workspace.parameters_focus.clone();
+        self.workspace.parameters = Some(QueryParametersDialog {
+            tab_id,
+            sql,
+            placeholders,
+            fields,
+            focus,
+        });
+        if let Some(field) = self
+            .workspace
+            .parameters
+            .as_ref()
+            .and_then(|dialog| dialog.fields.first())
+        {
+            field.input.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            self.workspace.parameters_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn submit_query_parameters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.workspace.parameters.take() else {
             return;
         };
-        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
-            self.workspace.tabs[index].notice = "Connect a database to run SQL.".into();
+        let Some(index) = self.tab_index(dialog.tab_id) else {
             cx.notify();
             return;
         };
+        let engine = self.workspace.tabs[index]
+            .engine()
+            .unwrap_or(Engine::Sqlite);
+        let mut values = HashMap::with_capacity(dialog.fields.len());
+        let mut raw = HashMap::with_capacity(dialog.fields.len());
+        for field in &dialog.fields {
+            values.insert(field.key.clone(), field.input.read(cx).value().to_string());
+            raw.insert(field.key.clone(), field.raw);
+        }
+        let sql = substitute(&dialog.sql, &dialog.placeholders, &values, &raw, engine);
+        if let TabBody::Query(query) = &self.workspace.tabs[index].body {
+            query.editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        self.execute_query_sql(dialog.tab_id, sql, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_query_parameters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.workspace.parameters.take() else {
+            return;
+        };
+        if let Some(index) = self.tab_index(dialog.tab_id)
+            && let TabBody::Query(query) = &self.workspace.tabs[index].body
+        {
+            query.editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn run_query_sql(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        if self.workspace.tabs[index].connection.is_none() {
+            self.workspace.tabs[index].notice = "Connect a database to run SQL.".into();
+            cx.notify();
+            return;
+        }
+        let engine = self.workspace.tabs[index]
+            .engine()
+            .unwrap_or(Engine::Sqlite);
         let TabBody::Query(query) = &self.workspace.tabs[index].body else {
             return;
         };
@@ -220,6 +321,29 @@ impl KoyoApp {
         if sql.trim().is_empty() {
             self.workspace.tabs[index].notice = "Enter SQL to run.".into();
             cx.notify();
+            return;
+        }
+        let placeholders = find_placeholders(&sql, engine);
+        if !placeholders.is_empty() {
+            self.open_query_parameters(tab_id, sql, placeholders, window, cx);
+            return;
+        }
+        self.execute_query_sql(tab_id, sql, cx);
+    }
+
+    fn execute_query_sql(&mut self, tab_id: u64, sql: String, cx: &mut Context<Self>) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
+            self.workspace.tabs[index].notice = "Connect a database to run SQL.".into();
+            cx.notify();
+            return;
+        };
+        let TabBody::Query(query) = &self.workspace.tabs[index].body else {
+            return;
+        };
+        if query.running || sql.trim().is_empty() {
             return;
         }
         let history_sql = sql.clone();
@@ -822,7 +946,7 @@ impl KoyoApp {
             .tab_index(tab_id)
             .is_some_and(|index| self.workspace.tabs[index].connection.is_some());
         if connected {
-            self.run_query(tab_id, cx);
+            self.run_query(tab_id, window, cx);
         } else if let Some(profile) = desired_profile.or_else(|| {
             self.tab_index(tab_id)
                 .and_then(|index| self.workspace.tabs[index].profile.clone())

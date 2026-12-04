@@ -16,6 +16,7 @@ use koyo_core::{ProfileStore, SessionManager};
 
 use super::ai::AiThread;
 use super::completion::CompletionCatalog;
+use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
     NotificationPreferences, QueryHistoryEntry, SettingsSection, StateSaveQueue,
 };
@@ -266,6 +267,20 @@ pub(crate) enum ExportScope {
     All,
 }
 
+pub(crate) struct QueryParametersDialog {
+    pub(crate) tab_id: u64,
+    pub(crate) sql: String,
+    pub(crate) placeholders: Vec<Placeholder>,
+    pub(crate) fields: Vec<QueryParameterField>,
+    pub(crate) focus: FocusHandle,
+}
+
+pub(crate) struct QueryParameterField {
+    pub(crate) key: ParameterKey,
+    pub(crate) input: Entity<InputState>,
+    pub(crate) raw: bool,
+}
+
 pub(crate) struct TableExportDialog {
     pub(crate) tab_id: u64,
     pub(crate) title: SharedString,
@@ -360,8 +375,10 @@ pub(crate) struct WorkspaceState {
     pub(crate) status: String,
     pub(crate) dialog: Option<ConnectionDialog>,
     pub(crate) confirm_focus: FocusHandle,
+    pub(crate) parameters_focus: FocusHandle,
     pub(crate) cell_edit: Option<CellEdit>,
     pub(crate) confirm: Option<ConfirmState>,
+    pub(crate) parameters: Option<QueryParametersDialog>,
     pub(crate) export: Option<TableExportDialog>,
     pub(crate) quick_open: Option<QuickOpen>,
     pub(crate) next_tab_id: u64,

@@ -207,7 +207,7 @@ impl KoyoApp {
                 cx,
             );
             if run_pending {
-                self.run_query(tab_id, cx);
+                self.run_query_deferred(tab_id, cx);
             }
             if from_dialog {
                 self.workspace.dialog = None;
@@ -410,7 +410,7 @@ impl KoyoApp {
                             cx,
                         );
                         if run_pending {
-                            this.run_query(tab_id, cx);
+                            this.run_query_deferred(tab_id, cx);
                         }
                         if from_dialog
                             && this.workspace.dialog

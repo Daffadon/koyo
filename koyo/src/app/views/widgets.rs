@@ -1,6 +1,7 @@
 use gpui_kit::InteractiveElement;
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputGroup, InputState, Textarea};
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
@@ -9,7 +10,10 @@ use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use crate::app::{CellEdit, CellTarget, ConfirmState, KoyoApp, Palette, QUICK_OPEN_RESULT_LIMIT};
+use crate::app::{
+    CellEdit, CellTarget, ConfirmState, KoyoApp, Palette, QUICK_OPEN_RESULT_LIMIT,
+    QueryParametersDialog,
+};
 
 thread_local! {
     /// Stable focus handles for custom, non-Button controls. Creating a handle
@@ -566,6 +570,144 @@ pub(super) fn render_quick_open(
                         .px_2()
                         .pb_2()
                         .children(results),
+                ),
+        )
+        .into_any_element()
+}
+
+pub(super) fn render_parameters(
+    dialog: &QueryParametersDialog,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    div()
+        .id("parameters-overlay")
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .track_focus(&dialog.focus)
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                this.cancel_query_parameters(window, cx);
+            } else if event.keystroke.key == "enter" {
+                cx.stop_propagation();
+                this.submit_query_parameters(window, cx);
+            }
+        }))
+        .child(
+            div()
+                .id("parameters-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.cancel_query_parameters(window, cx);
+                })),
+        )
+        .child(
+            v_flex()
+                .relative()
+                .occlude()
+                .w(px(520.0))
+                .max_h(px(560.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.background)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(
+                    v_flex()
+                        .p_4()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Query parameters"),
+                        )
+                        .child(
+                            div().text_sm().text_color(palette.muted).child(
+                                "Values are quoted and escaped automatically. Check Raw SQL to insert a value exactly.",
+                            ),
+                        )
+                        .child(
+                            v_flex()
+                                .id("parameter-fields")
+                                .max_h(px(380.0))
+                                .overflow_y_scroll()
+                                .gap_2()
+                                .children(dialog.fields.iter().enumerate().map(
+                                    |(index, field)| {
+                                        let label = field.key.label();
+                                        h_flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .w(px(110.0))
+                                                    .flex_shrink_0()
+                                                    .text_sm()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .child(label.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .child(
+                                                        Input::new(&field.input)
+                                                            .aria_label(format!(
+                                                                "Value for {label}"
+                                                            ))
+                                                            .w_full(),
+                                                    ),
+                                            )
+                                            .child(
+                                                Checkbox::new(("parameter-raw", index))
+                                                    .checked(field.raw)
+                                                    .label("Raw SQL")
+                                                    .on_change(cx.listener(
+                                                        move |this, checked, _, cx| {
+                                                            if let Some(dialog) =
+                                                                &mut this.workspace.parameters
+                                                                && let Some(field) =
+                                                                    dialog.fields.get_mut(index)
+                                                            {
+                                                                field.raw = *checked;
+                                                            }
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                            )
+                                    },
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("parameters-cancel")
+                                        .secondary()
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.cancel_query_parameters(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("parameters-run")
+                                        .primary()
+                                        .label("Run")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.submit_query_parameters(window, cx);
+                                        })),
+                                ),
+                        ),
                 ),
         )
         .into_any_element()

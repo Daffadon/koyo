@@ -107,10 +107,12 @@ pub(super) fn render(
         .icon(IconName::Play)
         .loading(running)
         .disabled(!connected || running)
-        .tooltip("Run query (Ctrl/⌘ + Enter); selected SQL runs alone")
+        .tooltip(
+            "Run query (Ctrl/⌘ + Enter); selected SQL runs alone; {{name}}, [[name]], and $1 prompt for values",
+        )
         .tooltip_show_delay(std::time::Duration::from_millis(120))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.run_query(tab_id, cx);
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.run_query(tab_id, window, cx);
         }));
 
     let result_tabs = output
@@ -613,7 +615,7 @@ pub(super) fn render(
                                                 && (modifiers.control || modifiers.platform)
                                             {
                                                 cx.stop_propagation();
-                                                this.run_query(tab_id, cx);
+                                                this.run_query(tab_id, window, cx);
                                             }
                                         },
                                     ))

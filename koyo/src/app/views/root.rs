@@ -72,6 +72,11 @@ impl Render for KoyoApp {
         } else {
             None
         };
+        let parameters = self
+            .workspace
+            .parameters
+            .as_ref()
+            .map(|dialog| widgets::render_parameters(dialog, &palette, cx));
         let export = self
             .workspace
             .export
@@ -323,11 +328,11 @@ impl Render for KoyoApp {
                 }
                 this.cycle_tab(-1, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &RunQuery, _, cx| {
+            .on_action(cx.listener(|this, _: &RunQuery, window, cx| {
                 if this.workspace_shortcuts_blocked() {
                     return;
                 }
-                this.run_active_query(cx);
+                this.run_active_query(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FormatQuery, window, cx| {
                 if this.workspace_shortcuts_blocked() {
@@ -383,6 +388,7 @@ impl Render for KoyoApp {
             .when_some(cell_edit, |this, editor| this.child(editor))
             .when_some(export, |this, export| this.child(export))
             .when_some(quick_open, |this, quick_open| this.child(quick_open))
+            .when_some(parameters, |this, parameters| this.child(parameters))
             .when_some(confirm, |this, confirm| this.child(confirm))
     }
 }

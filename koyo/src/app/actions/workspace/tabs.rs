@@ -584,6 +584,14 @@ impl KoyoApp {
         {
             self.workspace.export = None;
         }
+        if self
+            .workspace
+            .parameters
+            .as_ref()
+            .is_some_and(|dialog| dialog.tab_id == tab_id)
+        {
+            self.workspace.parameters = None;
+        }
 
         let pane = self.detach_tab_from_pane(tab_id);
         let has_connection = self.workspace.tabs[index].connection.is_some();

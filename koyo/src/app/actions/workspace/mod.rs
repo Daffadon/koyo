@@ -141,8 +141,10 @@ impl KoyoApp {
                 status,
                 dialog: None,
                 confirm_focus: cx.focus_handle(),
+                parameters_focus: cx.focus_handle(),
                 cell_edit: None,
                 confirm: None,
+                parameters: None,
                 export: None,
                 quick_open: None,
                 next_tab_id: 1,
@@ -256,6 +258,7 @@ impl KoyoApp {
             || self.settings.open
             || self.workspace.cell_edit.is_some()
             || self.workspace.confirm.is_some()
+            || self.workspace.parameters.is_some()
             || self.workspace.export.is_some()
             || self.workspace.quick_open.is_some()
             || self.ai.settings_open

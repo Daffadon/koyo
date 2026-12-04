@@ -450,7 +450,7 @@ impl KoyoApp {
         let tab_id = self.add_tab(tab, target_pane);
         if connected {
             self.attach_profile_session(profile.id, tab_id, cx);
-            self.run_query(tab_id, cx);
+            self.run_query(tab_id, window, cx);
         } else {
             if let Some(index) = self.tab_index(tab_id)
                 && let TabBody::Query(query) = &mut self.workspace.tabs[index].body
