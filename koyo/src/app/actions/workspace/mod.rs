@@ -223,7 +223,7 @@ impl KoyoApp {
             );
         }
         app.restore_workspace(&saved.workspace, window, cx);
-        app.focus_active_query_editor(window, cx);
+        app.focus_active_tab(window, cx);
 
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
@@ -325,6 +325,27 @@ impl KoyoApp {
         cx.notify();
     }
 
+    /// A confirmation whose action changes the active tab. Returning focus to
+    /// the old editor would leave the window focused on a detached element.
+    pub(crate) fn confirm_then_focus_active_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        self.workspace.confirm = Some(ConfirmState {
+            title: title.into(),
+            description: description.into(),
+            action: std::rc::Rc::new(action),
+            close_window: false,
+            return_focus: None,
+        });
+        self.workspace.confirm_focus.focus(window, cx);
+        cx.notify();
+    }
+
     /// Confirmation raised from an action that has no `Window` parameter.
     /// Focus arrives on the next effect cycle so Escape still dismisses it.
     pub(crate) fn confirm_deferred(
@@ -375,8 +396,9 @@ impl KoyoApp {
         if confirmed {
             (pending.action)(self, cx);
         }
-        if let Some(focus) = pending.return_focus {
-            focus.focus(window, cx);
+        match pending.return_focus {
+            Some(focus) => focus.focus(window, cx),
+            None => self.focus_active_tab(window, cx),
         }
         cx.notify();
     }

@@ -516,7 +516,7 @@ impl KoyoApp {
         {
             self.connect_profile(profile.id, Some(tab_id), false, window, cx);
         }
-        self.focus_query_editor(tab_id, window, cx);
+        self.focus_tab(tab_id, window, cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -546,7 +546,7 @@ impl KoyoApp {
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
             };
         if needs_confirm {
-            self.confirm(
+            self.confirm_then_focus_active_tab(
                 window,
                 cx,
                 "Close tab?",
@@ -555,7 +555,7 @@ impl KoyoApp {
             );
         } else {
             self.close_tab_now(tab_id, cx);
-            self.focus_active_query_editor(window, cx);
+            self.focus_active_tab(window, cx);
         }
     }
 
@@ -825,7 +825,7 @@ impl KoyoApp {
         self.reveal_active_tab(pane);
         self.normalize_panes();
         self.auto_connect_tab(id, cx);
-        self.focus_query_editor(id, window, cx);
+        self.focus_tab(id, window, cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -864,9 +864,45 @@ impl KoyoApp {
         query.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
-    pub(super) fn focus_active_query_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab_id) = self.pane_active_id(self.workspace.focus) {
-            self.focus_query_editor(tab_id, window, cx);
+    /// Focus the active tab's editor, or the workspace root for table tabs.
+    /// Keeping a valid focus target makes global shortcuts continue to work
+    /// after switching or closing tabs.
+    pub(crate) fn focus_tab(&self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let target = if let Some(index) = self.tab_index(tab_id)
+            && let TabBody::Query(query) = &self.workspace.tabs[index].body
+        {
+            query.editor.read(cx).focus_handle(cx)
+        } else {
+            self.root_focus.clone()
+        };
+
+        if target.is_rendered(window) {
+            target.focus(window, cx);
+            return;
+        }
+
+        // The newly active tab is not in the rendered tree yet. Keep shortcuts
+        // alive on the workspace root, then move focus to the tab after the
+        // frame that mounts it.
+        let root = self.root_focus.clone();
+        root.focus(window, cx);
+        window.on_next_frame(move |window, _| {
+            let target = target.clone();
+            let root = root.clone();
+            window.on_next_frame(move |window, cx| {
+                if target.is_rendered(window) {
+                    target.focus(window, cx);
+                } else {
+                    root.focus(window, cx);
+                }
+            });
+        });
+    }
+
+    pub(super) fn focus_active_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.pane_active_id(self.workspace.focus) {
+            Some(tab_id) => self.focus_tab(tab_id, window, cx),
+            None => self.root_focus.focus(window, cx),
         }
     }
 
