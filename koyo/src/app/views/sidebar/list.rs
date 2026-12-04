@@ -1,8 +1,7 @@
 use gpui_kit::InteractiveElement;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{IconName, Size, h_flex, v_flex};
+use gpui_kit::component::{Icon, IconName, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use uuid::Uuid;
@@ -20,7 +19,6 @@ impl KoyoApp {
         selected_profile: Option<Uuid>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let connection_menu_app = cx.entity().downgrade();
         let empty_copy = if self.profiles.is_empty() {
             "No active connections. Add a profile to open a session."
         } else {
@@ -104,6 +102,7 @@ impl KoyoApp {
                             "disconnected"
                         };
                         let profile_name = entry.profile.name.clone();
+                        let disconnect_label = format!("Disconnect {profile_name}");
                         v_flex()
                             .id(SharedString::from(format!("connection-block-{profile_id}")))
                             .rounded_md()
@@ -194,34 +193,26 @@ impl KoyoApp {
                                             dot.into_any_element()
                                         }
                                     })
-                                    .child({
-                                        let menu_app = connection_menu_app.clone();
+                                    .child(
                                         Button::new(SharedString::from(format!(
-                                            "connection-menu-{profile_id}"
+                                            "connection-disconnect-{profile_id}"
                                         )))
                                         .ghost()
                                         .compact()
-                                        .icon(IconName::Ellipsis)
-                                        .accessibility_label("Connection actions")
-                                        .tooltip("Connection actions")
-                                        .dropdown_menu(
-                                            move |menu, _, _| {
-                                                let menu_app = menu_app.clone();
-                                                menu.item(
-                                                    PopupMenuItem::new("Disconnect").on_click(
-                                                        move |_, window, cx| {
-                                                            let _ =
-                                                                menu_app.update(cx, |this, cx| {
-                                                                    this.request_disconnect_profile(
-                                                            profile_id, window, cx,
-                                                        );
-                                                                });
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                        )
-                                    }),
+                                        .icon(Icon::default().data(include_bytes!(
+                                            "../../../../assets/icons/unplug.svg"
+                                        )))
+                                        .accessibility_label(disconnect_label.clone())
+                                        .tooltip(disconnect_label)
+                                        .on_click(
+                                            cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.request_disconnect_profile(
+                                                    profile_id, window, cx,
+                                                );
+                                            }),
+                                        ),
+                                    ),
                             )
                             .into_any_element()
                     })),
