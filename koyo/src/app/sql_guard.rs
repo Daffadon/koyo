@@ -30,6 +30,16 @@ pub(crate) fn transaction_state_after(current: bool, sql: &str, engine: Engine) 
             "start" if words.get(1) == Some(&"transaction") => open = true,
             "rollback" if words.get(1) == Some(&"to") => {}
             "commit" | "rollback" | "end" | "abort" => open = false,
+            "insert" | "update" | "delete" | "merge" if engine == Engine::Oracle => open = true,
+            "create" | "alter" | "drop" | "truncate" | "grant" | "revoke"
+                if engine == Engine::Oracle =>
+            {
+                // Oracle DDL commits before and after the statement.
+                open = false;
+            }
+            "set" if engine == Engine::Oracle && words.get(1) == Some(&"transaction") => {
+                open = true;
+            }
             "set" => {
                 if words.contains(&"global") {
                     continue;
@@ -748,6 +758,36 @@ mod tests {
             true,
             "SET autocommit = ON;",
             Engine::Mysql
+        ));
+    }
+
+    #[test]
+    fn tracks_oracle_implicit_transactions() {
+        assert!(transaction_state_after(
+            false,
+            "INSERT INTO users VALUES (1);",
+            Engine::Oracle
+        ));
+        assert!(transaction_state_after(
+            true,
+            "UPDATE users SET active = 1;",
+            Engine::Oracle
+        ));
+        assert!(transaction_state_after(
+            true,
+            "SELECT 1 FROM dual;",
+            Engine::Oracle
+        ));
+        assert!(!transaction_state_after(true, "COMMIT;", Engine::Oracle));
+        assert!(!transaction_state_after(
+            true,
+            "CREATE TABLE t (id NUMBER);",
+            Engine::Oracle
+        ));
+        assert!(transaction_state_after(
+            false,
+            "SET TRANSACTION READ ONLY;",
+            Engine::Oracle
         ));
     }
 

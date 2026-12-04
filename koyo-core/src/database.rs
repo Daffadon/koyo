@@ -40,6 +40,7 @@ struct SessionEntry {
     session: Mutex<Option<DbSession>>,
     cancel: Mutex<Option<CancelState>>,
     postgres: Option<PostgresPool>,
+    engine_pool: Option<EnginePool>,
     operations: std::sync::Mutex<OperationState>,
     connection_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -80,6 +81,7 @@ impl SessionEntry {
             session: Mutex::new(Some(session)),
             cancel: Mutex::new(Some(cancel)),
             postgres: None,
+            engine_pool: None,
             operations: std::sync::Mutex::new(OperationState::default()),
             connection_task: std::sync::Mutex::new(connection_task),
         })
@@ -90,6 +92,18 @@ impl SessionEntry {
             session: Mutex::new(None),
             cancel: Mutex::new(None),
             postgres: Some(pool),
+            engine_pool: None,
+            operations: std::sync::Mutex::new(OperationState::default()),
+            connection_task: std::sync::Mutex::new(None),
+        })
+    }
+
+    fn new_pool(pool: EnginePool) -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(None),
+            cancel: Mutex::new(None),
+            postgres: None,
+            engine_pool: Some(pool),
             operations: std::sync::Mutex::new(OperationState::default()),
             connection_task: std::sync::Mutex::new(None),
         })
@@ -267,7 +281,12 @@ impl PostgresPool {
             return result;
         }
         drop(pinned);
-
+        let _permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "Connection pool was closed.".to_string())?;
         let mut connection = self.acquire().await?;
         let guard = QueryGuard::try_begin(operations, operation_id, connection.cancel.clone())?;
         let result = f(&mut connection.client, connection.cancel.clone()).await;
@@ -291,6 +310,674 @@ impl PostgresPool {
             self.release(connection).await;
         }
         result
+    }
+}
+
+type PoolFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+type OpenConnection<C> =
+    fn(ConnectionProfile, String) -> PoolFuture<'static, Result<(C, CancelState), String>>;
+type ResetConnection<C> = for<'a> fn(&'a mut C) -> PoolFuture<'a, Result<(), String>>;
+
+struct Pooled<C> {
+    session: C,
+    cancel: CancelState,
+}
+
+struct GenericPool<C> {
+    profile: ConnectionProfile,
+    password: String,
+    idle: Mutex<Vec<Pooled<C>>>,
+    transaction: Mutex<Option<Pooled<C>>>,
+    transaction_gate: Mutex<()>,
+    permits: Arc<Semaphore>,
+    open: OpenConnection<C>,
+    reset: ResetConnection<C>,
+}
+
+impl<C: Send> GenericPool<C> {
+    fn new(
+        profile: ConnectionProfile,
+        password: String,
+        open: OpenConnection<C>,
+        reset: ResetConnection<C>,
+        first: Pooled<C>,
+    ) -> Self {
+        Self {
+            profile,
+            password,
+            idle: Mutex::new(vec![first]),
+            transaction: Mutex::new(None),
+            transaction_gate: Mutex::new(()),
+            permits: Arc::new(Semaphore::new(POSTGRES_POOL_MAX)),
+            open,
+            reset,
+        }
+    }
+
+    async fn acquire(&self) -> Result<Pooled<C>, String> {
+        if let Some(connection) = self.idle.lock().await.pop() {
+            return Ok(connection);
+        }
+        let (session, cancel) = (self.open)(self.profile.clone(), self.password.clone()).await?;
+        Ok(Pooled { session, cancel })
+    }
+
+    async fn release(&self, connection: Pooled<C>) {
+        let mut idle = self.idle.lock().await;
+        if idle.len() < POSTGRES_IDLE_MAX {
+            idle.push(connection);
+        }
+    }
+
+    async fn release_after_sql(&self, mut connection: Pooled<C>) {
+        if (self.reset)(&mut connection.session).await.is_ok() {
+            self.release(connection).await;
+        }
+    }
+
+    async fn close(&self) {
+        if let Ok(mut transaction) =
+            tokio::time::timeout(DISCONNECT_TIMEOUT, self.transaction.lock()).await
+        {
+            transaction.take();
+        }
+        if let Ok(mut idle) = tokio::time::timeout(DISCONNECT_TIMEOUT, self.idle.lock()).await {
+            idle.clear();
+        }
+    }
+
+    async fn run<T, F>(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+        transaction: Option<(bool, bool)>,
+        f: F,
+    ) -> Result<T, String>
+    where
+        F: for<'a> FnOnce(&'a mut C, CancelState) -> PoolFuture<'a, Result<T, String>>,
+    {
+        let _gate = match transaction {
+            Some((before, after)) if before || after => Some(self.transaction_gate.lock().await),
+            _ => None,
+        };
+
+        let mut pinned = self.transaction.lock().await;
+        if let Some(connection) = pinned.as_mut() {
+            let guard = QueryGuard::try_begin(operations, operation_id, connection.cancel.clone())?;
+            let result = f(&mut connection.session, connection.cancel.clone()).await;
+            let lost = result
+                .as_ref()
+                .err()
+                .is_some_and(|error| is_connection_lost(error));
+            drop(guard);
+            let released = if lost || should_release_pinned(transaction, result.is_ok(), false) {
+                pinned.take()
+            } else {
+                None
+            };
+            drop(pinned);
+            if let Some(connection) = released {
+                if lost {
+                    drop(connection);
+                } else if transaction.is_some() {
+                    self.release_after_sql(connection).await;
+                } else {
+                    self.release(connection).await;
+                }
+            }
+            return result;
+        }
+        drop(pinned);
+        let _permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "Connection pool was closed.".to_string())?;
+        let mut connection = self.acquire().await?;
+        let guard = QueryGuard::try_begin(operations, operation_id, connection.cancel.clone())?;
+        let result = f(&mut connection.session, connection.cancel.clone()).await;
+        let lost = result
+            .as_ref()
+            .err()
+            .is_some_and(|error| is_connection_lost(error));
+        drop(guard);
+
+        let pin = !lost && should_pin(transaction, result.is_err(), false);
+        if pin {
+            let mut pinned = self.transaction.lock().await;
+            if pinned.is_some() {
+                drop(connection);
+                return Err(
+                    "Another transaction was opened on this session at the same time. Wait for it to finish, then retry."
+                        .to_string(),
+                );
+            }
+            *pinned = Some(connection);
+        } else if lost {
+            drop(connection);
+        } else if transaction.is_some() {
+            self.release_after_sql(connection).await;
+        } else {
+            self.release(connection).await;
+        }
+        result
+    }
+
+    fn transaction_open(&self) -> bool {
+        match self.transaction.try_lock() {
+            Ok(transaction) => transaction.is_some(),
+            Err(_) => true,
+        }
+    }
+}
+
+fn open_mysql(
+    profile: ConnectionProfile,
+    password: String,
+) -> PoolFuture<'static, Result<(MysqlPoolConnection, CancelState), String>> {
+    Box::pin(async move {
+        let (session, _, _, opts) = mysql::connect(&profile, &password).await?;
+        let cancel = CancelState::Mysql {
+            opts,
+            connection_id: session.connection_id,
+        };
+        Ok((session, cancel))
+    })
+}
+
+fn open_mssql(
+    profile: ConnectionProfile,
+    password: String,
+) -> PoolFuture<'static, Result<(MssqlPoolConnection, CancelState), String>> {
+    Box::pin(async move {
+        let (session, _, _, config) = mssql::connect(&profile, &password).await?;
+        let cancel = CancelState::Mssql {
+            config,
+            spid: session.spid,
+        };
+        Ok((session, cancel))
+    })
+}
+
+fn open_oracle(
+    profile: ConnectionProfile,
+    password: String,
+) -> PoolFuture<'static, Result<(OraclePoolConnection, CancelState), String>> {
+    Box::pin(async move {
+        let (session, _, _) = oracle::connect(&profile, &password).await?;
+        Ok((session, CancelState::Oracle))
+    })
+}
+
+fn reset_mysql(session: &mut MysqlPoolConnection) -> PoolFuture<'_, Result<(), String>> {
+    Box::pin(async move {
+        session
+            .conn
+            .reset()
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn reset_mssql(_session: &mut MssqlPoolConnection) -> PoolFuture<'_, Result<(), String>> {
+    // SQL Server has no SQL-level equivalent to DISCARD ALL; sp_reset_connection
+    // is a TDS pool handshake and cannot be executed directly.
+    Box::pin(async { Ok(()) })
+}
+
+fn reset_oracle(_session: &mut OraclePoolConnection) -> PoolFuture<'_, Result<(), String>> {
+    // Oracle has no session-wide reset equivalent to DISCARD ALL. Keep the
+    // connection; transaction state is still released on COMMIT/ROLLBACK.
+    Box::pin(async { Ok(()) })
+}
+
+type MysqlPoolConnection = mysql::MysqlSession;
+type MssqlPoolConnection = mssql::MssqlSession;
+type OraclePoolConnection = oracle::OracleSession;
+
+enum EnginePool {
+    Mysql(GenericPool<MysqlPoolConnection>),
+    Mssql(GenericPool<MssqlPoolConnection>),
+    Oracle(GenericPool<OraclePoolConnection>),
+}
+
+impl EnginePool {
+    fn mysql(
+        profile: ConnectionProfile,
+        password: String,
+        first: Pooled<MysqlPoolConnection>,
+    ) -> Self {
+        Self::Mysql(GenericPool::new(
+            profile,
+            password,
+            open_mysql,
+            reset_mysql,
+            first,
+        ))
+    }
+
+    fn mssql(
+        profile: ConnectionProfile,
+        password: String,
+        first: Pooled<MssqlPoolConnection>,
+    ) -> Self {
+        Self::Mssql(GenericPool::new(
+            profile,
+            password,
+            open_mssql,
+            reset_mssql,
+            first,
+        ))
+    }
+
+    fn oracle(
+        profile: ConnectionProfile,
+        password: String,
+        first: Pooled<OraclePoolConnection>,
+    ) -> Self {
+        Self::Oracle(GenericPool::new(
+            profile,
+            password,
+            open_oracle,
+            reset_oracle,
+            first,
+        ))
+    }
+
+    async fn close(&self) {
+        match self {
+            Self::Mysql(pool) => pool.close().await,
+            Self::Mssql(pool) => pool.close().await,
+            Self::Oracle(pool) => pool.close().await,
+        }
+    }
+
+    fn transaction_open(&self) -> bool {
+        match self {
+            Self::Mysql(pool) => pool.transaction_open(),
+            Self::Mssql(pool) => pool.transaction_open(),
+            Self::Oracle(pool) => pool.transaction_open(),
+        }
+    }
+
+    async fn ping(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+    ) -> Result<(), String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    Box::pin(async move { mysql::ping(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    Box::pin(async move { mssql::ping(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    Box::pin(async move { oracle::ping(session).await })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn list_tables(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+    ) -> Result<Vec<TableSummary>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mysql::list_tables(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mssql::list_tables(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { oracle::list_tables(session).await })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn list_schema_objects(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+    ) -> Result<Vec<SchemaObject>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mysql::list_schema_objects(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mssql::list_schema_objects(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { oracle::list_schema_objects(session).await })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn list_columns(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+    ) -> Result<Vec<ColumnCatalogEntry>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mysql::list_columns(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mssql::list_columns(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { oracle::list_columns(session).await })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn list_foreign_keys(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        schema: String,
+        table: String,
+    ) -> Result<Vec<ForeignKeyInfo>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(
+                        async move { mysql::list_foreign_keys(session, &schema, &table).await },
+                    )
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(
+                        async move { mssql::list_foreign_keys(session, &schema, &table).await },
+                    )
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(
+                        async move { oracle::list_foreign_keys(session, &schema, &table).await },
+                    )
+                })
+                .await
+            }
+        }
+    }
+
+    async fn list_indexes(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        schema: String,
+        table: String,
+    ) -> Result<Vec<TableIndexInfo>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(async move { mysql::list_indexes(session, &schema, &table).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(async move { mssql::list_indexes(session, &schema, &table).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(async move { oracle::list_indexes(session, &schema, &table).await })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn list_database_metadata(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+    ) -> Result<Vec<MetadataGroup>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mysql::list_database_metadata(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mssql::list_database_metadata(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { oracle::list_database_metadata(session).await })
+                })
+                .await
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn load_page(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+        schema: String,
+        table: String,
+        offset: u32,
+        limit: u32,
+        filters: Vec<TableFilter>,
+        sort: Option<TableSort>,
+        count_total: bool,
+    ) -> Result<TablePage, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    let filters = filters.clone();
+                    let sort = sort.clone();
+                    Box::pin(async move {
+                        mysql::load_page(
+                            session,
+                            &schema,
+                            &table,
+                            offset,
+                            limit,
+                            &filters,
+                            sort.as_ref(),
+                            count_total,
+                        )
+                        .await
+                    })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    let filters = filters.clone();
+                    let sort = sort.clone();
+                    Box::pin(async move {
+                        mssql::load_page(
+                            session,
+                            &schema,
+                            &table,
+                            offset,
+                            limit,
+                            &filters,
+                            sort.as_ref(),
+                            count_total,
+                        )
+                        .await
+                    })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    let filters = filters.clone();
+                    let sort = sort.clone();
+                    Box::pin(async move {
+                        oracle::load_page(
+                            session,
+                            &schema,
+                            &table,
+                            offset,
+                            limit,
+                            &filters,
+                            sort.as_ref(),
+                            count_total,
+                        )
+                        .await
+                    })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn apply_changes(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+        schema: String,
+        table: String,
+        changes: Vec<GridChange>,
+    ) -> Result<ApplySummary, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(async move {
+                        mysql::apply_changes(session, &schema, &table, changes).await
+                    })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(async move {
+                        mssql::apply_changes(session, &schema, &table, changes).await
+                    })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, operation_id, None, |session, _| {
+                    let schema = schema.clone();
+                    let table = table.clone();
+                    Box::pin(async move {
+                        oracle::apply_changes(session, &schema, &table, changes).await
+                    })
+                })
+                .await
+            }
+        }
+    }
+
+    async fn run_sql(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+        sql: String,
+        transaction_before: bool,
+        transaction_after: bool,
+    ) -> Result<QueryOutput, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(
+                    operations,
+                    operation_id,
+                    Some((transaction_before, transaction_after)),
+                    |session, _| {
+                        let sql = sql.clone();
+                        Box::pin(async move { mysql::run_sql(session, &sql).await })
+                    },
+                )
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(
+                    operations,
+                    operation_id,
+                    Some((transaction_before, transaction_after)),
+                    |session, _| {
+                        let sql = sql.clone();
+                        Box::pin(async move { mssql::run_sql(session, &sql).await })
+                    },
+                )
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(
+                    operations,
+                    operation_id,
+                    Some((transaction_before, transaction_after)),
+                    |session, _| {
+                        let sql = sql.clone();
+                        Box::pin(async move { oracle::run_sql(session, &sql).await })
+                    },
+                )
+                .await
+            }
+        }
     }
 }
 
@@ -331,9 +1018,6 @@ async fn open_postgres_connection(
 
 enum DbSession {
     Sqlite(SqliteSession),
-    Mysql(mysql::MysqlSession),
-    Mssql(mssql::MssqlSession),
-    Oracle(oracle::OracleSession),
 }
 
 struct QueryGuard<'a> {
@@ -416,10 +1100,16 @@ pub async fn connect(
                 opts,
                 connection_id: session.connection_id,
             };
-            manager.sessions.lock().await.insert(
-                session_id,
-                SessionEntry::new(DbSession::Mysql(session), cancel, None),
+            let pool = EnginePool::mysql(
+                profile.clone(),
+                password.to_string(),
+                Pooled { session, cancel },
             );
+            manager
+                .sessions
+                .lock()
+                .await
+                .insert(session_id, SessionEntry::new_pool(pool));
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
@@ -434,10 +1124,16 @@ pub async fn connect(
                 config,
                 spid: session.spid,
             };
-            manager.sessions.lock().await.insert(
-                session_id,
-                SessionEntry::new(DbSession::Mssql(session), cancel, None),
+            let pool = EnginePool::mssql(
+                profile.clone(),
+                password.to_string(),
+                Pooled { session, cancel },
             );
+            manager
+                .sessions
+                .lock()
+                .await
+                .insert(session_id, SessionEntry::new_pool(pool));
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
@@ -448,10 +1144,19 @@ pub async fn connect(
         Engine::Oracle => {
             let (session, server_version, current_user) =
                 oracle::connect(&profile, password).await?;
-            manager.sessions.lock().await.insert(
-                session_id,
-                SessionEntry::new(DbSession::Oracle(session), CancelState::Oracle, None),
+            let pool = EnginePool::oracle(
+                profile.clone(),
+                password.to_string(),
+                Pooled {
+                    session,
+                    cancel: CancelState::Oracle,
+                },
             );
+            manager
+                .sessions
+                .lock()
+                .await
+                .insert(session_id, SessionEntry::new_pool(pool));
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
@@ -554,6 +1259,20 @@ pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<()
         return Ok(());
     }
 
+    if let Some(pool) = &entry.engine_pool {
+        pool.close().await;
+        {
+            let mut ops = entry
+                .operations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ops.active.clear();
+            ops.cancelled.clear();
+        }
+        manager.sessions.lock().await.remove(&session_id);
+        return Ok(());
+    }
+
     let connection_task = entry
         .connection_task
         .lock()
@@ -601,6 +1320,12 @@ pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<()
 pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), String> {
     let entry = get_session(manager, session_id).await?;
     if let Some(pool) = &entry.postgres {
+        if let Some(pool) = &entry.engine_pool {
+            let ping = pool.ping(&entry.operations, Uuid::new_v4());
+            return tokio::time::timeout(Duration::from_secs(2), ping)
+                .await
+                .map_err(|_| "Database ping timed out.".to_string())?;
+        }
         let ping = async {
             let connection = pool.acquire().await?;
             let result = connection
@@ -625,9 +1350,6 @@ pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), Stri
             .ok_or_else(|| "Session is no longer connected.".to_string())?;
         match session {
             DbSession::Sqlite(sqlite_session) => sqlite::ping(sqlite_session).await,
-            DbSession::Mysql(mysql_session) => mysql::ping(mysql_session).await,
-            DbSession::Mssql(mssql_session) => mssql::ping(mssql_session).await,
-            DbSession::Oracle(oracle_session) => oracle::ping(oracle_session).await,
         }
     };
     tokio::time::timeout(Duration::from_secs(2), ping)
@@ -705,15 +1427,15 @@ pub async fn list_tables(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool.list_tables(&entry.operations).await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_tables(sqlite_session).await,
-        DbSession::Mysql(mysql_session) => mysql::list_tables(mysql_session).await,
-        DbSession::Mssql(mssql_session) => mssql::list_tables(mssql_session).await,
-        DbSession::Oracle(oracle_session) => oracle::list_tables(oracle_session).await,
     }
 }
 
@@ -729,15 +1451,15 @@ pub async fn list_schema_objects(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool.list_schema_objects(&entry.operations).await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_schema_objects(sqlite_session).await,
-        DbSession::Mysql(mysql_session) => mysql::list_schema_objects(mysql_session).await,
-        DbSession::Mssql(mssql_session) => mssql::list_schema_objects(mssql_session).await,
-        DbSession::Oracle(oracle_session) => oracle::list_schema_objects(oracle_session).await,
     }
 }
 
@@ -753,15 +1475,15 @@ pub async fn list_column_catalog(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool.list_columns(&entry.operations).await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_columns(sqlite_session).await,
-        DbSession::Mysql(mysql_session) => mysql::list_columns(mysql_session).await,
-        DbSession::Mssql(mssql_session) => mssql::list_columns(mssql_session).await,
-        DbSession::Oracle(oracle_session) => oracle::list_columns(oracle_session).await,
     }
 }
 
@@ -783,6 +1505,11 @@ pub async fn list_foreign_keys(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool
+            .list_foreign_keys(&entry.operations, schema.to_string(), table.to_string())
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
@@ -790,15 +1517,6 @@ pub async fn list_foreign_keys(
     match session {
         DbSession::Sqlite(sqlite_session) => {
             sqlite::list_foreign_keys(sqlite_session, schema, table).await
-        }
-        DbSession::Mysql(mysql_session) => {
-            mysql::list_foreign_keys(mysql_session, schema, table).await
-        }
-        DbSession::Mssql(mssql_session) => {
-            mssql::list_foreign_keys(mssql_session, schema, table).await
-        }
-        DbSession::Oracle(oracle_session) => {
-            oracle::list_foreign_keys(oracle_session, schema, table).await
         }
     }
 }
@@ -819,6 +1537,11 @@ pub async fn list_indexes(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool
+            .list_indexes(&entry.operations, schema.to_string(), table.to_string())
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
@@ -826,11 +1549,6 @@ pub async fn list_indexes(
     match session {
         DbSession::Sqlite(sqlite_session) => {
             sqlite::list_indexes(sqlite_session, schema, table).await
-        }
-        DbSession::Mysql(mysql_session) => mysql::list_indexes(mysql_session, schema, table).await,
-        DbSession::Mssql(mssql_session) => mssql::list_indexes(mssql_session, schema, table).await,
-        DbSession::Oracle(oracle_session) => {
-            oracle::list_indexes(oracle_session, schema, table).await
         }
     }
 }
@@ -847,15 +1565,15 @@ pub async fn list_database_metadata(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool.list_database_metadata(&entry.operations).await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_database_metadata(sqlite_session).await,
-        DbSession::Mysql(mysql_session) => mysql::list_database_metadata(mysql_session).await,
-        DbSession::Mssql(mssql_session) => mssql::list_database_metadata(mssql_session).await,
-        DbSession::Oracle(oracle_session) => oracle::list_database_metadata(oracle_session).await,
     }
 }
 
@@ -896,6 +1614,21 @@ pub async fn load_table_page(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool
+            .load_page(
+                &entry.operations,
+                operation_id,
+                schema,
+                table,
+                offset,
+                limit,
+                filters,
+                sort,
+                count_total,
+            )
+            .await;
+    }
     let mut session_guard = entry.session.try_lock().map_err(|_| {
         "The session is busy with another statement. Wait for it to finish or cancel it."
             .to_string()
@@ -907,45 +1640,6 @@ pub async fn load_table_page(
         DbSession::Sqlite(sqlite_session) => {
             return sqlite::load_page(
                 sqlite_session,
-                &schema,
-                &table,
-                offset,
-                limit,
-                &filters,
-                sort.as_ref(),
-                count_total,
-            )
-            .await;
-        }
-        DbSession::Mysql(mysql_session) => {
-            return mysql::load_page(
-                mysql_session,
-                &schema,
-                &table,
-                offset,
-                limit,
-                &filters,
-                sort.as_ref(),
-                count_total,
-            )
-            .await;
-        }
-        DbSession::Mssql(mssql_session) => {
-            return mssql::load_page(
-                mssql_session,
-                &schema,
-                &table,
-                offset,
-                limit,
-                &filters,
-                sort.as_ref(),
-                count_total,
-            )
-            .await;
-        }
-        DbSession::Oracle(oracle_session) => {
-            return oracle::load_page(
-                oracle_session,
                 &schema,
                 &table,
                 offset,
@@ -1174,6 +1868,16 @@ pub async fn apply_grid_changes(
             })
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        if pool.transaction_open() {
+            return Err(
+                "Commit or roll back the SQL tab's transaction before applying grid edits.".into(),
+            );
+        }
+        return pool
+            .apply_changes(&entry.operations, operation_id, schema, table, changes)
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let cancel = entry
         .cancel
@@ -1188,15 +1892,6 @@ pub async fn apply_grid_changes(
     match session {
         DbSession::Sqlite(sqlite_session) => {
             return sqlite::apply_changes(sqlite_session, &schema, &table, changes).await;
-        }
-        DbSession::Mysql(mysql_session) => {
-            return mysql::apply_changes(mysql_session, &schema, &table, changes).await;
-        }
-        DbSession::Mssql(mssql_session) => {
-            return mssql::apply_changes(mssql_session, &schema, &table, changes).await;
-        }
-        DbSession::Oracle(oracle_session) => {
-            return oracle::apply_changes(oracle_session, &schema, &table, changes).await;
         }
     }
 }
@@ -1225,6 +1920,17 @@ pub async fn run_sql(
             )
             .await;
     }
+    if let Some(pool) = &entry.engine_pool {
+        return pool
+            .run_sql(
+                &entry.operations,
+                operation_id,
+                sql,
+                transaction_before,
+                transaction_after,
+            )
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let cancel = entry
         .cancel
@@ -1238,9 +1944,6 @@ pub async fn run_sql(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::run_sql(sqlite_session, &sql).await,
-        DbSession::Mysql(mysql_session) => mysql::run_sql(mysql_session, &sql).await,
-        DbSession::Mssql(mssql_session) => mssql::run_sql(mssql_session, &sql).await,
-        DbSession::Oracle(oracle_session) => oracle::run_sql(oracle_session, &sql).await,
     }
 }
 
@@ -1429,11 +2132,15 @@ pub fn is_connection_lost(error: &str) -> bool {
 mod tests {
     use super::{CancelState, OperationState, QueryGuard, should_pin, should_release_pinned};
     use crate::common::{TableMeta, quote_identifier};
-    use crate::models::{ColumnInfo, FilterKind, FilterOperator, TableFilter, TableSort};
+    use crate::models::{
+        ColumnInfo, ConnectionProfile, Engine, FilterKind, FilterOperator, SslMode, TableFilter,
+        TableSort,
+    };
     use crate::postgres::{
         build_delete, build_insert, build_table_page_query, build_update, cast_placeholder,
         page_column_expression, valid_type_name,
     };
+    use uuid::Uuid;
 
     #[test]
     fn query_guard_tracks_and_respects_pre_start_cancellation() {
@@ -2026,6 +2733,372 @@ mod tests {
             .await
             .expect("drop fixture tables");
         connection_task.abort();
+    }
+
+    fn pool_test_profile(
+        engine: Engine,
+        port: u16,
+        database: &str,
+        username: &str,
+    ) -> ConnectionProfile {
+        ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: format!("pool test {engine:?}"),
+            engine,
+            host: std::env::var("KOYO_TEST_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
+            port,
+            database: database.into(),
+            username: username.into(),
+            ssl_mode: SslMode::Disable,
+            sqlite_path: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pools_mysql_autocommit_queries_and_pins_transactions() {
+        use super::{SessionManager, connect, disconnect, run_sql};
+        use crate::models::Engine;
+        use std::time::Instant;
+
+        let port = std::env::var("KOYO_TEST_MYSQL_PORT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(53306);
+        let database = std::env::var("KOYO_TEST_MYSQL_DATABASE").unwrap_or_else(|_| "test".into());
+        let profile = pool_test_profile(Engine::Mysql, port, &database, "root");
+        let password = std::env::var("KOYO_TEST_MYSQL_PASSWORD").unwrap_or_else(|_| "test".into());
+        let manager = SessionManager::default();
+        let connection = connect(&manager, &profile, &password)
+            .await
+            .expect("connect mysql");
+        let session_id = connection.session_id;
+
+        let started = Instant::now();
+        let (first, second) = tokio::join!(
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "SELECT SLEEP(0.4)".into(),
+                false,
+                false,
+            ),
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "SELECT SLEEP(0.4)".into(),
+                false,
+                false,
+            )
+        );
+        first.expect("first pooled query");
+        second.expect("second pooled query");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(750),
+            "mysql autocommit queries should not serialize"
+        );
+
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "BEGIN".into(),
+            false,
+            true,
+        )
+        .await
+        .expect("begin");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "CREATE TEMPORARY TABLE pool_tx_test (id INT)".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("create temp table");
+        let rows = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SELECT COUNT(*) FROM pool_tx_test".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("read temp table");
+        assert_eq!(rows.result_sets[0].rows[0][0].as_deref(), Some("0"));
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "COMMIT".into(),
+            true,
+            false,
+        )
+        .await
+        .expect("commit");
+        assert!(
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "SELECT COUNT(*) FROM pool_tx_test".into(),
+                false,
+                false,
+            )
+            .await
+            .is_err(),
+            "mysql temp table should not survive pool reuse"
+        );
+        disconnect(&manager, session_id)
+            .await
+            .expect("disconnect mysql");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pools_mssql_autocommit_queries_and_pins_transactions() {
+        use super::{SessionManager, connect, disconnect, run_sql};
+        use crate::models::Engine;
+        use std::time::Instant;
+
+        let port = std::env::var("KOYO_TEST_MSSQL_PORT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(51433);
+        let profile = pool_test_profile(Engine::SqlServer, port, "master", "sa");
+        let password =
+            std::env::var("KOYO_TEST_MSSQL_PASSWORD").unwrap_or_else(|_| "Koyo!Passw0rd".into());
+        let manager = SessionManager::default();
+        let connection = connect(&manager, &profile, &password)
+            .await
+            .expect("connect mssql");
+        let session_id = connection.session_id;
+
+        let started = Instant::now();
+        let (first, second) = tokio::join!(
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "WAITFOR DELAY '00:00:00.400'".into(),
+                false,
+                false,
+            ),
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "WAITFOR DELAY '00:00:00.400'".into(),
+                false,
+                false,
+            )
+        );
+        first.expect("first pooled query");
+        second.expect("second pooled query");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(750),
+            "mssql autocommit queries should not serialize"
+        );
+
+        let _ = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "DROP TABLE dbo.pool_tx_test".into(),
+            false,
+            false,
+        )
+        .await;
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "CREATE TABLE dbo.pool_tx_test (id INT)".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("create table");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "BEGIN TRANSACTION".into(),
+            false,
+            true,
+        )
+        .await
+        .expect("begin");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "INSERT INTO dbo.pool_tx_test VALUES (1)".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("insert");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "ROLLBACK TRANSACTION".into(),
+            true,
+            false,
+        )
+        .await
+        .expect("rollback");
+        let rows = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SELECT COUNT(*) FROM dbo.pool_tx_test".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("read after rollback");
+        assert_eq!(rows.result_sets[0].rows[0][0].as_deref(), Some("0"));
+        let _ = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "DROP TABLE dbo.pool_tx_test".into(),
+            false,
+            false,
+        )
+        .await;
+        disconnect(&manager, session_id)
+            .await
+            .expect("disconnect mssql");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pools_oracle_autocommit_queries_and_pins_transactions() {
+        use super::{SessionManager, connect, disconnect, run_sql};
+        use crate::models::Engine;
+        use std::time::Instant;
+
+        let port = std::env::var("KOYO_TEST_ORACLE_PORT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(51521);
+        let service =
+            std::env::var("KOYO_TEST_ORACLE_SERVICE").unwrap_or_else(|_| "FREEPDB1".into());
+        let profile = pool_test_profile(Engine::Oracle, port, &service, "koyo");
+        let password = std::env::var("KOYO_TEST_ORACLE_PASSWORD").unwrap_or_else(|_| "test".into());
+        let manager = SessionManager::default();
+        let connection = connect(&manager, &profile, &password)
+            .await
+            .expect("connect oracle");
+        let session_id = connection.session_id;
+
+        let started = Instant::now();
+        let (first, second) = tokio::join!(
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "BEGIN DBMS_SESSION.SLEEP(0.4); END;".into(),
+                false,
+                false,
+            ),
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "BEGIN DBMS_SESSION.SLEEP(0.4); END;".into(),
+                false,
+                false,
+            )
+        );
+        first.expect("first pooled query");
+        second.expect("second pooled query");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(750),
+            "oracle autocommit queries should not serialize"
+        );
+
+        let _ = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "DROP TABLE pool_tx_test".into(),
+            false,
+            false,
+        )
+        .await;
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "CREATE TABLE pool_tx_test (id NUMBER)".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("create table");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "INSERT INTO pool_tx_test VALUES (1)".into(),
+            false,
+            true,
+        )
+        .await
+        .expect("insert");
+        let rows = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SELECT COUNT(*) FROM pool_tx_test".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("read transaction");
+        assert_eq!(rows.result_sets[0].rows[0][0].as_deref(), Some("1"));
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "ROLLBACK".into(),
+            true,
+            false,
+        )
+        .await
+        .expect("rollback");
+        let rows = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SELECT COUNT(*) FROM pool_tx_test".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("read after rollback");
+        assert_eq!(rows.result_sets[0].rows[0][0].as_deref(), Some("0"));
+        let _ = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "DROP TABLE pool_tx_test".into(),
+            false,
+            false,
+        )
+        .await;
+        disconnect(&manager, session_id)
+            .await
+            .expect("disconnect oracle");
     }
 
     #[tokio::test]

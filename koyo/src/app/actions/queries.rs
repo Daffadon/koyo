@@ -377,7 +377,7 @@ impl KoyoApp {
                 if let Some(error) = lost {
                     this.mark_connection_lost(session_id, &format!("Connection lost: {error}"), cx);
                 } else {
-                    if success || (engine == Engine::Postgres && transaction_after) {
+                    if success || transaction_after {
                         let open = this.session_transaction_open(session_id);
                         this.set_session_transaction(
                             session_id,
