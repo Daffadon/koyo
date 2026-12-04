@@ -258,6 +258,7 @@ impl KoyoApp {
             self.workspace.secondary_active = 0;
             self.workspace.split = None;
             self.workspace.focus = Pane::Primary;
+            self.focus_active_tab(window, cx);
             self.persist_state(cx);
             cx.notify();
             return;
@@ -279,10 +280,11 @@ impl KoyoApp {
             {
                 self.load_tables(id, cx);
             }
+            self.workspace.focus = Pane::Secondary;
         } else {
             self.workspace.split = Some(axis);
         }
-        self.workspace.focus = Pane::Primary;
+        self.focus_active_tab(window, cx);
         self.persist_state(cx);
         cx.notify();
     }
