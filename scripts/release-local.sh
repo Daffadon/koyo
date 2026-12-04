@@ -70,8 +70,8 @@ for target in ${TARGETS//,/ }; do
       cp koyo/assets/koyo.png "$stage/koyo.png"
       cp packaging/linux/koyo.desktop packaging/linux/install.sh "$stage/"
       chmod +x "$stage/koyo" "$stage/install.sh"
-      tar -czf "$OUT_DIR/koyo-linux-x64.tar.gz" -C "$stage" \
-        koyo koyo.desktop koyo.png install.sh
+      tar -cf - -C "$stage" koyo koyo.desktop koyo.png install.sh \
+        | gzip -9 > "$OUT_DIR/koyo-linux-x64.tar.gz"
       rm -rf "$stage"
       ;;
     macos)
@@ -107,7 +107,7 @@ for target in ${TARGETS//,/ }; do
 </plist>
 PLIST
       chmod +x "$app/Contents/MacOS/koyo"
-      tar -czf "$OUT_DIR/koyo-macos-arm64.tar.gz" -C "$OUT_DIR" Koyo.app
+      tar -cf - -C "$OUT_DIR" Koyo.app | gzip -9 > "$OUT_DIR/koyo-macos-arm64.tar.gz"
       dmg_stage=$(mktemp -d)
       cp -R "$app" "$dmg_stage/Koyo.app"
       ln -s /Applications "$dmg_stage/Applications"
