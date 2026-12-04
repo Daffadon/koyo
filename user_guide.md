@@ -1,29 +1,67 @@
-# Koyo user guide
+# Koyo Handbook
 
-Koyo is a native desktop client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, and Oracle.
+**A practical guide to the native database client**
 
-This guide covers the daily workflow: connecting, querying, browsing tables, editing rows, exporting data, and configuring Koyo.
+Edition 1 · December 2026 · For Koyo 0.3
 
-- [Install and launch](#install-and-launch)
-- [Connect to a database](#connect-to-a-database)
-- [Workspace basics](#workspace-basics)
-- [Run SQL](#run-sql)
-- [Query parameters](#query-parameters)
-- [Read results](#read-results)
-- [Browse tables](#browse-tables)
-- [Filter and sort](#filter-and-sort)
-- [Edit table rows](#edit-table-rows)
-- [Export data](#export-data)
-- [Query history](#query-history)
-- [Tabs, panes, and quick open](#tabs-panes-and-quick-open)
-- [Settings](#settings)
-- [AI assistant](#ai-assistant)
-- [Keyboard shortcuts](#keyboard-shortcuts)
-- [Privacy and security](#privacy-and-security)
-- [Limits and troubleshooting](#limits-and-troubleshooting)
-- [Glossary](#glossary)
+---
 
-## Install and launch
+## Contents
+
+### Part I — Getting Started
+
+1. [Installation](#chapter-1-installation)
+2. [Connections](#chapter-2-connections)
+3. [The Workspace](#chapter-3-the-workspace)
+
+### Part II — Queries
+
+4. [Writing and Running SQL](#chapter-4-writing-and-running-sql)
+5. [Query Parameters](#chapter-5-query-parameters)
+6. [Results](#chapter-6-results)
+
+### Part III — Data
+
+7. [Tables](#chapter-7-tables)
+8. [Filtering and Sorting](#chapter-8-filtering-and-sorting)
+9. [Editing Rows](#chapter-9-editing-rows)
+10. [Exporting Data](#chapter-10-exporting-data)
+
+### Part IV — Navigation and Configuration
+
+11. [Query History](#chapter-11-query-history)
+12. [Tabs, Panes, and Quick Open](#chapter-12-tabs-panes-and-quick-open)
+13. [Settings](#chapter-13-settings)
+14. [AI Assistant](#chapter-14-ai-assistant)
+
+### Part V — Reference
+
+15. [Keyboard Shortcuts](#chapter-15-keyboard-shortcuts)
+16. [Privacy and Security](#chapter-16-privacy-and-security)
+17. [Limits and Troubleshooting](#chapter-17-limits-and-troubleshooting)
+18. [Appendix: Glossary](#appendix-glossary)
+19. [Colophon](#colophon)
+
+---
+
+## Preface
+
+Koyo is a desktop client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, and Oracle. It is built for people who spend their day in SQL: open a connection, inspect its schema, run statements, edit rows deliberately, and move on.
+
+This handbook follows the work rather than the source tree. Part I gets Koyo installed and connected. Part II covers queries and their results. Part III covers tables, filters, edits, and exports. Part IV covers navigation and configuration. Part V is reference material for shortcuts, security, limits, and troubleshooting.
+
+Two conventions appear throughout:
+
+- **`Ctrl/Cmd`** means `Ctrl` on Windows and Linux, and `Cmd` on macOS.
+- **Placeholders** such as `{{name}}` or `$1` are query inputs entered in Koyo, not values stored in the database.
+
+The guide describes Koyo 0.3. Exact labels may change as the interface evolves.
+
+---
+
+# Part I — Getting Started
+
+## Chapter 1. Installation
 
 Download the latest build from [Releases](https://github.com/Daffadon/koyo/releases).
 
@@ -35,14 +73,21 @@ Builds are unsigned. Windows SmartScreen and macOS Gatekeeper will warn. Verify 
 
 To build from source, see [README.md](README.md#build-from-source).
 
-## Connect to a database
+---
+
+## Chapter 2. Connections
+
+A connection profile is the saved address of one database. Profiles are grouped by engine and listed in the sidebar once they are live.
+
+### Making the first connection
 
 1. Click **Connect** in the sidebar, or the plus button in the tab bar.
 2. Choose an engine: PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, or Oracle.
 3. Enter a **Connection name**. This is the label used in the sidebar and tab titles.
 4. Fill in the connection fields.
+5. Click **Save and connect**.
 
-For server databases:
+For server databases, the form asks for:
 
 | Field | Meaning |
 | --- | --- |
@@ -50,12 +95,12 @@ For server databases:
 | Port | Server port. |
 | Database | Database name. Oracle calls this **Service name**. |
 | Username | Login name. |
-| Password | Login password. It is stored in the operating system credential store, not in the profile file. |
+| Password | Login password. Stored in the operating system credential store, not in the profile file. |
 | Disable TLS | Only for trusted local connections. Traffic will not be encrypted. |
 
 For SQLite, choose a database file with **Browse**, or type its path.
 
-Click **Save and connect**. The connection appears in the sidebar and a SQL tab opens.
+A successful connection opens a SQL tab. The connection appears in the sidebar, with its schema tree below it.
 
 ### Saved connections
 
@@ -78,7 +123,9 @@ While a transaction is open:
 - Commit or roll back before applying staged table edits.
 - Connection loss discards the open transaction.
 
-## Workspace basics
+---
+
+## Chapter 3. The Workspace
 
 The window has four working areas:
 
@@ -91,14 +138,23 @@ An empty workspace offers **New SQL tab**. You can also use **New tab** or the `
 
 Tabs are independent views, but tabs connected to the same profile share that live database connection and its transaction.
 
-## Run SQL
+---
+
+# Part II — Queries
+
+## Chapter 4. Writing and Running SQL
 
 Open or create a SQL tab, write a statement, and click **Run query** or press `Ctrl/Cmd + Enter`.
+
+When a statement is ready:
 
 - With text selected, only the selection runs.
 - With no selection, the whole editor runs.
 - **Format** formats the selection or the whole editor.
 - **Cancel** stops a running query where the engine supports it.
+
+The editor keeps the usual working conveniences:
+
 - `Ctrl/Cmd + /` toggles a line comment.
 - `Alt + Up/Down` moves the current line.
 - `Shift + Alt + Down` duplicates the current line.
@@ -110,7 +166,9 @@ SQLite accepts one statement per run. Other engines may accept multi-statement s
 
 Plain `DELETE` or `UPDATE` without a `WHERE` clause, and destructive DDL such as `TRUNCATE` or `DROP`, asks for confirmation first.
 
-## Query parameters
+---
+
+## Chapter 5. Query Parameters
 
 Koyo prompts for values before running a statement containing placeholders.
 
@@ -118,20 +176,22 @@ Supported placeholder styles:
 
 | Syntax | Example | Notes |
 | --- | --- | --- |
-| Named braces | `{{is_deleted}}` | One field per distinct name. |
+| Named braces | `{{status}}` | One field per distinct name. |
 | Named brackets | `[[sort_column]]` | Same as braces; useful visually for fragments. |
 | Positional | `$1`, `$2` | One field per position. |
 
-Example:
+A general example:
 
 ```sql
 SELECT *
-FROM maintenance.maintenances
-WHERE is_deleted = {{is_deleted}}
+FROM your_table
+WHERE status = {{status}}
   AND name = {{name}}
 ORDER BY [[sort_column]] DESC
 LIMIT [[limit]];
 ```
+
+Replace `your_table` with your relation. The placeholders are resolved before execution.
 
 Click **Run query**. Koyo opens a **Query parameters** dialog with one field per placeholder. Fill the values and click **Run**, or press `Enter`. `Esc` or **Cancel** closes the dialog without running.
 
@@ -160,7 +220,9 @@ Raw SQL bypasses escaping. Only use it with values you control.
 - Values are substituted before execution; `$1` is not sent as a native driver bind parameter.
 - Parameter values are not saved to disk.
 
-## Read results
+---
+
+## Chapter 6. Results
 
 Query results open below the editor.
 
@@ -174,7 +236,11 @@ Results are capped at 1,000 rows and a memory budget. A **Truncated** badge mean
 
 Multiple result sets appear as result tabs above the grid.
 
-## Browse tables
+---
+
+# Part III — Data
+
+## Chapter 7. Tables
 
 Open a table from the sidebar schema tree. Table tabs are titled with the connection and relation name.
 
@@ -194,18 +260,20 @@ The table toolbar provides:
 
 The filter bar shows the active condition count. Staged edits lock filtering until you apply or discard them.
 
-## Filter and sort
+---
+
+## Chapter 8. Filtering and Sorting
 
 The filter syntax is compact and server-side. Separate conditions with `AND`.
 
-Examples:
+General examples:
 
 ```text
-name contains 'Ada'
-age >= 30 AND active = true
+name contains 'value'
+quantity >= 100
 note is null
-deleted_at is not null
-email = 'person@example.com'
+archived_at is not null
+code = 'ABC-123'
 ```
 
 Supported forms:
@@ -218,14 +286,16 @@ Supported forms:
 Quote values containing spaces or `AND`:
 
 ```text
-name contains 'A AND B' AND age >= 30
+name contains 'A AND B' AND quantity >= 30
 ```
 
 Press `Enter` in the filter field or click **Apply**. **Clear** resets the filter.
 
 Click a sortable column header to sort ascending or descending. Only one sort column is active at a time. Primary-key columns break ties. Columns without a safe ordering operator stay unsortable.
 
-## Edit table rows
+---
+
+## Chapter 9. Editing Rows
 
 Table editing is available only when the relation has a primary key and the connection is live. Views, materialized views, and keyless tables are read-only.
 
@@ -252,7 +322,9 @@ A staged delete is marked in the grid. Use the same menu to restore it before ap
 
 If another user changed a row since it was loaded, the stale-row check fails and the batch rolls back. Refresh the table before retrying.
 
-## Export data
+---
+
+## Chapter 10. Exporting Data
 
 ### Query results
 
@@ -271,7 +343,11 @@ Choose the destination path and export. The file has one header row and respects
 
 Exports run in the background. Progress and failures appear as notifications when notifications are enabled.
 
-## Query history
+---
+
+# Part IV — Navigation and Configuration
+
+## Chapter 11. Query History
 
 The sidebar records successful and failed statements.
 
@@ -283,7 +359,9 @@ The sidebar records successful and failed statements.
 
 History is capped by Settings → Data → Query history. Lowering the limit trims older entries immediately.
 
-## Tabs, panes, and quick open
+---
+
+## Chapter 12. Tabs, Panes, and Quick Open
 
 - `Ctrl/Cmd + T` opens a new SQL tab.
 - `Ctrl/Cmd + W` closes the active tab.
@@ -296,7 +374,9 @@ History is capped by Settings → Data → Query history. Lowering the limit tri
 
 **Quick open** (`Ctrl/Cmd + P`) searches tables in the active connection's loaded catalog. Type to filter, use Up/Down to select, and press `Enter` to open the table.
 
-## Settings
+---
+
+## Chapter 13. Settings
 
 Open Settings with the gear button in the title bar.
 
@@ -326,7 +406,9 @@ Lists live connections without a visible tab. **Disconnect unused** closes them.
 
 Shows the version, executable checksum, log path, and config path.
 
-## AI assistant
+---
+
+## Chapter 14. AI Assistant
 
 The AI panel is optional and needs an OpenAI-compatible provider before it can answer.
 
@@ -348,7 +430,11 @@ Minimal configuration:
 
 Each request carries schema context only: engine, database, tables, columns, and keys. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read data. Generated SQL must still be run through the normal editor and confirmation flow.
 
-## Keyboard shortcuts
+---
+
+# Part V — Reference
+
+## Chapter 15. Keyboard Shortcuts
 
 `Ctrl/Cmd` means `Ctrl` on Windows and Linux, and `Cmd` on macOS.
 
@@ -375,7 +461,9 @@ Each request carries schema context only: engine, database, tables, columns, and
 
 All bindings can be changed in Settings → Shortcuts.
 
-## Privacy and security
+---
+
+## Chapter 16. Privacy and Security
 
 - Passwords are stored in Windows Credential Manager, macOS Keychain, or Linux Secret Service.
 - Profiles and workspace state are encrypted at rest with XChaCha20-Poly1305.
@@ -384,7 +472,9 @@ All bindings can be changed in Settings → Shortcuts.
 - The AI provider receives schema metadata only.
 - The AI provider URL must use HTTPS except for loopback addresses.
 
-## Limits and troubleshooting
+---
+
+## Chapter 17. Limits and Troubleshooting
 
 ### Common limits
 
@@ -433,6 +523,16 @@ Increase Settings → Data → Query timeout, or cancel and optimize the stateme
 
 Settings → About shows the exact log and config paths. Logs rotate at 5 MB. Copy the log path and attach the relevant section to a bug report.
 
-## Glossary
+---
+
+## Appendix: Glossary
 
 See [docs/glossary.md](docs/glossary.md) for connection, staged-change, session, filter, and workspace terms.
+
+---
+
+## Colophon
+
+Koyo is built in Rust with GPUI. This handbook describes Koyo 0.3 and was written for the first edition in December 2026.
+
+For architecture decisions, see [docs/adr](docs/adr). For build and release instructions, see [README.md](README.md).
