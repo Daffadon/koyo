@@ -63,13 +63,35 @@ The guide describes Koyo 0.3. Exact labels may change as the interface evolves.
 
 ## Chapter 1. Installation
 
+### Linux x64
+
+Run the installer:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/Daffadon/koyo/main/install.sh | sh
+```
+
+It downloads the latest release, verifies `SHA256SUMS`, and installs the binary, desktop entry, and icon under `~/.local`. If `~/.local/bin` is not on your `PATH`, add it or run `~/.local/bin/koyo` directly.
+
+### Windows x64
+
+Run the installer in Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Daffadon/koyo/main/install.ps1 | iex"
+```
+
+It verifies the release checksum and installs per-user under `%LOCALAPPDATA%\Programs\Koyo`. No administrator rights are needed.
+
+### Manual installation
+
 Download the latest build from [Releases](https://github.com/Daffadon/koyo/releases).
 
 - **Windows**: run `koyo-windows-x64-setup.exe`, or unzip the portable build.
 - **macOS (Apple Silicon)**: open the `.dmg` and drag Koyo to Applications.
-- **Linux x64**: extract `koyo-linux-x64.tar.gz`, then run `./install.sh`. It installs under `~/.local`.
+- **Linux x64**: extract `koyo-linux-x64.tar.gz`, then run `./install.sh`.
 
-Builds are unsigned. Windows SmartScreen and macOS Gatekeeper will warn. Verify downloads against `SHA256SUMS`.
+Builds are unsigned. Windows SmartScreen and macOS Gatekeeper will warn. Verify manual downloads against `SHA256SUMS`.
 
 To build from source, see [README.md](README.md#build-from-source).
 

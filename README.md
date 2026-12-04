@@ -64,14 +64,34 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 
 ## Install
 
+### Linux x64
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/Daffadon/koyo/main/install.sh | sh
+```
+
+Installs the binary, desktop entry, and icon under `~/.local`. The installer verifies the release checksum before installing.
+
+Koyo needs the `libxkbcommon`, Wayland or X11, and fontconfig runtime libraries.
+
+### Windows x64
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Daffadon/koyo/main/install.ps1 | iex"
+```
+
+Installs per-user under `%LOCALAPPDATA%\Programs\Koyo`; no administrator rights are needed. Windows PowerShell 5.1 is enough.
+
+### Other downloads
+
 Download the latest build from [Releases](https://github.com/Daffadon/koyo/releases).
 
 - **Windows**: run `koyo-windows-x64-setup.exe`, or unzip the portable build.
 - **macOS (Apple Silicon)**: open `koyo-macos-arm64.dmg` and drag Koyo to Applications.
-- **Linux x64**: extract `koyo-linux-x64.tar.gz`, then run `./install.sh`. It installs the binary, desktop entry, and icon under `~/.local`. The app needs the `libxkbcommon`, Wayland or X11, and fontconfig runtime libraries.
+- **Linux x64**: extract `koyo-linux-x64.tar.gz`, then run `./install.sh`.
 
 > [!WARNING]
-> Builds are unsigned. Windows SmartScreen and macOS Gatekeeper will warn. Verify downloads against `SHA256SUMS`.
+> Builds are unsigned. Windows SmartScreen and macOS Gatekeeper will warn. The install scripts verify downloads against `SHA256SUMS`.
 
 ## Build from source
 
@@ -104,7 +124,7 @@ GitHub Actions is intentionally manual-dispatch only. Build the same archives yo
 scripts/release-local.sh
 ```
 
-This produces `dist/koyo-linux-x64.tar.gz`, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `--skip-tests` to skip the test run, or `OUT_DIR=out scripts/release-local.sh` to change the output directory.
+This produces `dist/koyo-linux-x64.tar.gz`, `dist/install.sh`, `dist/install.ps1`, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `--skip-tests` to skip the test run, or `OUT_DIR=out scripts/release-local.sh` to change the output directory.
 
 **Windows:**
 
@@ -114,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File scripts/release-local.ps1
 
 Windows PowerShell is built into Windows; PowerShell 7 (`pwsh`) is not required.
 
-This produces `dist/koyo-windows-x64.zip`, the installer `dist/koyo-windows-x64-setup.exe` when NSIS is installed, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `-SkipTests` or `-SkipInstaller` to skip those steps.
+This produces `dist/koyo-windows-x64.zip`, the installer `dist/koyo-windows-x64-setup.exe` when NSIS is installed, `dist/install.sh`, `dist/install.ps1`, `dist/SHA256SUMS`, and `dist/release-notes.md`. Pass `-SkipTests` or `-SkipInstaller` to skip those steps.
 
 **macOS:**
 

@@ -54,6 +54,9 @@ if (-not $SkipInstaller) {
     }
 }
 
+Copy-Item -LiteralPath "install.sh" -Destination $out -Force
+Copy-Item -LiteralPath "install.ps1" -Destination $out -Force
+
 Write-Host "==> Checksums"
 $assets = Get-ChildItem -LiteralPath $out -File |
     Where-Object { $_.Name -notin @("SHA256SUMS", "release-notes.md") } |
@@ -84,7 +87,8 @@ $body = @(
     "",
     "## Installation",
     "",
-    "Verify downloads against SHA256SUMS. These builds are unsigned; SmartScreen may warn."
+    "Install with curl or PowerShell from README.md, or verify downloads against SHA256SUMS.",
+    "These builds are unsigned; SmartScreen may warn."
 ) -join "`n"
 [IO.File]::WriteAllText((Join-Path $out "release-notes.md"), $body + "`n")
 

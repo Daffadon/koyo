@@ -122,6 +122,8 @@ PLIST
   esac
 done
 
+cp install.sh install.ps1 "$OUT_DIR/"
+
 echo "==> Checksums"
 (
   cd "$OUT_DIR"
@@ -146,7 +148,8 @@ PREVIOUS=$(git describe --tags --abbrev=0 "v$VERSION^" 2>/dev/null || true)
   echo
   echo "## Installation"
   echo
-  echo "Verify downloads against SHA256SUMS. Windows builds are unsigned; SmartScreen may warn."
+  echo "Install with curl or PowerShell from README.md, or verify downloads against SHA256SUMS."
+  echo "Windows builds are unsigned; SmartScreen may warn."
 } > "$OUT_DIR/release-notes.md"
 
 echo
