@@ -14,13 +14,16 @@ use crate::{
 use futures_util::TryStreamExt;
 use rustls_tokio_postgres::{MakeRustlsConnect, config_platform_verifier};
 use std::collections::{HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{CancelToken, Client, SimpleQueryMessage, config::SslMode};
 use uuid::Uuid;
 
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const POSTGRES_POOL_MAX: usize = 8;
+const POSTGRES_IDLE_MAX: usize = 4;
 
 #[derive(Default)]
 pub struct SessionManager {
@@ -29,15 +32,42 @@ pub struct SessionManager {
 
 #[derive(Default)]
 struct OperationState {
-    active: Option<Uuid>,
+    active: HashMap<Uuid, CancelState>,
     cancelled: HashSet<Uuid>,
 }
 
 struct SessionEntry {
     session: Mutex<Option<DbSession>>,
     cancel: Mutex<Option<CancelState>>,
+    postgres: Option<PostgresPool>,
     operations: std::sync::Mutex<OperationState>,
     connection_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+type PostgresFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+
+struct PostgresConnection {
+    client: Client,
+    cancel: CancelState,
+    connection_task: tokio::task::JoinHandle<()>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for PostgresConnection {
+    fn drop(&mut self) {
+        self.connection_task.abort();
+    }
+}
+
+struct PostgresPool {
+    config: tokio_postgres::Config,
+    ssl_mode: crate::models::SslMode,
+    idle: Mutex<Vec<PostgresConnection>>,
+    transaction: Mutex<Option<PostgresConnection>>,
+    /// Serializes transaction-control statements so two BEGINs cannot race for
+    /// the single pinned connection.
+    transaction_gate: Mutex<()>,
+    permits: Arc<Semaphore>,
 }
 
 impl SessionEntry {
@@ -49,9 +79,48 @@ impl SessionEntry {
         Arc::new(Self {
             session: Mutex::new(Some(session)),
             cancel: Mutex::new(Some(cancel)),
+            postgres: None,
             operations: std::sync::Mutex::new(OperationState::default()),
             connection_task: std::sync::Mutex::new(connection_task),
         })
+    }
+
+    fn new_postgres(pool: PostgresPool) -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(None),
+            cancel: Mutex::new(None),
+            postgres: Some(pool),
+            operations: std::sync::Mutex::new(OperationState::default()),
+            connection_task: std::sync::Mutex::new(None),
+        })
+    }
+
+    fn postgres_transaction_open(&self) -> bool {
+        let Some(pool) = &self.postgres else {
+            return false;
+        };
+        match pool.transaction.try_lock() {
+            Ok(transaction) => transaction.is_some(),
+            // A transaction operation holds the lock; treat it as open.
+            Err(_) => true,
+        }
+    }
+
+    async fn postgres_run<T, F>(
+        &self,
+        operation_id: Uuid,
+        transaction: Option<(bool, bool)>,
+        f: F,
+    ) -> Result<T, String>
+    where
+        F: for<'a> FnOnce(&'a mut Client, CancelState) -> PostgresFuture<'a, T>,
+    {
+        let pool = self
+            .postgres
+            .as_ref()
+            .ok_or_else(|| "Session is no longer connected.".to_string())?;
+        pool.run(&self.operations, operation_id, transaction, f)
+            .await
     }
 }
 
@@ -75,8 +144,192 @@ enum CancelState {
     Oracle,
 }
 
+fn should_pin(transaction: Option<(bool, bool)>, failed: bool, closed: bool) -> bool {
+    if closed {
+        return false;
+    }
+    match transaction {
+        Some((_, true)) => true,
+        Some((true, false)) if failed => true,
+        _ => false,
+    }
+}
+
+fn should_release_pinned(transaction: Option<(bool, bool)>, succeeded: bool, closed: bool) -> bool {
+    closed || (succeeded && transaction.is_some_and(|(before, after)| before && !after))
+}
+
+impl PostgresPool {
+    async fn acquire(&self) -> Result<PostgresConnection, String> {
+        loop {
+            let idle = self.idle.lock().await.pop();
+            let Some(connection) = idle else {
+                break;
+            };
+            if !connection.client.is_closed() {
+                return Ok(connection);
+            }
+        }
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "PostgreSQL pool was closed.".to_string())?;
+        let (client, connection_task) =
+            open_postgres_connection(&self.config, self.ssl_mode).await?;
+        let cancel = CancelState::Postgres {
+            token: client.cancel_token(),
+            ssl_mode: self.ssl_mode,
+        };
+        Ok(PostgresConnection {
+            client,
+            cancel,
+            connection_task,
+            _permit: permit,
+        })
+    }
+
+    async fn release(&self, connection: PostgresConnection) {
+        let mut idle = self.idle.lock().await;
+        if idle.len() < POSTGRES_IDLE_MAX {
+            idle.push(connection);
+        }
+    }
+
+    /// Return a connection used by SQL to the pool after clearing session
+    /// state. Without this, `SET`, temp tables, or prepared statements could
+    /// leak into an unrelated query that borrows the same connection.
+    async fn release_after_sql(&self, connection: PostgresConnection) {
+        if connection.client.is_closed() {
+            return;
+        }
+        let cleaned = tokio::time::timeout(
+            DISCONNECT_TIMEOUT,
+            connection.client.batch_execute("DISCARD ALL"),
+        )
+        .await
+        .is_ok_and(|result| result.is_ok());
+        if cleaned {
+            self.release(connection).await;
+        }
+    }
+
+    async fn close(&self) {
+        if let Ok(mut transaction) =
+            tokio::time::timeout(DISCONNECT_TIMEOUT, self.transaction.lock()).await
+        {
+            transaction.take();
+        }
+        if let Ok(mut idle) = tokio::time::timeout(DISCONNECT_TIMEOUT, self.idle.lock()).await {
+            idle.clear();
+        }
+    }
+
+    /// Run one operation. A pinned transaction connection serializes every
+    /// operation on this logical session; otherwise the connection comes from
+    /// the autocommit pool. `transaction` is `(before, after)` for SQL that can
+    /// move the transaction boundary.
+    async fn run<T, F>(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+        transaction: Option<(bool, bool)>,
+        f: F,
+    ) -> Result<T, String>
+    where
+        F: for<'a> FnOnce(&'a mut Client, CancelState) -> PostgresFuture<'a, T>,
+    {
+        let _gate = match transaction {
+            Some((before, after)) if before || after => Some(self.transaction_gate.lock().await),
+            _ => None,
+        };
+
+        let mut pinned = self.transaction.lock().await;
+        if let Some(connection) = pinned.as_mut() {
+            let guard = QueryGuard::try_begin(operations, operation_id, connection.cancel.clone())?;
+            let result = f(&mut connection.client, connection.cancel.clone()).await;
+            let closed = connection.client.is_closed();
+            drop(guard);
+            let released = if should_release_pinned(transaction, result.is_ok(), closed) {
+                pinned.take()
+            } else {
+                None
+            };
+            drop(pinned);
+            if let Some(connection) = released {
+                if transaction.is_some() {
+                    self.release_after_sql(connection).await;
+                } else {
+                    self.release(connection).await;
+                }
+            }
+            return result;
+        }
+        drop(pinned);
+
+        let mut connection = self.acquire().await?;
+        let guard = QueryGuard::try_begin(operations, operation_id, connection.cancel.clone())?;
+        let result = f(&mut connection.client, connection.cancel.clone()).await;
+        let closed = connection.client.is_closed();
+        drop(guard);
+
+        let pin = should_pin(transaction, result.is_err(), closed);
+        if pin {
+            let mut pinned = self.transaction.lock().await;
+            if pinned.is_some() {
+                drop(connection);
+                return Err(
+                    "Another transaction was opened on this session at the same time. Wait for it to finish, then retry."
+                        .to_string(),
+                );
+            }
+            *pinned = Some(connection);
+        } else if transaction.is_some() {
+            self.release_after_sql(connection).await;
+        } else {
+            self.release(connection).await;
+        }
+        result
+    }
+}
+
+async fn open_postgres_connection(
+    config: &tokio_postgres::Config,
+    ssl_mode: crate::models::SslMode,
+) -> Result<(Client, tokio::task::JoinHandle<()>), String> {
+    match ssl_mode {
+        crate::models::SslMode::VerifyFull => {
+            let tls = config_platform_verifier().map_err(|error| {
+                format!("Could not initialize system TLS verification: {error}")
+            })?;
+            let (client, connection) = config
+                .connect(MakeRustlsConnect::new(tls))
+                .await
+                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
+            let task = tokio::spawn(async move {
+                if let Err(error) = connection.await {
+                    log::warn!("PostgreSQL connection closed: {error}");
+                }
+            });
+            Ok((client, task))
+        }
+        crate::models::SslMode::Disable => {
+            let (client, connection) = config
+                .connect(tokio_postgres::NoTls)
+                .await
+                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
+            let task = tokio::spawn(async move {
+                if let Err(error) = connection.await {
+                    log::warn!("PostgreSQL connection closed: {error}");
+                }
+            });
+            Ok((client, task))
+        }
+    }
+}
+
 enum DbSession {
-    Postgres(Client),
     Sqlite(SqliteSession),
     Mysql(mysql::MysqlSession),
     Mssql(mssql::MssqlSession),
@@ -92,6 +345,7 @@ impl<'a> QueryGuard<'a> {
     fn try_begin(
         operations: &'a std::sync::Mutex<OperationState>,
         operation_id: Uuid,
+        cancel: CancelState,
     ) -> Result<Self, String> {
         let mut state = operations
             .lock()
@@ -99,7 +353,7 @@ impl<'a> QueryGuard<'a> {
         if state.cancelled.remove(&operation_id) {
             return Err("Operation was cancelled before it started.".into());
         }
-        state.active = Some(operation_id);
+        state.active.insert(operation_id, cancel);
         Ok(Self {
             operations,
             operation_id,
@@ -113,9 +367,7 @@ impl Drop for QueryGuard<'_> {
             .operations
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.active == Some(self.operation_id) {
-            state.active = None;
-        }
+        state.active.remove(&self.operation_id);
     }
 }
 
@@ -223,35 +475,7 @@ pub async fn connect(
         crate::models::SslMode::Disable => SslMode::Disable,
     });
 
-    let (client, connection_task) = match profile.ssl_mode {
-        crate::models::SslMode::VerifyFull => {
-            let tls = config_platform_verifier().map_err(|error| {
-                format!("Could not initialize system TLS verification: {error}")
-            })?;
-            let (client, connection) = config
-                .connect(MakeRustlsConnect::new(tls))
-                .await
-                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
-            let task = tokio::spawn(async move {
-                if let Err(error) = connection.await {
-                    log::warn!("PostgreSQL connection closed: {error}");
-                }
-            });
-            (client, Some(task))
-        }
-        crate::models::SslMode::Disable => {
-            let (client, connection) = config
-                .connect(tokio_postgres::NoTls)
-                .await
-                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
-            let task = tokio::spawn(async move {
-                if let Err(error) = connection.await {
-                    log::warn!("PostgreSQL connection closed: {error}");
-                }
-            });
-            (client, Some(task))
-        }
-    };
+    let (client, connection_task) = open_postgres_connection(&config, profile.ssl_mode).await?;
 
     let row = client
         .query_one(
@@ -267,14 +491,34 @@ pub async fn connect(
         .try_get(1)
         .map_err(|error| format!("Could not read PostgreSQL server version: {error}"))?;
 
+    let permits = Arc::new(Semaphore::new(POSTGRES_POOL_MAX));
+    let permit = permits
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "PostgreSQL pool was closed.".to_string())?;
     let cancel = CancelState::Postgres {
         token: client.cancel_token(),
         ssl_mode: profile.ssl_mode,
     };
-    manager.sessions.lock().await.insert(
-        session_id,
-        SessionEntry::new(DbSession::Postgres(client), cancel, connection_task),
-    );
+    let pool = PostgresPool {
+        config,
+        ssl_mode: profile.ssl_mode,
+        idle: Mutex::new(vec![PostgresConnection {
+            client,
+            cancel,
+            connection_task,
+            _permit: permit,
+        }]),
+        transaction: Mutex::new(None),
+        transaction_gate: Mutex::new(()),
+        permits,
+    };
+    manager
+        .sessions
+        .lock()
+        .await
+        .insert(session_id, SessionEntry::new_postgres(pool));
     Ok(ConnectionInfo {
         session_id,
         profile,
@@ -285,23 +529,38 @@ pub async fn connect(
 
 pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<(), String> {
     let entry = get_session(manager, session_id).await?;
+    let cancels = {
+        let ops = entry
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ops.active.values().cloned().collect::<Vec<_>>()
+    };
+    if let Some(cancel) = cancels.first() {
+        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, send_cancel(cancel)).await;
+    }
+
+    if let Some(pool) = &entry.postgres {
+        pool.close().await;
+        {
+            let mut ops = entry
+                .operations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ops.active.clear();
+            ops.cancelled.clear();
+        }
+        manager.sessions.lock().await.remove(&session_id);
+        return Ok(());
+    }
+
     let connection_task = entry
         .connection_task
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take();
-    let has_active = entry
-        .operations
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .active
-        .is_some();
-    if has_active && let Some(cancel) = entry.cancel.lock().await.clone() {
-        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, send_cancel(&cancel)).await;
-    }
     if let Some(task) = connection_task {
         task.abort();
-        log::info!("aborted PostgreSQL connection task for session {session_id}");
     }
     let mut session = match tokio::time::timeout(DISCONNECT_TIMEOUT, entry.session.lock()).await {
         Ok(session) => session,
@@ -316,7 +575,7 @@ pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<()
                     .operations
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                ops.active = None;
+                ops.active.clear();
                 ops.cancelled.clear();
             }
             manager.sessions.lock().await.remove(&session_id);
@@ -332,7 +591,7 @@ pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<()
             .operations
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ops.active = None;
+        ops.active.clear();
         ops.cancelled.clear();
     }
     manager.sessions.lock().await.remove(&session_id);
@@ -341,6 +600,22 @@ pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<()
 
 pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), String> {
     let entry = get_session(manager, session_id).await?;
+    if let Some(pool) = &entry.postgres {
+        let ping = async {
+            let connection = pool.acquire().await?;
+            let result = connection
+                .client
+                .simple_query("SELECT 1")
+                .await
+                .map(|_| ())
+                .map_err(|error| postgres::format_pg_error(&error));
+            pool.release(connection).await;
+            result
+        };
+        return tokio::time::timeout(Duration::from_secs(2), ping)
+            .await
+            .map_err(|_| "Database ping timed out.".to_string())?;
+    }
     let ping = async {
         let Ok(mut session_guard) = entry.session.try_lock() else {
             return Ok(());
@@ -349,11 +624,6 @@ pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), Stri
             .as_mut()
             .ok_or_else(|| "Session is no longer connected.".to_string())?;
         match session {
-            DbSession::Postgres(client) => client
-                .simple_query("SELECT 1")
-                .await
-                .map(|_| ())
-                .map_err(|error| postgres::format_pg_error(&error)),
             DbSession::Sqlite(sqlite_session) => sqlite::ping(sqlite_session).await,
             DbSession::Mysql(mysql_session) => mysql::ping(mysql_session).await,
             DbSession::Mssql(mssql_session) => mssql::ping(mssql_session).await,
@@ -371,25 +641,22 @@ pub async fn cancel_query(
     operation_id: Uuid,
 ) -> Result<bool, String> {
     let entry = get_session(manager, session_id).await?;
-    {
+    let cancel = {
         let mut ops = entry
             .operations
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if ops.active != Some(operation_id) {
-            if ops.cancelled.len() >= 64 {
-                ops.cancelled.clear();
+        match ops.active.get(&operation_id).cloned() {
+            Some(cancel) => cancel,
+            None => {
+                if ops.cancelled.len() >= 64 {
+                    ops.cancelled.clear();
+                }
+                ops.cancelled.insert(operation_id);
+                return Ok(false);
             }
-            ops.cancelled.insert(operation_id);
-            return Ok(false);
         }
-    }
-    let cancel = entry
-        .cancel
-        .lock()
-        .await
-        .clone()
-        .ok_or_else(|| "Session is no longer connected.".to_string())?;
+    };
     tokio::time::timeout(DISCONNECT_TIMEOUT, send_cancel(&cancel))
         .await
         .map_err(|_| "Cancellation timed out.".to_string())??;
@@ -431,18 +698,23 @@ pub async fn list_tables(
     session_id: Uuid,
 ) -> Result<Vec<TableSummary>, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                Box::pin(async move { postgres::list_tables_pg(client).await })
+            })
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
-    let client = match session {
-        DbSession::Postgres(client) => client,
-        DbSession::Sqlite(sqlite_session) => return sqlite::list_tables(sqlite_session).await,
-        DbSession::Mysql(mysql_session) => return mysql::list_tables(mysql_session).await,
-        DbSession::Mssql(mssql_session) => return mssql::list_tables(mssql_session).await,
-        DbSession::Oracle(oracle_session) => return oracle::list_tables(oracle_session).await,
-    };
-    postgres::list_tables_pg(client).await
+    match session {
+        DbSession::Sqlite(sqlite_session) => sqlite::list_tables(sqlite_session).await,
+        DbSession::Mysql(mysql_session) => mysql::list_tables(mysql_session).await,
+        DbSession::Mssql(mssql_session) => mssql::list_tables(mssql_session).await,
+        DbSession::Oracle(oracle_session) => oracle::list_tables(oracle_session).await,
+    }
 }
 
 pub async fn list_schema_objects(
@@ -450,12 +722,18 @@ pub async fn list_schema_objects(
     session_id: Uuid,
 ) -> Result<Vec<SchemaObject>, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                Box::pin(async move { postgres::list_schema_objects_pg(client).await })
+            })
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
-        DbSession::Postgres(client) => postgres::list_schema_objects_pg(client).await,
         DbSession::Sqlite(sqlite_session) => sqlite::list_schema_objects(sqlite_session).await,
         DbSession::Mysql(mysql_session) => mysql::list_schema_objects(mysql_session).await,
         DbSession::Mssql(mssql_session) => mssql::list_schema_objects(mssql_session).await,
@@ -468,12 +746,18 @@ pub async fn list_column_catalog(
     session_id: Uuid,
 ) -> Result<Vec<ColumnCatalogEntry>, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                Box::pin(async move { postgres::list_columns_pg(client).await })
+            })
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
-        DbSession::Postgres(client) => postgres::list_columns_pg(client).await,
         DbSession::Sqlite(sqlite_session) => sqlite::list_columns(sqlite_session).await,
         DbSession::Mysql(mysql_session) => mysql::list_columns(mysql_session).await,
         DbSession::Mssql(mssql_session) => mssql::list_columns(mssql_session).await,
@@ -488,12 +772,22 @@ pub async fn list_foreign_keys(
     table: &str,
 ) -> Result<Vec<ForeignKeyInfo>, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                let schema = schema.to_string();
+                let table = table.to_string();
+                Box::pin(
+                    async move { postgres::list_foreign_keys_pg(client, &schema, &table).await },
+                )
+            })
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
-        DbSession::Postgres(client) => postgres::list_foreign_keys_pg(client, schema, table).await,
         DbSession::Sqlite(sqlite_session) => {
             sqlite::list_foreign_keys(sqlite_session, schema, table).await
         }
@@ -516,12 +810,20 @@ pub async fn list_indexes(
     table: &str,
 ) -> Result<Vec<TableIndexInfo>, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                let schema = schema.to_string();
+                let table = table.to_string();
+                Box::pin(async move { postgres::list_indexes_pg(client, &schema, &table).await })
+            })
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
-        DbSession::Postgres(client) => postgres::list_indexes_pg(client, schema, table).await,
         DbSession::Sqlite(sqlite_session) => {
             sqlite::list_indexes(sqlite_session, schema, table).await
         }
@@ -538,12 +840,18 @@ pub async fn list_database_metadata(
     session_id: Uuid,
 ) -> Result<Vec<MetadataGroup>, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                Box::pin(async move { postgres::list_database_metadata_pg(client).await })
+            })
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
-        DbSession::Postgres(client) => postgres::list_database_metadata_pg(client).await,
         DbSession::Sqlite(sqlite_session) => sqlite::list_database_metadata(sqlite_session).await,
         DbSession::Mysql(mysql_session) => mysql::list_database_metadata(mysql_session).await,
         DbSession::Mssql(mssql_session) => mssql::list_database_metadata(mssql_session).await,
@@ -564,16 +872,38 @@ pub async fn load_table_page(
     count_total: bool,
 ) -> Result<TablePage, String> {
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        let schema_pg = schema.clone();
+        let table_pg = table.clone();
+        let filters_pg = filters.clone();
+        let sort_pg = sort.clone();
+        return entry
+            .postgres_run(operation_id, None, |client, _cancel| {
+                Box::pin(async move {
+                    load_table_page_postgres(
+                        client,
+                        &schema_pg,
+                        &table_pg,
+                        offset,
+                        limit,
+                        filters_pg,
+                        sort_pg,
+                        count_total,
+                        session_id,
+                    )
+                    .await
+                })
+            })
+            .await;
+    }
     let mut session_guard = entry.session.try_lock().map_err(|_| {
         "The session is busy with another statement. Wait for it to finish or cancel it."
             .to_string()
     })?;
-    let _active = QueryGuard::try_begin(&entry.operations, operation_id)?;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
-    let client = match session {
-        DbSession::Postgres(client) => client,
+    match session {
         DbSession::Sqlite(sqlite_session) => {
             return sqlite::load_page(
                 sqlite_session,
@@ -626,7 +956,21 @@ pub async fn load_table_page(
             )
             .await;
         }
-    };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn load_table_page_postgres(
+    client: &Client,
+    schema: &str,
+    table: &str,
+    offset: u32,
+    limit: u32,
+    filters: Vec<TableFilter>,
+    sort: Option<TableSort>,
+    count_total: bool,
+    session_id: Uuid,
+) -> Result<TablePage, String> {
     let meta = postgres::load_table_meta(client, &schema, &table).await?;
     if meta.columns.is_empty() {
         return Err("Relation has no visible columns.".into());
@@ -726,38 +1070,12 @@ pub async fn load_table_page(
     })
 }
 
-pub async fn apply_grid_changes(
-    manager: &SessionManager,
-    session_id: Uuid,
-    operation_id: Uuid,
-    schema: String,
-    table: String,
+async fn apply_grid_changes_postgres(
+    client: &mut Client,
+    schema: &str,
+    table: &str,
     changes: Vec<GridChange>,
 ) -> Result<ApplySummary, String> {
-    if changes.is_empty() {
-        return Ok(ApplySummary { applied: 0 });
-    }
-    let entry = get_session(manager, session_id).await?;
-    let mut session_guard = entry.session.lock().await;
-    let _active = QueryGuard::try_begin(&entry.operations, operation_id)?;
-    let session = session_guard
-        .as_mut()
-        .ok_or_else(|| "Session is no longer connected.".to_string())?;
-    let client = match session {
-        DbSession::Postgres(client) => client,
-        DbSession::Sqlite(sqlite_session) => {
-            return sqlite::apply_changes(sqlite_session, &schema, &table, changes).await;
-        }
-        DbSession::Mysql(mysql_session) => {
-            return mysql::apply_changes(mysql_session, &schema, &table, changes).await;
-        }
-        DbSession::Mssql(mssql_session) => {
-            return mssql::apply_changes(mssql_session, &schema, &table, changes).await;
-        }
-        DbSession::Oracle(oracle_session) => {
-            return oracle::apply_changes(oracle_session, &schema, &table, changes).await;
-        }
-    };
     let meta = postgres::load_table_meta(client, &schema, &table).await?;
     if !meta.editable() {
         return Err("Grid editing requires a table with a primary key.".into());
@@ -828,38 +1146,102 @@ pub async fn apply_grid_changes(
     Ok(ApplySummary { applied })
 }
 
+pub async fn apply_grid_changes(
+    manager: &SessionManager,
+    session_id: Uuid,
+    operation_id: Uuid,
+    schema: String,
+    table: String,
+    changes: Vec<GridChange>,
+) -> Result<ApplySummary, String> {
+    if changes.is_empty() {
+        return Ok(ApplySummary { applied: 0 });
+    }
+    let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        if entry.postgres_transaction_open() {
+            return Err(
+                "Commit or roll back the SQL tab's transaction before applying grid edits.".into(),
+            );
+        }
+        let schema_pg = schema.clone();
+        let table_pg = table.clone();
+        return entry
+            .postgres_run(operation_id, None, |client, _cancel| {
+                Box::pin(async move {
+                    apply_grid_changes_postgres(client, &schema_pg, &table_pg, changes).await
+                })
+            })
+            .await;
+    }
+    let mut session_guard = entry.session.lock().await;
+    let cancel = entry
+        .cancel
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "Session is no longer connected.".to_string())?;
+    let _active = QueryGuard::try_begin(&entry.operations, operation_id, cancel)?;
+    let session = session_guard
+        .as_mut()
+        .ok_or_else(|| "Session is no longer connected.".to_string())?;
+    match session {
+        DbSession::Sqlite(sqlite_session) => {
+            return sqlite::apply_changes(sqlite_session, &schema, &table, changes).await;
+        }
+        DbSession::Mysql(mysql_session) => {
+            return mysql::apply_changes(mysql_session, &schema, &table, changes).await;
+        }
+        DbSession::Mssql(mssql_session) => {
+            return mssql::apply_changes(mssql_session, &schema, &table, changes).await;
+        }
+        DbSession::Oracle(oracle_session) => {
+            return oracle::apply_changes(oracle_session, &schema, &table, changes).await;
+        }
+    }
+}
+
 pub async fn run_sql(
     manager: &SessionManager,
     session_id: Uuid,
     operation_id: Uuid,
     sql: String,
+    transaction_before: bool,
+    transaction_after: bool,
 ) -> Result<QueryOutput, String> {
     if sql.trim().is_empty() {
         return Err("Enter SQL to run.".into());
     }
     let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        let sql_pg = sql.clone();
+        return entry
+            .postgres_run(
+                operation_id,
+                Some((transaction_before, transaction_after)),
+                |client, cancel| {
+                    Box::pin(async move { collect_query(client, &sql_pg, Some(&cancel)).await })
+                },
+            )
+            .await;
+    }
     let mut session_guard = entry.session.lock().await;
-    let _active = QueryGuard::try_begin(&entry.operations, operation_id)?;
+    let cancel = entry
+        .cancel
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "Session is no longer connected.".to_string())?;
+    let _active = QueryGuard::try_begin(&entry.operations, operation_id, cancel)?;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
-    let client = match session {
-        DbSession::Postgres(client) => client,
-        DbSession::Sqlite(sqlite_session) => {
-            return sqlite::run_sql(sqlite_session, &sql).await;
-        }
-        DbSession::Mysql(mysql_session) => {
-            return mysql::run_sql(mysql_session, &sql).await;
-        }
-        DbSession::Mssql(mssql_session) => {
-            return mssql::run_sql(mssql_session, &sql).await;
-        }
-        DbSession::Oracle(oracle_session) => {
-            return oracle::run_sql(oracle_session, &sql).await;
-        }
-    };
-    let cancel = entry.cancel.lock().await.clone();
-    collect_query(client, &sql, cancel.as_ref()).await
+    match session {
+        DbSession::Sqlite(sqlite_session) => sqlite::run_sql(sqlite_session, &sql).await,
+        DbSession::Mysql(mysql_session) => mysql::run_sql(mysql_session, &sql).await,
+        DbSession::Mssql(mssql_session) => mssql::run_sql(mssql_session, &sql).await,
+        DbSession::Oracle(oracle_session) => oracle::run_sql(oracle_session, &sql).await,
+    }
 }
 
 async fn cancel_oversized_query(
@@ -1045,7 +1427,7 @@ pub fn is_connection_lost(error: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{OperationState, QueryGuard};
+    use super::{CancelState, OperationState, QueryGuard, should_pin, should_release_pinned};
     use crate::common::{TableMeta, quote_identifier};
     use crate::models::{ColumnInfo, FilterKind, FilterOperator, TableFilter, TableSort};
     use crate::postgres::{
@@ -1058,15 +1440,35 @@ mod tests {
         let state = std::sync::Mutex::new(OperationState::default());
         let id = uuid::Uuid::new_v4();
 
-        let guard = QueryGuard::try_begin(&state, id).expect("begin");
-        assert_eq!(state.lock().expect("lock").active, Some(id));
+        let guard = QueryGuard::try_begin(&state, id, CancelState::Oracle).expect("begin");
+        assert!(state.lock().expect("lock").active.contains_key(&id));
         drop(guard);
-        assert_eq!(state.lock().expect("lock").active, None);
+        assert!(state.lock().expect("lock").active.is_empty());
 
         let cancelled_id = uuid::Uuid::new_v4();
         state.lock().expect("lock").cancelled.insert(cancelled_id);
-        assert!(QueryGuard::try_begin(&state, cancelled_id).is_err());
-        assert_eq!(state.lock().expect("lock").active, None);
+        assert!(QueryGuard::try_begin(&state, cancelled_id, CancelState::Oracle).is_err());
+        assert!(state.lock().expect("lock").active.is_empty());
+    }
+
+    #[test]
+    fn pool_pins_only_active_transactions() {
+        assert!(!should_pin(Some((false, false)), false, false));
+        assert!(!should_pin(Some((false, false)), true, false));
+        assert!(should_pin(Some((false, true)), false, false));
+        assert!(should_pin(Some((false, true)), true, false));
+        assert!(should_pin(Some((true, false)), true, false));
+        assert!(!should_pin(Some((true, false)), false, false));
+        assert!(!should_pin(Some((false, true)), false, true));
+    }
+
+    #[test]
+    fn pool_releases_only_closed_or_committed_transactions() {
+        assert!(should_release_pinned(Some((true, false)), true, false));
+        assert!(!should_release_pinned(Some((true, false)), false, false));
+        assert!(!should_release_pinned(Some((false, false)), true, false));
+        assert!(!should_release_pinned(Some((true, true)), true, false));
+        assert!(should_release_pinned(Some((true, true)), false, true));
     }
 
     fn column(
@@ -1628,6 +2030,163 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires KOYO_TEST_DATABASE_URL"]
+    async fn pools_autocommit_queries_and_pins_transactions() {
+        use super::{SessionManager, connect, disconnect, run_sql};
+        use crate::models::{ConnectionProfile, Engine, SslMode};
+        use std::str::FromStr;
+        use std::time::Instant;
+
+        let url = std::env::var("KOYO_TEST_DATABASE_URL")
+            .expect("set KOYO_TEST_DATABASE_URL to a disposable PostgreSQL database");
+        let config = tokio_postgres::Config::from_str(&url).expect("parse test database URL");
+        let host = match config.get_hosts().first() {
+            Some(tokio_postgres::config::Host::Tcp(host)) => host.clone(),
+            _ => panic!("test database URL must use a TCP host"),
+        };
+        let profile = ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: "pool test".into(),
+            engine: Engine::Postgres,
+            host,
+            port: config.get_ports().first().copied().unwrap_or(5432),
+            database: config.get_dbname().unwrap_or("postgres").into(),
+            username: config.get_user().unwrap_or("postgres").into(),
+            ssl_mode: SslMode::Disable,
+            sqlite_path: String::new(),
+        };
+        use uuid::Uuid;
+        let password = config
+            .get_password()
+            .map(|password| String::from_utf8_lossy(password).into_owned())
+            .unwrap_or_default();
+        let manager = SessionManager::default();
+        let connection = connect(&manager, &profile, &password)
+            .await
+            .expect("connect pool test database");
+        let session_id = connection.session_id;
+
+        let started = Instant::now();
+        let (first, second) = tokio::join!(
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "SELECT pg_sleep(0.4)".into(),
+                false,
+                false,
+            ),
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "SELECT pg_sleep(0.4)".into(),
+                false,
+                false,
+            )
+        );
+        first.expect("first pooled query");
+        second.expect("second pooled query");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(750),
+            "autocommit queries should not serialize"
+        );
+
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SET application_name = 'pool_leak'".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("set session value");
+        let name = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SHOW application_name".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("read session value");
+        assert_ne!(
+            name.result_sets[0].rows[0][0].as_deref(),
+            Some("pool_leak"),
+            "autocommit session state must not leak between pooled queries"
+        );
+
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "BEGIN".into(),
+            false,
+            true,
+        )
+        .await
+        .expect("begin");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "CREATE TEMP TABLE pool_tx_test (id int)".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("create temp table");
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "INSERT INTO pool_tx_test VALUES (1)".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("insert");
+        let rows = run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "SELECT count(*) FROM pool_tx_test".into(),
+            true,
+            true,
+        )
+        .await
+        .expect("read temp table");
+        assert_eq!(rows.result_sets[0].rows[0][0].as_deref(), Some("1"));
+        run_sql(
+            &manager,
+            session_id,
+            Uuid::new_v4(),
+            "COMMIT".into(),
+            true,
+            false,
+        )
+        .await
+        .expect("commit");
+        assert!(
+            run_sql(
+                &manager,
+                session_id,
+                Uuid::new_v4(),
+                "SELECT count(*) FROM pool_tx_test".into(),
+                false,
+                false,
+            )
+            .await
+            .is_err(),
+            "committed session should be reset before pooling"
+        );
+
+        disconnect(&manager, session_id).await.expect("disconnect");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires KOYO_TEST_DATABASE_URL"]
     async fn cancels_a_running_statement() {
         use super::collect_query;
         use tokio_postgres::NoTls;
@@ -1804,6 +2363,8 @@ mod session_cleanup_tests {
             connection.session_id,
             Uuid::new_v4(),
             "SELECT 1".into(),
+            false,
+            false,
         )
         .await
         .expect_err("closed session");

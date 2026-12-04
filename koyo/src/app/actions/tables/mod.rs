@@ -243,6 +243,8 @@ mod tests {
             connection.session_id,
             Uuid::new_v4(),
             "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)".into(),
+            false,
+            false,
         )
         .await
         .expect("create sqlite table");
@@ -253,6 +255,8 @@ mod tests {
             "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 250) \
              INSERT INTO people(name) SELECT 'Person ' || n FROM seq"
                 .into(),
+            false,
+            false,
         )
         .await
         .expect("seed sqlite");

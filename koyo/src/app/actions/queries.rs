@@ -224,6 +224,12 @@ impl KoyoApp {
         }
         let history_sql = sql.clone();
         let transaction_sql = sql.clone();
+        let transaction_before = self.session_transaction_open(connection.session_id);
+        let transaction_after = transaction_state_after(
+            transaction_before,
+            &transaction_sql,
+            connection.profile.engine,
+        );
         let history_profile = self.workspace.tabs[index].profile.clone();
         let operation_id = Uuid::new_v4();
         let TabBody::Query(query) = &mut self.workspace.tabs[index].body else {
@@ -260,7 +266,15 @@ impl KoyoApp {
                         operation_id,
                         engine,
                         async move {
-                            database::run_sql(&manager, session_id, operation_id, sql).await
+                            database::run_sql(
+                                &manager,
+                                session_id,
+                                operation_id,
+                                sql,
+                                transaction_before,
+                                transaction_after,
+                            )
+                            .await
                         },
                     )
                     .await
@@ -363,7 +377,7 @@ impl KoyoApp {
                 if let Some(error) = lost {
                     this.mark_connection_lost(session_id, &format!("Connection lost: {error}"), cx);
                 } else {
-                    if success {
+                    if success || (engine == Engine::Postgres && transaction_after) {
                         let open = this.session_transaction_open(session_id);
                         this.set_session_transaction(
                             session_id,
