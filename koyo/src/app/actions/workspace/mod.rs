@@ -178,6 +178,7 @@ impl KoyoApp {
                 history_filter,
                 history_collapsed: saved.history_collapsed,
                 history_scroll: ScrollHandle::new(),
+                update: UpdateState::default(),
             },
             ai: AiState {
                 open: saved.ai_open,

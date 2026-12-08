@@ -430,7 +430,7 @@ Lists live connections without a visible tab. **Disconnect unused** closes them.
 
 ### About
 
-Shows the version, executable checksum, log path, and config path.
+Shows the version, executable checksum, log path, and config path. **Check for updates** reads the latest GitHub release. On Windows, **Download and install** verifies the installer against the release `SHA256SUMS`, then closes Koyo and starts the installer after the process exits. Unsaved work still asks before closing. Other platforms open the release page.
 
 ---
 

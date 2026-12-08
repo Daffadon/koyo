@@ -478,11 +478,12 @@ fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>)
         .into_any_element()
 }
 
-fn about_body(palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
+fn about_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
     let checksum = executable_checksum();
     let log_path = log_path();
     let config_path = config_path();
     let mono = cx.theme().mono_font_family.clone();
+    let update = &app.settings.update;
 
     let info_row = |label: &'static str, value: String, copy: Option<String>| {
         v_flex()
@@ -531,10 +532,79 @@ fn about_body(palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
                     div()
                         .text_xs()
                         .text_color(palette.muted)
-                        .child("Native database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, and Oracle."),
+                        .child("Native database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, and Cloudflare D1."),
                 ),
         )
         .child(info_row("Version", VERSION.to_string(), None))
+        .child(
+            v_flex()
+                .w_full()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Updates"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.muted)
+                        .child("Check the GitHub release feed. Downloads are verified against SHA256SUMS."),
+                )
+                .when(!update.message.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.success)
+                            .child(update.message.clone()),
+                    )
+                })
+                .when(!update.error.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.danger)
+                            .child(update.error.clone()),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("check-updates")
+                                .secondary()
+                                .label(if update.checking {
+                                    "Checking..."
+                                } else {
+                                    "Check for updates"
+                                })
+                                .loading(update.checking)
+                                .disabled(update.checking || update.downloading)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.check_for_updates(cx);
+                                })),
+                        )
+                        .when(update.available(), |this| {
+                            this.child(
+                                Button::new("install-update")
+                                    .primary()
+                                    .label(if update.downloading {
+                                        "Downloading..."
+                                    } else if update.installable() {
+                                        "Download and install"
+                                    } else {
+                                        "Open release page"
+                                    })
+                                    .loading(update.downloading)
+                                    .disabled(update.downloading)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.download_update(cx);
+                                    })),
+                            )
+                        }),
+                ),
+        )
         .child(info_row(
             "Executable SHA-256",
             checksum.clone(),
@@ -577,7 +647,7 @@ pub(super) fn render_settings(
         SettingsSection::Shortcuts => shortcuts_body(app, palette, cx),
         SettingsSection::Notifications => notifications_body(app, palette, cx),
         SettingsSection::Connections => connections_body(app, palette, cx),
-        SettingsSection::About => about_body(palette, cx),
+        SettingsSection::About => about_body(app, palette, cx),
     };
 
     let sidebar = v_flex()

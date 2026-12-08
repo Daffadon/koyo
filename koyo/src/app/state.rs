@@ -21,6 +21,7 @@ use super::settings::{
     NotificationPreferences, QueryHistoryEntry, SettingsSection, StateSaveQueue,
 };
 use super::theme::ThemeChoice;
+use super::updates::UpdateState;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -354,6 +355,7 @@ pub(crate) struct SettingsState {
     pub(crate) history_filter: Entity<InputState>,
     pub(crate) history_collapsed: bool,
     pub(crate) history_scroll: ScrollHandle,
+    pub(crate) update: UpdateState,
 }
 
 pub(crate) struct WorkspaceState {
