@@ -218,6 +218,7 @@ pub(crate) struct ConnectionDialog {
     pub(crate) editing: Option<Uuid>,
     pub(crate) target_tab: Option<u64>,
     pub(crate) name: Entity<InputState>,
+    pub(crate) url: Entity<InputState>,
     pub(crate) host: Entity<InputState>,
     pub(crate) port: Entity<InputState>,
     pub(crate) database: Entity<InputState>,
@@ -230,6 +231,10 @@ pub(crate) struct ConnectionDialog {
     /// by the dialog when no target tab existed.
     pub(crate) attempt_tab: Option<u64>,
     pub(crate) attempt_abort: Option<tokio::task::AbortHandle>,
+    /// Result of the last Test connection attempt: `true` for success.
+    pub(crate) test_result: Option<(bool, String)>,
+    pub(crate) test_abort: Option<tokio::task::AbortHandle>,
+    pub(crate) _field_subscriptions: Vec<gpui_kit::Subscription>,
     pub(crate) error: String,
 }
 

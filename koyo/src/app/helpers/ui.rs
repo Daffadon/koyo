@@ -61,6 +61,7 @@ pub(crate) fn apply_defaults(
             ),
             Engine::Sqlite => ("", 0, "", "database name", "", true, ""),
         };
+    set_input(&dialog.url, "", window, cx);
     set_input(&dialog.host, host, window, cx);
     set_input(&dialog.port, &port.to_string(), window, cx);
     set_input(&dialog.database, database, window, cx);

@@ -333,6 +333,17 @@ pub(super) fn render_dialog(
                     }),
             )
             .child(input_field("Connection name", &dialog.name, busy, palette))
+            .when(dialog.engine != Engine::Sqlite, |this| {
+                this.child(input_field(
+                    "Connection URL (optional)",
+                    &dialog.url,
+                    busy,
+                    palette,
+                ))
+                .child(div().text_xs().text_color(palette.muted).child(
+                    "Paste a postgres://, mysql://, mariadb://, sqlserver://, or oracle:// URL. It overrides the fields below.",
+                ))
+            })
             .when(dialog.engine == Engine::Sqlite, |this| {
                 this.child(
                     v_flex()
@@ -447,6 +458,18 @@ pub(super) fn render_dialog(
                         .child(dialog.error.clone()),
                 )
             })
+            .when_some(dialog.test_result.clone(), |this, (success, message)| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(if success {
+                            palette.success
+                        } else {
+                            palette.danger
+                        })
+                        .child(message),
+                )
+            })
             .child(
                 h_flex()
                     .justify_end()
@@ -458,6 +481,20 @@ pub(super) fn render_dialog(
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_connection_dialog(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("dialog-test")
+                            .secondary()
+                            .label(if dialog.busy && dialog.test_abort.is_some() {
+                                "Testing..."
+                            } else {
+                                "Test connection"
+                            })
+                            .loading(dialog.busy && dialog.test_abort.is_some())
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.test_dialog_connection(cx);
                             })),
                     )
                     .child(
