@@ -77,7 +77,7 @@ pub(super) fn render(
     let mono = cx.theme().mono_font_family.clone();
     let running = query.running;
     let cancelling = query.cancelling;
-    let cancel_supported = engine != Some(Engine::Oracle);
+    let cancel_supported = !matches!(engine, Some(Engine::Oracle) | Some(Engine::D1));
     let error = query.error.clone();
     let duration = query.duration_ms;
     let transaction_open = tab

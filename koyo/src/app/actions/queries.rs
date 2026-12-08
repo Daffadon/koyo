@@ -18,7 +18,7 @@ fn definition_from_output(
     kind: SchemaObjectKind,
     output: &QueryOutput,
 ) -> Option<String> {
-    if engine == Engine::Sqlite && kind == SchemaObjectKind::Function {
+    if matches!(engine, Engine::Sqlite | Engine::D1) && kind == SchemaObjectKind::Function {
         return None;
     }
     let result = output.result_sets.first()?;
@@ -43,6 +43,17 @@ fn definition_from_output(
     } else {
         parts.join("\n\n")
     })
+}
+
+/// Run the selection when there is one, otherwise the statement under the
+/// cursor.
+fn runnable_sql(editor: &EditorState, engine: Engine) -> String {
+    let selected = editor.selected_value();
+    if !selected.trim().is_empty() {
+        return selected.to_string();
+    }
+    let value = editor.value();
+    statement_at(&value, editor.cursor(), engine).to_string()
 }
 
 impl KoyoApp {
@@ -148,17 +159,9 @@ impl KoyoApp {
         }
         if let Some(connection) = self.workspace.tabs[index].connection.as_ref() {
             let engine = connection.profile.engine;
-            let (selected, full) = {
+            let sql = {
                 let editor = query.editor.read(cx);
-                (
-                    editor.selected_value().to_string(),
-                    editor.value().to_string(),
-                )
-            };
-            let sql = if selected.trim().is_empty() {
-                full
-            } else {
-                selected
+                runnable_sql(editor, engine)
             };
             if let Some(risk) = sql_risk(&sql, engine) {
                 let (title, description) = match risk {
@@ -306,17 +309,9 @@ impl KoyoApp {
         if query.running {
             return;
         }
-        let (selected, full) = {
+        let sql = {
             let editor = query.editor.read(cx);
-            (
-                editor.selected_value().to_string(),
-                editor.value().to_string(),
-            )
-        };
-        let sql = if selected.trim().is_empty() {
-            full
-        } else {
-            selected
+            runnable_sql(editor, engine)
         };
         if sql.trim().is_empty() {
             self.workspace.tabs[index].notice = "Enter SQL to run.".into();

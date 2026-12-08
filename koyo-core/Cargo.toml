@@ -18,6 +18,7 @@ mysql_async = { version = "0.37", default-features = false, features = ["default
 tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls", "rustls-native-certs"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 oracledb = "26.0.0-beta.5"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 chrono = "0.4"
 chacha20poly1305 = "0.10"
 zeroize = "1"

@@ -65,6 +65,9 @@ pub(super) fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> 
 
 /// Target shown on the row: host and port, or the SQLite file name.
 pub(super) fn connection_host(profile: &ConnectionProfile) -> String {
+    if profile.engine.is_d1() {
+        return format!("D1 · {}", profile.database);
+    }
     if !profile.engine.is_sqlite() {
         return format!("{}:{}", profile.host, profile.port);
     }

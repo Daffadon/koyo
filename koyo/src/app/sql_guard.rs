@@ -219,8 +219,11 @@ fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
     let mut exec_comment_depth = 0usize;
     let is_mysql = matches!(engine, Engine::Mysql | Engine::Mariadb);
     let is_postgres = engine == Engine::Postgres;
-    let bracket_idents = matches!(engine, Engine::SqlServer | Engine::Sqlite);
-    let backtick_idents = matches!(engine, Engine::Mysql | Engine::Mariadb | Engine::Sqlite);
+    let bracket_idents = matches!(engine, Engine::SqlServer | Engine::Sqlite | Engine::D1);
+    let backtick_idents = matches!(
+        engine,
+        Engine::Mysql | Engine::Mariadb | Engine::Sqlite | Engine::D1
+    );
 
     while i < bytes.len() {
         match bytes[i] {

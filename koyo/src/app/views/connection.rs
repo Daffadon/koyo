@@ -11,13 +11,14 @@ use koyo_core::models::Engine;
 use super::widgets::{button_tooltip, field_label, input_field};
 use crate::app::{ConnectionDialog, KoyoApp, Palette, engine_label};
 
-const ENGINES: [Engine; 6] = [
+const ENGINES: [Engine; 7] = [
     Engine::Postgres,
     Engine::Sqlite,
     Engine::Mysql,
     Engine::Mariadb,
     Engine::SqlServer,
     Engine::Oracle,
+    Engine::D1,
 ];
 
 // Official database marks, embedded at compile time. Every fill is
@@ -37,6 +38,7 @@ pub(super) fn engine_icon(engine: Engine) -> Icon {
         Engine::Mariadb => ICON_MARIADB,
         Engine::SqlServer => ICON_SQL_SERVER,
         Engine::Oracle => ICON_ORACLE,
+        Engine::D1 => return Icon::new(IconName::Globe),
     };
     Icon::default().data(svg)
 }
@@ -174,11 +176,15 @@ pub(super) fn render_dialog(
                     let connecting = app.profile_is_connecting(&profile);
                     let endpoint = if profile.engine.is_sqlite() {
                         profile.sqlite_path.clone()
+                    } else if profile.engine.is_d1() {
+                        format!("D1 · {}", profile.database)
                     } else {
                         format!("{}@{}:{}", profile.username, profile.host, profile.port)
                     };
                     let database = if profile.engine.is_sqlite() {
                         "SQLite file".to_string()
+                    } else if profile.engine.is_d1() {
+                        format!("Account: {}", profile.host)
                     } else {
                         format!("Database: {}", profile.database)
                     };
@@ -333,6 +339,20 @@ pub(super) fn render_dialog(
                     }),
             )
             .child(input_field("Connection name", &dialog.name, busy, palette))
+            .when(
+                dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),
+                |this| {
+                    this.child(input_field(
+                        "Connection URL (optional)",
+                        &dialog.url,
+                        busy,
+                        palette,
+                    ))
+                    .child(div().text_xs().text_color(palette.muted).child(
+                        "Paste a postgres://, mysql://, mariadb://, sqlserver://, or oracle:// URL. It overrides the fields below.",
+                    ))
+                },
+            )
             .when(dialog.engine == Engine::Sqlite, |this| {
                 this.child(
                     v_flex()
@@ -361,7 +381,30 @@ pub(super) fn render_dialog(
                         ),
                 )
             })
-            .when(dialog.engine != Engine::Sqlite, |this| {
+            .when(dialog.engine.is_d1(), |this| {
+                this.child(input_field("Account ID", &dialog.host, busy, palette))
+                    .child(input_field("Database ID", &dialog.database, busy, palette))
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(field_label("API token", palette))
+                            .child(
+                                Input::new(&dialog.password)
+                                    .aria_label("API token")
+                                    .w_full()
+                                    .disabled(busy),
+                            )
+                            .child(div().text_xs().text_color(palette.muted).child(
+                                "Needs D1 read and edit permission. Stored in the operating-system credential store.",
+                            )),
+                    )
+                    .child(div().text_xs().text_color(palette.warning).child(
+                        "D1 tables open read-only. Run INSERT, UPDATE, and DELETE from the SQL tab.",
+                    ))
+            })
+            .when(
+                dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),
+                |this| {
                 this.child(
                     h_flex()
                         .items_end()
@@ -447,6 +490,18 @@ pub(super) fn render_dialog(
                         .child(dialog.error.clone()),
                 )
             })
+            .when_some(dialog.test_result.clone(), |this, (success, message)| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(if success {
+                            palette.success
+                        } else {
+                            palette.danger
+                        })
+                        .child(message),
+                )
+            })
             .child(
                 h_flex()
                     .justify_end()
@@ -458,6 +513,20 @@ pub(super) fn render_dialog(
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_connection_dialog(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("dialog-test")
+                            .secondary()
+                            .label(if dialog.busy && dialog.test_abort.is_some() {
+                                "Testing..."
+                            } else {
+                                "Test connection"
+                            })
+                            .loading(dialog.busy && dialog.test_abort.is_some())
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.test_dialog_connection(cx);
                             })),
                     )
                     .child(

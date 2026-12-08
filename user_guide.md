@@ -46,7 +46,7 @@ Edition 1 · December 2026 · For Koyo 0.3
 
 ## Preface
 
-Koyo is a desktop client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, and Oracle. It is built for people who spend their day in SQL: open a connection, inspect its schema, run statements, edit rows deliberately, and move on.
+Koyo is a desktop client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, and Cloudflare D1. It is built for people who spend their day in SQL: open a connection, inspect its schema, run statements, edit rows deliberately, and move on.
 
 This handbook follows the work rather than the source tree. Part I gets Koyo installed and connected. Part II covers queries and their results. Part III covers tables, filters, edits, and exports. Part IV covers navigation and configuration. Part V is reference material for shortcuts, security, limits, and troubleshooting.
 
@@ -104,15 +104,17 @@ A connection profile is the saved address of one database. Profiles are grouped 
 ### Making the first connection
 
 1. Click **Connect** in the sidebar, or the plus button in the tab bar.
-2. Choose an engine: PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, or Oracle.
+2. Choose an engine: PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, or Cloudflare D1.
 3. Enter a **Connection name**. This is the label used in the sidebar and tab titles.
-4. Fill in the connection fields.
-5. Click **Save and connect**.
+4. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, and `oracle://` are accepted.
+5. Optionally click **Test connection** to check the target without saving the profile or opening a tab.
+6. Click **Save and connect**.
 
 For server databases, the form asks for:
 
 | Field | Meaning |
 | --- | --- |
+| Connection URL | Optional. Example: `postgres://user:password@host:5432/database?sslmode=require`. Overrides the fields below. |
 | Host | Server hostname or IP address. |
 | Port | Server port. |
 | Database | Database name. Oracle calls this **Service name**. |
@@ -121,6 +123,8 @@ For server databases, the form asks for:
 | Disable TLS | Only for trusted local connections. Traffic will not be encrypted. |
 
 For SQLite, choose a database file with **Browse**, or type its path.
+
+For Cloudflare D1, enter the Cloudflare **Account ID**, the **Database ID**, and an **API token** with D1 read and edit permission. D1 tables open read-only; run `INSERT`, `UPDATE`, and `DELETE` from the SQL tab. D1 cannot cancel a running statement.
 
 A successful connection opens a SQL tab. The connection appears in the sidebar, with its schema tree below it.
 

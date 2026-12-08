@@ -191,7 +191,7 @@ fn is_number(value: &str) -> bool {
     value.parse::<f64>().is_ok()
 }
 
-fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8, engine: Engine) -> usize {
+pub(crate) fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8, engine: Engine) -> usize {
     index += 1;
     while index < bytes.len() {
         if bytes[index] == b'\\'
@@ -212,14 +212,14 @@ fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8, engine: Engine) -> usi
     bytes.len()
 }
 
-fn skip_line(bytes: &[u8], mut index: usize) -> usize {
+pub(crate) fn skip_line(bytes: &[u8], mut index: usize) -> usize {
     while index < bytes.len() && bytes[index] != b'\n' {
         index += 1;
     }
     index
 }
 
-fn skip_block_comment(bytes: &[u8], mut index: usize) -> usize {
+pub(crate) fn skip_block_comment(bytes: &[u8], mut index: usize) -> usize {
     while index + 1 < bytes.len() {
         if bytes[index] == b'*' && bytes[index + 1] == b'/' {
             return index + 2;
@@ -229,7 +229,7 @@ fn skip_block_comment(bytes: &[u8], mut index: usize) -> usize {
     bytes.len()
 }
 
-fn dollar_quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
+pub(crate) fn dollar_quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut tag_end = start + 1;
     while bytes
         .get(tag_end)

@@ -60,7 +60,9 @@ pub(crate) fn apply_defaults(
                 "",
             ),
             Engine::Sqlite => ("", 0, "", "database name", "", true, ""),
+            Engine::D1 => ("", 0, "", "database ID", "", false, ""),
         };
+    set_input(&dialog.url, "", window, cx);
     set_input(&dialog.host, host, window, cx);
     set_input(&dialog.port, &port.to_string(), window, cx);
     set_input(&dialog.database, database, window, cx);
@@ -69,6 +71,13 @@ pub(crate) fn apply_defaults(
     set_input(&dialog.sqlite_path, sqlite_path, window, cx);
     set_input(&dialog.password, "", window, cx);
     dialog.ssl_disable = sqlite_disabled;
+    if engine.is_d1() {
+        set_placeholder(&dialog.host, "Account ID", window, cx);
+        set_placeholder(&dialog.password, "API token", window, cx);
+    } else {
+        set_placeholder(&dialog.host, "localhost", window, cx);
+        set_placeholder(&dialog.password, "Password", window, cx);
+    }
 }
 
 pub(crate) fn this_notice(tab: &mut Tab, message: impl Into<String>) {

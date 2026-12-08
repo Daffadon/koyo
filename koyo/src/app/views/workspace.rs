@@ -266,6 +266,8 @@ impl KoyoApp {
                                     "Connected to {}",
                                     if info.profile.engine.is_sqlite() {
                                         info.profile.sqlite_path.clone()
+                                    } else if info.profile.engine.is_d1() {
+                                        format!("D1 · {}", info.profile.database)
                                     } else {
                                         format!("{}:{}", info.profile.host, info.profile.port)
                                     }

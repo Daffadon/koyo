@@ -1,9 +1,11 @@
+use std::ops::Range;
+
 use gpui_kit::*;
 use koyo_core::models::{ConnectionProfile, Engine, SchemaObjectKind};
 use sqlformat::{Dialect as SqlDialect, FormatOptions, QueryParams};
 
 use super::quote_sql_identifier;
-use crate::app::QueryTab;
+use crate::app::{QueryTab, dollar_quoted_end, skip_block_comment, skip_line, skip_quoted};
 
 pub(crate) fn query_tab_title(profile: Option<&ConnectionProfile>) -> SharedString {
     let Some(profile) = profile else {
@@ -50,6 +52,7 @@ pub(crate) fn starter_sql(engine: Engine) -> String {
     match engine {
         Engine::Postgres => "SELECT current_database(), current_user;".into(),
         Engine::Sqlite => "SELECT sqlite_version();".into(),
+        Engine::D1 => "SELECT sqlite_version();".into(),
         Engine::Mysql | Engine::Mariadb => "SELECT DATABASE(), CURRENT_USER();".into(),
         Engine::SqlServer => "SELECT DB_NAME(), SUSER_SNAME();".into(),
         Engine::Oracle => "SELECT SYS_CONTEXT('USERENV', 'DB_NAME'), USER FROM dual;".into(),
@@ -106,11 +109,11 @@ pub(crate) fn object_definition_sql(
                 "TRIGGER"
             }
         ),
-        (Engine::Sqlite, SchemaObjectKind::Trigger) => format!(
+        (Engine::Sqlite | Engine::D1, SchemaObjectKind::Trigger) => format!(
             "SELECT sql AS definition\nFROM {}.sqlite_master\nWHERE type = 'trigger'\n  AND name = {name_literal};",
             quote_sql_identifier(engine, schema)
         ),
-        (Engine::Sqlite, SchemaObjectKind::Function) => format!(
+        (Engine::Sqlite | Engine::D1, SchemaObjectKind::Function) => format!(
             "-- SQLite functions are built in or provided by extensions.\nSELECT name\nFROM pragma_function_list\nWHERE name = {name_literal};"
         ),
         (_, SchemaObjectKind::Table | SchemaObjectKind::View) => String::new(),
@@ -121,6 +124,74 @@ pub(crate) fn object_definition_sql(
 /// connection setup may still replace.
 pub(crate) fn query_has_unsaved_sql(query: &QueryTab, cx: &App) -> bool {
     query.editor.read(cx).value() != query.starter
+}
+
+/// The statement surrounding `cursor`, like DBeaver's "execute SQL statement".
+/// Semicolons inside strings, quoted identifiers, comments, and PostgreSQL
+/// dollar quotes do not split. A cursor between statements picks the next
+/// one, or the last one when nothing follows.
+pub(crate) fn statement_at(sql: &str, cursor: usize, engine: Engine) -> &str {
+    let ranges = statement_ranges(sql, engine);
+    let cursor = cursor.min(sql.len());
+    if let Some(range) = ranges
+        .iter()
+        .find(|range| range.start <= cursor && cursor <= range.end)
+    {
+        return &sql[range.clone()];
+    }
+    if let Some(range) = ranges.iter().find(|range| range.start > cursor) {
+        return &sql[range.clone()];
+    }
+    ranges.last().map(|range| &sql[range.clone()]).unwrap_or("")
+}
+
+fn statement_ranges(sql: &str, engine: Engine) -> Vec<Range<usize>> {
+    let bytes = sql.as_bytes();
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\'' | b'"' | b'`' => index = skip_quoted(bytes, index, bytes[index], engine),
+            b'[' if engine == Engine::SqlServer && bytes.get(index + 1) != Some(&b'[') => {
+                index = skip_quoted(bytes, index, b']', engine);
+            }
+            b'-' if bytes.get(index + 1) == Some(&b'-') => index = skip_line(bytes, index + 2),
+            b'#' if matches!(engine, Engine::Mysql | Engine::Mariadb) => {
+                index = skip_line(bytes, index + 1);
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                index = skip_block_comment(bytes, index + 2);
+            }
+            b'$' => {
+                if bytes.get(index + 1).is_some_and(u8::is_ascii_digit) {
+                    index += 1;
+                } else if let Some(end) = dollar_quoted_end(bytes, index) {
+                    index = end;
+                } else {
+                    index += 1;
+                }
+            }
+            b';' => {
+                push_statement(sql, start..index, &mut ranges);
+                start = index + 1;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    push_statement(sql, start..bytes.len(), &mut ranges);
+    ranges
+}
+
+fn push_statement(sql: &str, range: Range<usize>, ranges: &mut Vec<Range<usize>>) {
+    let text = &sql[range.clone()];
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let start = range.start + (text.len() - text.trim_start().len());
+    ranges.push(start..start + trimmed.len());
 }
 
 #[cfg(test)]
@@ -157,5 +228,30 @@ mod tests {
             table_tab_title(&profile, "public", "users"),
             "Local · public.users"
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn statement_at_cursor_picks_the_enclosing_statement() {
+        let sql = "SELECT 1;\nSELECT ';' AS s;\nSELECT 3;";
+        assert_eq!(statement_at(sql, 0, Engine::Sqlite), "SELECT 1");
+        let second = sql.find("SELECT ';'").unwrap();
+        assert_eq!(
+            statement_at(sql, second + 9, Engine::Sqlite),
+            "SELECT ';' AS s"
+        );
+        assert_eq!(statement_at(sql, sql.len(), Engine::Sqlite), "SELECT 3");
+    }
+
+    #[::core::prelude::v1::test]
+    fn statement_at_cursor_skips_comments_and_dollar_quotes() {
+        let sql = "-- header;\nSELECT $$a;b$$;\n\nSELECT 2;";
+        let first = sql.find("SELECT $$").unwrap();
+        assert_eq!(
+            statement_at(sql, first + 10, Engine::Postgres),
+            "-- header;\nSELECT $$a;b$$"
+        );
+        let gap = sql.find("\n\n").unwrap() + 1;
+        assert_eq!(statement_at(sql, gap, Engine::Postgres), "SELECT 2");
+        assert_eq!(statement_at("  ", 0, Engine::Sqlite), "");
     }
 }

@@ -4460,6 +4460,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlformat",
  "tokio",
+ "url",
  "uuid",
  "winresource",
 ]
@@ -4475,6 +4476,7 @@ dependencies = [
  "log",
  "mysql_async",
  "oracledb",
+ "reqwest",
  "rusqlite",
  "rustls-tokio-postgres",
  "serde",

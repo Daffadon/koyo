@@ -435,6 +435,10 @@ impl ProfileStore {
             if sqlite_path.is_empty() {
                 return Err("SQLite database file is required.".into());
             }
+        } else if profile.engine.is_d1() {
+            if host.is_empty() || database.is_empty() {
+                return Err("Cloudflare account ID and database ID are required.".into());
+            }
         } else {
             if host.is_empty() || database.is_empty() || username.is_empty() {
                 return Err("Host, database, and username are required.".into());
@@ -458,25 +462,25 @@ impl ProfileStore {
             } else {
                 host.to_owned()
             },
-            port: if profile.engine.is_sqlite() {
-                0
-            } else {
+            port: if profile.engine.uses_port() {
                 profile.port
+            } else {
+                0
             },
             database: if profile.engine.is_sqlite() {
                 String::new()
             } else {
                 database.to_owned()
             },
-            username: if profile.engine.is_sqlite() {
-                String::new()
-            } else {
+            username: if profile.engine.uses_port() {
                 username.to_owned()
-            },
-            ssl_mode: if profile.engine.is_sqlite() {
-                SslMode::Disable
             } else {
+                String::new()
+            },
+            ssl_mode: if profile.engine.uses_port() {
                 profile.ssl_mode
+            } else {
+                SslMode::Disable
             },
             sqlite_path: if profile.engine.is_sqlite() {
                 sqlite_path.to_owned()
@@ -784,6 +788,33 @@ mod tests {
         assert_eq!(updated.sqlite_path, "/tmp/b.db");
         store.delete_profile(saved.id).expect("delete sqlite");
         assert!(store.load_profiles().expect("load").is_empty());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn d1_profile_requires_account_and_database_ids() {
+        let directory = temp_dir("d1-profile");
+        let store = ProfileStore::with_key(&directory, [4u8; 32]);
+        let input = |host: &str, database: &str| ProfileInput {
+            id: None,
+            name: "Cloudflare D1".into(),
+            engine: Engine::D1,
+            host: host.into(),
+            port: 0,
+            database: database.into(),
+            username: String::new(),
+            ssl_mode: SslMode::VerifyFull,
+            sqlite_path: String::new(),
+        };
+        assert!(store.save_profile(input("", "db"), None).is_err());
+        let saved = store
+            .save_profile(input("account", "database"), None)
+            .expect("save d1");
+        assert_eq!(saved.port, 0);
+        assert!(saved.username.is_empty());
+        assert_eq!(saved.ssl_mode, SslMode::Disable);
+        assert_eq!(saved.host, "account");
+        assert_eq!(saved.database, "database");
         let _ = fs::remove_dir_all(directory);
     }
 }

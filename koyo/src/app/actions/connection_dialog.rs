@@ -1,10 +1,11 @@
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::ProfileInput;
-use koyo_core::models::{Engine, SslMode};
+use koyo_core::models::{ConnectionInfo, ConnectionProfile, Engine, SslMode};
 use uuid::Uuid;
 
+use crate::app::actions::connections::connect_with_timeout;
 use crate::app::*;
 
 impl ConnectionDialog {
@@ -15,6 +16,9 @@ impl ConnectionDialog {
         cx: &mut Context<KoyoApp>,
     ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Local development"));
+        let url = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("postgres://user:password@host:5432/database")
+        });
         let host = cx.new(|cx| InputState::new(window, cx).placeholder("localhost"));
         let port = cx.new(|cx| InputState::new(window, cx).placeholder("5432"));
         let database = cx.new(|cx| InputState::new(window, cx).placeholder("postgres"));
@@ -31,6 +35,7 @@ impl ConnectionDialog {
             editing: None,
             target_tab,
             name,
+            url,
             host,
             port,
             database,
@@ -41,11 +46,101 @@ impl ConnectionDialog {
             busy: false,
             attempt_tab: None,
             attempt_abort: None,
+            test_result: None,
+            test_abort: None,
+            _field_subscriptions: Vec::new(),
             error: String::new(),
         };
+        dialog._field_subscriptions = vec![
+            clear_test_on_change(&dialog.name, cx),
+            clear_test_on_change(&dialog.url, cx),
+            clear_test_on_change(&dialog.host, cx),
+            clear_test_on_change(&dialog.port, cx),
+            clear_test_on_change(&dialog.database, cx),
+            clear_test_on_change(&dialog.username, cx),
+            clear_test_on_change(&dialog.password, cx),
+            clear_test_on_change(&dialog.sqlite_path, cx),
+        ];
         apply_defaults(&mut dialog, engine, window, cx);
         dialog
     }
+}
+
+fn clear_test_on_change(
+    input: &Entity<InputState>,
+    cx: &mut Context<KoyoApp>,
+) -> gpui_kit::Subscription {
+    cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+        if matches!(event, InputEvent::Change)
+            && let Some(dialog) = this.workspace.dialog.as_mut()
+            && dialog.test_result.take().is_some()
+        {
+            cx.notify();
+        }
+    })
+}
+
+/// Read the form into the same profile/password pair used for saving and
+/// testing, so a pasted URL resolves identically in both paths.
+fn dialog_connection(
+    dialog: &ConnectionDialog,
+    cx: &App,
+) -> Result<(ProfileInput, String), String> {
+    let mut engine = dialog.engine;
+    let mut host = dialog.host.read(cx).value().to_string();
+    let port_text = dialog.port.read(cx).value().to_string();
+    let mut database = dialog.database.read(cx).value().to_string();
+    let mut username = dialog.username.read(cx).value().to_string();
+    let mut password = dialog.password.read(cx).value().to_string();
+    let sqlite_path = dialog.sqlite_path.read(cx).value().to_string();
+    let mut ssl_disable = dialog.ssl_disable;
+    let url_text = dialog.url.read(cx).value().trim().to_string();
+
+    let port = if !url_text.is_empty() {
+        let parsed = parse_connection_url(&url_text)?;
+        engine = parsed.engine;
+        host = parsed.host;
+        database = parsed.database;
+        username = parsed.username;
+        password = parsed.password;
+        ssl_disable = parsed.ssl_disable;
+        parsed.port
+    } else if !engine.uses_port() {
+        0
+    } else {
+        match port_text.trim().parse::<u16>() {
+            Ok(port) if port > 0 => port,
+            _ => return Err("Port must be between 1 and 65535.".into()),
+        }
+    };
+
+    let input = ProfileInput {
+        id: dialog.editing,
+        name: dialog.name.read(cx).value().to_string(),
+        engine,
+        host,
+        port,
+        database,
+        username,
+        ssl_mode: if ssl_disable {
+            SslMode::Disable
+        } else {
+            SslMode::VerifyFull
+        },
+        sqlite_path,
+    };
+    Ok((input, password))
+}
+
+fn target_changed(previous: &ConnectionProfile, input: &ProfileInput) -> bool {
+    previous.engine != input.engine
+        || (!input.engine.is_sqlite()
+            && (previous.host != input.host
+                || previous.port != input.port
+                || previous.database != input.database
+                || previous.username != input.username
+                || previous.ssl_mode != input.ssl_mode))
+        || (input.engine.is_sqlite() && previous.sqlite_path != input.sqlite_path)
 }
 
 impl KoyoApp {
@@ -74,7 +169,10 @@ impl KoyoApp {
         let Some(dialog) = self.workspace.dialog.take() else {
             return;
         };
-        if dialog.busy {
+        if let Some(abort) = dialog.test_abort {
+            abort.abort();
+        }
+        if dialog.busy && (dialog.attempt_abort.is_some() || dialog.attempt_tab.is_some()) {
             // Closing the dialog is the user's cancel control. Abort the task
             // immediately; the wrapper ignores its cancellation result and the
             // attempt check protects against a result that was already queued.
@@ -112,6 +210,7 @@ impl KoyoApp {
         }
         dialog.engine = engine;
         dialog.error.clear();
+        dialog.test_result = None;
         // Keep the edit target when the engine changes; saving updates the
         // profile and requires a new password for the new target.
         apply_defaults(dialog, engine, window, cx);
@@ -138,7 +237,9 @@ impl KoyoApp {
         dialog.engine = profile.engine;
         dialog.editing = Some(profile.id);
         dialog.error.clear();
+        dialog.test_result = None;
         set_input(&dialog.name, &profile.name, window, cx);
+        set_input(&dialog.url, "", window, cx);
         set_input(&dialog.host, &profile.host, window, cx);
         set_input(&dialog.port, &profile.port.to_string(), window, cx);
         set_input(&dialog.database, &profile.database, window, cx);
@@ -172,6 +273,7 @@ impl KoyoApp {
     pub(crate) fn set_ssl_disable(&mut self, disabled: bool, cx: &mut Context<Self>) {
         if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.ssl_disable = disabled;
+            dialog.test_result = None;
         }
         cx.notify();
     }
@@ -183,59 +285,21 @@ impl KoyoApp {
         if dialog.busy {
             return;
         }
-        let name = dialog.name.read(cx).value().to_string();
-        let host = dialog.host.read(cx).value().to_string();
-        let port_text = dialog.port.read(cx).value().to_string();
-        let database = dialog.database.read(cx).value().to_string();
-        let username = dialog.username.read(cx).value().to_string();
-        let password = dialog.password.read(cx).value().to_string();
-        let sqlite_path = dialog.sqlite_path.read(cx).value().to_string();
-        let engine = dialog.engine;
-        let editing = dialog.editing;
-        let ssl_disable = dialog.ssl_disable;
-
-        let port = if engine.is_sqlite() {
-            0
-        } else {
-            match port_text.trim().parse::<u16>() {
-                Ok(port) if port > 0 => port,
-                _ => {
-                    if let Some(dialog) = self.workspace.dialog.as_mut() {
-                        dialog.error = "Port must be between 1 and 65535.".into();
-                    }
-                    cx.notify();
-                    return;
+        let (input, password) = match dialog_connection(dialog, cx) {
+            Ok(values) => values,
+            Err(error) => {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = error;
                 }
+                cx.notify();
+                return;
             }
         };
-
-        let input = ProfileInput {
-            id: editing,
-            name,
-            engine,
-            host,
-            port,
-            database,
-            username,
-            ssl_mode: if ssl_disable {
-                SslMode::Disable
-            } else {
-                SslMode::VerifyFull
-            },
-            sqlite_path,
-        };
+        let engine = input.engine;
+        let editing = input.id;
         let target_changed = editing
             .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
-            .is_some_and(|previous| {
-                previous.engine != input.engine
-                    || (!input.engine.is_sqlite()
-                        && (previous.host != input.host
-                            || previous.port != input.port
-                            || previous.database != input.database
-                            || previous.username != input.username
-                            || previous.ssl_mode != input.ssl_mode))
-                    || (input.engine.is_sqlite() && previous.sqlite_path != input.sqlite_path)
-            });
+            .is_some_and(|previous| target_changed(previous, &input));
         if engine.needs_password() && password.is_empty() && target_changed {
             if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.error = "Re-enter the password when changing the connection target.".into();
@@ -277,6 +341,133 @@ impl KoyoApp {
                 cx.notify();
             }
         }
+    }
+
+    /// Connect once, then close the session. Never saves the profile, never
+    /// opens a tab.
+    pub(crate) fn test_dialog_connection(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.workspace.dialog.as_ref() else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
+        let (input, mut password) = match dialog_connection(dialog, cx) {
+            Ok(values) => values,
+            Err(error) => {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = error;
+                    dialog.test_result = None;
+                }
+                cx.notify();
+                return;
+            }
+        };
+        if input.engine.is_sqlite() {
+            if input.sqlite_path.trim().is_empty() {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = "SQLite database file is required.".into();
+                }
+                cx.notify();
+                return;
+            }
+        } else if input.engine.is_d1() {
+            if input.host.trim().is_empty() || input.database.trim().is_empty() {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = "Cloudflare account ID and database ID are required.".into();
+                }
+                cx.notify();
+                return;
+            }
+        } else if input.host.trim().is_empty()
+            || input.database.trim().is_empty()
+            || input.username.trim().is_empty()
+        {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
+                dialog.error = "Host, database, and username are required.".into();
+            }
+            cx.notify();
+            return;
+        }
+        let changed = input
+            .id
+            .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
+            .is_some_and(|previous| target_changed(previous, &input));
+        if input.engine.needs_password() && password.is_empty() && changed {
+            if let Some(dialog) = self.workspace.dialog.as_mut() {
+                dialog.error = "Re-enter the password when changing the connection target.".into();
+            }
+            cx.notify();
+            return;
+        }
+        if password.is_empty()
+            && input.engine.needs_password()
+            && let Some(id) = input.id
+        {
+            password = self.store.load_password(id).unwrap_or_default();
+        }
+        let profile = ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: input.name.trim().to_string(),
+            engine: input.engine,
+            host: input.host.trim().to_string(),
+            port: input.port,
+            database: input.database.trim().to_string(),
+            username: input.username.trim().to_string(),
+            ssl_mode: input.ssl_mode,
+            sqlite_path: input.sqlite_path.trim().to_string(),
+        };
+
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
+            dialog.busy = true;
+            dialog.error.clear();
+            dialog.test_result = None;
+        }
+        cx.notify();
+
+        let manager = self.manager.clone();
+        let handle = self
+            .runtime
+            .spawn(async move { connect_with_timeout(&manager, &profile, &password).await });
+        let abort = handle.abort_handle();
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
+            dialog.test_abort = Some(abort);
+        }
+        cx.spawn(async move |this, cx| {
+            let result = match handle.await {
+                Ok(result) => result,
+                Err(error) if error.is_cancelled() => return,
+                Err(error) => Err(format!("Test connection task failed: {error}")),
+            };
+            let _ = this.update(cx, |this, cx| this.finish_dialog_test(result, cx));
+        })
+        .detach();
+    }
+
+    fn finish_dialog_test(
+        &mut self,
+        result: Result<ConnectionInfo, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (success, message) = match result {
+            Ok(info) => {
+                self.disconnect_session(info.session_id);
+                (
+                    true,
+                    format!(
+                        "Connection succeeded. Server {}, user {}.",
+                        info.server_version, info.current_user
+                    ),
+                )
+            }
+            Err(error) => (false, error),
+        };
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
+            dialog.busy = false;
+            dialog.test_abort = None;
+            dialog.test_result = Some((success, message));
+        }
+        cx.notify();
     }
 
     pub(crate) fn connect_from_dialog(

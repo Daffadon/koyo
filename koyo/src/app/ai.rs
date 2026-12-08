@@ -44,6 +44,7 @@ fn engine_name(engine: Engine) -> &'static str {
         Engine::Mariadb => "MariaDB",
         Engine::SqlServer => "SQL Server",
         Engine::Oracle => "Oracle",
+        Engine::D1 => "Cloudflare D1",
     }
 }
 
