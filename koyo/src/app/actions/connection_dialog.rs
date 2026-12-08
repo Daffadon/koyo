@@ -105,7 +105,7 @@ fn dialog_connection(
         password = parsed.password;
         ssl_disable = parsed.ssl_disable;
         parsed.port
-    } else if engine.is_sqlite() {
+    } else if !engine.uses_port() {
         0
     } else {
         match port_text.trim().parse::<u16>() {
@@ -367,6 +367,14 @@ impl KoyoApp {
             if input.sqlite_path.trim().is_empty() {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = "SQLite database file is required.".into();
+                }
+                cx.notify();
+                return;
+            }
+        } else if input.engine.is_d1() {
+            if input.host.trim().is_empty() || input.database.trim().is_empty() {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = "Cloudflare account ID and database ID are required.".into();
                 }
                 cx.notify();
                 return;

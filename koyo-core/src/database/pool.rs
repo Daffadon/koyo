@@ -64,6 +64,7 @@ pub(super) enum CancelState {
         spid: i16,
     },
     Oracle,
+    D1,
 }
 
 pub(super) fn should_pin(transaction: Option<(bool, bool)>, failed: bool, closed: bool) -> bool {

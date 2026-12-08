@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::models::{ConnectionInfo, ConnectionProfile, Engine};
 use crate::sqlite::{self, SqliteSession};
-use crate::{mssql, mysql, oracle, postgres};
+use crate::{d1, mssql, mysql, oracle, postgres};
 use rustls_tokio_postgres::{MakeRustlsConnect, config_platform_verifier};
 
 use super::pool::{
@@ -103,6 +103,7 @@ impl SessionEntry {
 }
 pub(super) enum DbSession {
     Sqlite(SqliteSession),
+    D1(d1::D1Session),
 }
 
 pub(super) struct QueryGuard<'a> {
@@ -162,6 +163,20 @@ pub async fn connect(
     let session_id = Uuid::new_v4();
 
     match profile.engine {
+        Engine::D1 => {
+            let (session, server_version) =
+                d1::connect(&profile.host, &profile.database, password).await?;
+            manager.sessions.lock().await.insert(
+                session_id,
+                SessionEntry::new(DbSession::D1(session), CancelState::D1, None),
+            );
+            return Ok(ConnectionInfo {
+                session_id,
+                profile,
+                server_version,
+                current_user: "d1".to_string(),
+            });
+        }
         Engine::Sqlite => {
             let (session, server_version) = sqlite::connect(&profile.sqlite_path).await?;
             let cancel = CancelState::Sqlite {
@@ -435,6 +450,7 @@ pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), Stri
             .ok_or_else(|| "Session is no longer connected.".to_string())?;
         match session {
             DbSession::Sqlite(sqlite_session) => sqlite::ping(sqlite_session).await,
+            DbSession::D1(d1_session) => d1::ping(d1_session).await,
         }
     };
     tokio::time::timeout(Duration::from_secs(2), ping)
@@ -497,5 +513,7 @@ pub(super) async fn send_cancel(cancel: &CancelState) -> Result<(), String> {
         } => mysql::cancel_query(opts, *connection_id).await,
         CancelState::Mssql { config, spid } => mssql::cancel_query(config, *spid).await,
         CancelState::Oracle => oracle::cancel_query(),
+        // Dropping the HTTPS future is the cancellation for D1.
+        CancelState::D1 => Ok(()),
     }
 }

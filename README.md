@@ -18,7 +18,7 @@
 
 Koyo is a desktop database client for people who spend their day in SQL. It opens like a native app, because it is one: no browser engine, no JavaScript runtime, no web frontend between you and your data.
 
-Keep PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and SQLite connections open side by side. Switch between them in one window, keep a query next to the table it reads, and let the assistant answer schema questions without ever seeing your rows.
+Keep PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, and Cloudflare D1 connections open side by side. Switch between them in one window, keep a query next to the table it reads, and let the assistant answer schema questions without ever seeing your rows.
 
 It is built for long sessions: compact, quiet, and fast enough that the interface never becomes the work.
 
@@ -61,6 +61,7 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 | MariaDB | `mysql_async` + rustls | Same workflow as MySQL |
 | SQL Server | `tiberius` + rustls | SQL authentication; cancel ends the session |
 | Oracle | `oracledb` (beta) | No Instant Client needed; no cancel |
+| Cloudflare D1 | REST API | Read-only table grid; run writes from SQL |
 
 ## Install
 

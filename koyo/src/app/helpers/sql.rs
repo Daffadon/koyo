@@ -52,6 +52,7 @@ pub(crate) fn starter_sql(engine: Engine) -> String {
     match engine {
         Engine::Postgres => "SELECT current_database(), current_user;".into(),
         Engine::Sqlite => "SELECT sqlite_version();".into(),
+        Engine::D1 => "SELECT sqlite_version();".into(),
         Engine::Mysql | Engine::Mariadb => "SELECT DATABASE(), CURRENT_USER();".into(),
         Engine::SqlServer => "SELECT DB_NAME(), SUSER_SNAME();".into(),
         Engine::Oracle => "SELECT SYS_CONTEXT('USERENV', 'DB_NAME'), USER FROM dual;".into(),
@@ -108,11 +109,11 @@ pub(crate) fn object_definition_sql(
                 "TRIGGER"
             }
         ),
-        (Engine::Sqlite, SchemaObjectKind::Trigger) => format!(
+        (Engine::Sqlite | Engine::D1, SchemaObjectKind::Trigger) => format!(
             "SELECT sql AS definition\nFROM {}.sqlite_master\nWHERE type = 'trigger'\n  AND name = {name_literal};",
             quote_sql_identifier(engine, schema)
         ),
-        (Engine::Sqlite, SchemaObjectKind::Function) => format!(
+        (Engine::Sqlite | Engine::D1, SchemaObjectKind::Function) => format!(
             "-- SQLite functions are built in or provided by extensions.\nSELECT name\nFROM pragma_function_list\nWHERE name = {name_literal};"
         ),
         (_, SchemaObjectKind::Table | SchemaObjectKind::View) => String::new(),

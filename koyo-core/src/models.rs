@@ -20,11 +20,21 @@ pub enum Engine {
     Mariadb,
     SqlServer,
     Oracle,
+    D1,
 }
 
 impl Engine {
     pub fn is_sqlite(self) -> bool {
         matches!(self, Self::Sqlite)
+    }
+
+    /// D1 is SQLite over HTTP: same dialect, no local file.
+    pub fn is_d1(self) -> bool {
+        matches!(self, Self::D1)
+    }
+
+    pub fn uses_port(self) -> bool {
+        !self.is_sqlite() && !self.is_d1()
     }
 
     pub fn needs_password(self) -> bool {

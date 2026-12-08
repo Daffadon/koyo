@@ -4476,6 +4476,7 @@ dependencies = [
  "log",
  "mysql_async",
  "oracledb",
+ "reqwest",
  "rusqlite",
  "rustls-tokio-postgres",
  "serde",

@@ -18,7 +18,7 @@ fn definition_from_output(
     kind: SchemaObjectKind,
     output: &QueryOutput,
 ) -> Option<String> {
-    if engine == Engine::Sqlite && kind == SchemaObjectKind::Function {
+    if matches!(engine, Engine::Sqlite | Engine::D1) && kind == SchemaObjectKind::Function {
         return None;
     }
     let result = output.result_sets.first()?;

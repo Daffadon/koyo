@@ -9,6 +9,7 @@ pub(crate) fn engine_label(engine: Engine) -> &'static str {
         Engine::Mariadb => "MariaDB",
         Engine::SqlServer => "SQL Server",
         Engine::Oracle => "Oracle (beta)",
+        Engine::D1 => "Cloudflare D1",
     }
 }
 

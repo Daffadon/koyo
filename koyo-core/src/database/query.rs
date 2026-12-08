@@ -3,6 +3,7 @@ use crate::{
         MAX_AFFECTED_ROWS, MAX_RESULT_SETS, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT,
         ensure_one_row, ensure_untruncated_primary_keys,
     },
+    d1,
     models::{
         ApplySummary, ColumnCatalogEntry, ForeignKeyInfo, GridChange, GridRow, MetadataGroup,
         QueryOutput, QueryResultSet, SchemaObject, TableFilter, TableIndexInfo, TablePage,
@@ -37,6 +38,7 @@ pub async fn list_tables(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_tables(sqlite_session).await,
+        DbSession::D1(d1_session) => d1::list_tables(d1_session).await,
     }
 }
 
@@ -61,6 +63,7 @@ pub async fn list_schema_objects(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_schema_objects(sqlite_session).await,
+        DbSession::D1(d1_session) => d1::list_schema_objects(d1_session).await,
     }
 }
 
@@ -85,6 +88,7 @@ pub async fn list_column_catalog(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_columns(sqlite_session).await,
+        DbSession::D1(d1_session) => d1::list_columns(d1_session).await,
     }
 }
 
@@ -119,6 +123,7 @@ pub async fn list_foreign_keys(
         DbSession::Sqlite(sqlite_session) => {
             sqlite::list_foreign_keys(sqlite_session, schema, table).await
         }
+        DbSession::D1(d1_session) => d1::list_foreign_keys(d1_session, schema, table).await,
     }
 }
 
@@ -151,6 +156,7 @@ pub async fn list_indexes(
         DbSession::Sqlite(sqlite_session) => {
             sqlite::list_indexes(sqlite_session, schema, table).await
         }
+        DbSession::D1(d1_session) => d1::list_indexes(d1_session, schema, table).await,
     }
 }
 
@@ -175,6 +181,7 @@ pub async fn list_database_metadata(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_database_metadata(sqlite_session).await,
+        DbSession::D1(d1_session) => d1::list_database_metadata(d1_session).await,
     }
 }
 
@@ -241,6 +248,19 @@ pub async fn load_table_page(
         DbSession::Sqlite(sqlite_session) => {
             return sqlite::load_page(
                 sqlite_session,
+                &schema,
+                &table,
+                offset,
+                limit,
+                &filters,
+                sort.as_ref(),
+                count_total,
+            )
+            .await;
+        }
+        DbSession::D1(d1_session) => {
+            return d1::load_page(
+                d1_session,
                 &schema,
                 &table,
                 offset,
@@ -494,6 +514,9 @@ pub async fn apply_grid_changes(
         DbSession::Sqlite(sqlite_session) => {
             return sqlite::apply_changes(sqlite_session, &schema, &table, changes).await;
         }
+        DbSession::D1(d1_session) => {
+            return d1::apply_changes(d1_session, &schema, &table, changes).await;
+        }
     }
 }
 
@@ -545,6 +568,7 @@ pub async fn run_sql(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::run_sql(sqlite_session, &sql).await,
+        DbSession::D1(d1_session) => d1::run_sql(d1_session, &sql).await,
     }
 }
 
