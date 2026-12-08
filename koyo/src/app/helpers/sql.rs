@@ -127,9 +127,11 @@ pub(crate) fn query_has_unsaved_sql(query: &QueryTab, cx: &App) -> bool {
 }
 
 /// The statement surrounding `cursor`, like DBeaver's "execute SQL statement".
-/// Semicolons inside strings, quoted identifiers, comments, and PostgreSQL
-/// dollar quotes do not split. A cursor between statements picks the next
-/// one, or the last one when nothing follows.
+/// Semicolons and blank lines split statements; blank lines match DBeaver's
+/// default delimiter for queries written without semicolons. Semicolons
+/// inside strings, quoted identifiers, comments, and PostgreSQL dollar quotes
+/// do not split. A cursor between statements picks the next one, or the last
+/// one when nothing follows.
 pub(crate) fn statement_at(sql: &str, cursor: usize, engine: Engine) -> &str {
     let ranges = statement_ranges(sql, engine);
     let cursor = cursor.min(sql.len());
@@ -176,6 +178,19 @@ fn statement_ranges(sql: &str, engine: Engine) -> Vec<Range<usize>> {
                 push_statement(sql, start..index, &mut ranges);
                 start = index + 1;
                 index += 1;
+            }
+            b'\n' => {
+                let mut next = index + 1;
+                while matches!(bytes.get(next), Some(b' ' | b'\t' | b'\r')) {
+                    next += 1;
+                }
+                if bytes.get(next) == Some(&b'\n') {
+                    push_statement(sql, start..index, &mut ranges);
+                    start = next + 1;
+                    index = next + 1;
+                } else {
+                    index += 1;
+                }
             }
             _ => index += 1,
         }
@@ -253,5 +268,32 @@ mod tests {
         let gap = sql.find("\n\n").unwrap() + 1;
         assert_eq!(statement_at(sql, gap, Engine::Postgres), "SELECT 2");
         assert_eq!(statement_at("  ", 0, Engine::Sqlite), "");
+    }
+
+    #[::core::prelude::v1::test]
+    fn statement_at_cursor_splits_on_blank_lines_without_semicolons() {
+        let sql = "select * from inv.item_actions\n\nselect * from inv.item_types";
+        assert_eq!(
+            statement_at(sql, 8, Engine::Postgres),
+            "select * from inv.item_actions"
+        );
+        let second = sql.find("select * from inv.item_types").unwrap();
+        assert_eq!(
+            statement_at(sql, second + 5, Engine::Postgres),
+            "select * from inv.item_types"
+        );
+        assert_eq!(
+            statement_at(sql, sql.len(), Engine::Postgres),
+            "select * from inv.item_types"
+        );
+
+        let crlf = "select 1\r\n\r\nselect 2";
+        assert_eq!(statement_at(crlf, crlf.len(), Engine::Postgres), "select 2");
+    }
+
+    #[::core::prelude::v1::test]
+    fn blank_lines_inside_strings_do_not_split() {
+        let sql = "SELECT 'a\n\nb' AS value";
+        assert_eq!(statement_at(sql, sql.len(), Engine::Postgres), sql);
     }
 }

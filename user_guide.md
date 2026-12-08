@@ -175,7 +175,7 @@ Open or create a SQL tab, write a statement, and click **Run query** or press `C
 When a statement is ready:
 
 - With text selected, only the selection runs.
-- With no selection, the whole editor runs.
+- With no selection, the statement under the cursor runs. Statements end at `;` or at a blank line, like DBeaver's default delimiter.
 - **Format** formats the selection or the whole editor.
 - **Cancel** stops a running query where the engine supports it.
 
