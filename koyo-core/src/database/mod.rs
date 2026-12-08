@@ -1,0 +1,30 @@
+//! Database sessions, connection pools, and query dispatch.
+
+mod pool;
+mod query;
+mod session;
+
+pub use pool::is_connection_lost;
+pub use query::{
+    apply_grid_changes, list_column_catalog, list_database_metadata, list_foreign_keys,
+    list_indexes, list_schema_objects, list_tables, load_table_page, run_sql,
+};
+pub use session::{SessionManager, cancel_query, connect, disconnect, ping};
+
+#[cfg(test)]
+use pool::{CancelState, should_pin, should_release_pinned};
+#[cfg(test)]
+use query::collect_query;
+#[cfg(test)]
+use session::{OperationState, QueryGuard};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+#[path = "connection_loss.rs"]
+mod connection_loss_tests;
+
+#[cfg(test)]
+#[path = "session_cleanup.rs"]
+mod session_cleanup_tests;

@@ -1,0 +1,501 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{Mutex, Semaphore};
+use tokio_postgres::{Client, config::SslMode};
+use uuid::Uuid;
+
+use crate::models::{ConnectionInfo, ConnectionProfile, Engine};
+use crate::sqlite::{self, SqliteSession};
+use crate::{mssql, mysql, oracle, postgres};
+use rustls_tokio_postgres::{MakeRustlsConnect, config_platform_verifier};
+
+use super::pool::{
+    CancelState, DISCONNECT_TIMEOUT, EnginePool, POSTGRES_POOL_MAX, Pooled, PostgresConnection,
+    PostgresFuture, PostgresPool, open_postgres_connection,
+};
+
+#[derive(Default)]
+pub struct SessionManager {
+    pub(super) sessions: Mutex<HashMap<Uuid, Arc<SessionEntry>>>,
+}
+
+#[derive(Default)]
+pub(super) struct OperationState {
+    pub(super) active: HashMap<Uuid, CancelState>,
+    pub(super) cancelled: HashSet<Uuid>,
+}
+
+pub(super) struct SessionEntry {
+    pub(super) session: Mutex<Option<DbSession>>,
+    pub(super) cancel: Mutex<Option<CancelState>>,
+    pub(super) postgres: Option<PostgresPool>,
+    pub(super) engine_pool: Option<EnginePool>,
+    pub(super) operations: std::sync::Mutex<OperationState>,
+    pub(super) connection_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+impl SessionEntry {
+    fn new(
+        session: DbSession,
+        cancel: CancelState,
+        connection_task: Option<tokio::task::JoinHandle<()>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(Some(session)),
+            cancel: Mutex::new(Some(cancel)),
+            postgres: None,
+            engine_pool: None,
+            operations: std::sync::Mutex::new(OperationState::default()),
+            connection_task: std::sync::Mutex::new(connection_task),
+        })
+    }
+
+    fn new_postgres(pool: PostgresPool) -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(None),
+            cancel: Mutex::new(None),
+            postgres: Some(pool),
+            engine_pool: None,
+            operations: std::sync::Mutex::new(OperationState::default()),
+            connection_task: std::sync::Mutex::new(None),
+        })
+    }
+
+    fn new_pool(pool: EnginePool) -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(None),
+            cancel: Mutex::new(None),
+            postgres: None,
+            engine_pool: Some(pool),
+            operations: std::sync::Mutex::new(OperationState::default()),
+            connection_task: std::sync::Mutex::new(None),
+        })
+    }
+
+    pub(super) fn postgres_transaction_open(&self) -> bool {
+        let Some(pool) = &self.postgres else {
+            return false;
+        };
+        match pool.transaction.try_lock() {
+            Ok(transaction) => transaction.is_some(),
+            // A transaction operation holds the lock; treat it as open.
+            Err(_) => true,
+        }
+    }
+
+    pub(super) async fn postgres_run<T, F>(
+        &self,
+        operation_id: Uuid,
+        transaction: Option<(bool, bool)>,
+        f: F,
+    ) -> Result<T, String>
+    where
+        F: for<'a> FnOnce(&'a mut Client, CancelState) -> PostgresFuture<'a, T>,
+    {
+        let pool = self
+            .postgres
+            .as_ref()
+            .ok_or_else(|| "Session is no longer connected.".to_string())?;
+        pool.run(&self.operations, operation_id, transaction, f)
+            .await
+    }
+}
+pub(super) enum DbSession {
+    Sqlite(SqliteSession),
+}
+
+pub(super) struct QueryGuard<'a> {
+    operations: &'a std::sync::Mutex<OperationState>,
+    operation_id: Uuid,
+}
+
+impl<'a> QueryGuard<'a> {
+    pub(super) fn try_begin(
+        operations: &'a std::sync::Mutex<OperationState>,
+        operation_id: Uuid,
+        cancel: CancelState,
+    ) -> Result<Self, String> {
+        let mut state = operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.cancelled.remove(&operation_id) {
+            return Err("Operation was cancelled before it started.".into());
+        }
+        state.active.insert(operation_id, cancel);
+        Ok(Self {
+            operations,
+            operation_id,
+        })
+    }
+}
+
+impl Drop for QueryGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active.remove(&self.operation_id);
+    }
+}
+
+pub(super) async fn get_session(
+    manager: &SessionManager,
+    session_id: Uuid,
+) -> Result<Arc<SessionEntry>, String> {
+    manager
+        .sessions
+        .lock()
+        .await
+        .get(&session_id)
+        .cloned()
+        .ok_or_else(|| "Session is no longer connected.".to_string())
+}
+
+pub async fn connect(
+    manager: &SessionManager,
+    profile: &ConnectionProfile,
+    password: &str,
+) -> Result<ConnectionInfo, String> {
+    let profile = profile.clone();
+    let session_id = Uuid::new_v4();
+
+    match profile.engine {
+        Engine::Sqlite => {
+            let (session, server_version) = sqlite::connect(&profile.sqlite_path).await?;
+            let cancel = CancelState::Sqlite {
+                interrupt: session.interrupt.clone(),
+            };
+            manager.sessions.lock().await.insert(
+                session_id,
+                SessionEntry::new(DbSession::Sqlite(session), cancel, None),
+            );
+            return Ok(ConnectionInfo {
+                session_id,
+                profile,
+                server_version,
+                current_user: "local".to_string(),
+            });
+        }
+        Engine::Mysql | Engine::Mariadb => {
+            let (session, server_version, current_user, opts) =
+                mysql::connect(&profile, password).await?;
+            let cancel = CancelState::Mysql {
+                opts,
+                connection_id: session.connection_id,
+            };
+            let pool = EnginePool::mysql(
+                profile.clone(),
+                password.to_string(),
+                Pooled { session, cancel },
+            );
+            manager
+                .sessions
+                .lock()
+                .await
+                .insert(session_id, SessionEntry::new_pool(pool));
+            return Ok(ConnectionInfo {
+                session_id,
+                profile,
+                server_version,
+                current_user,
+            });
+        }
+        Engine::SqlServer => {
+            let (session, server_version, current_user, config) =
+                mssql::connect(&profile, password).await?;
+            let cancel = CancelState::Mssql {
+                config,
+                spid: session.spid,
+            };
+            let pool = EnginePool::mssql(
+                profile.clone(),
+                password.to_string(),
+                Pooled { session, cancel },
+            );
+            manager
+                .sessions
+                .lock()
+                .await
+                .insert(session_id, SessionEntry::new_pool(pool));
+            return Ok(ConnectionInfo {
+                session_id,
+                profile,
+                server_version,
+                current_user,
+            });
+        }
+        Engine::Oracle => {
+            let (session, server_version, current_user) =
+                oracle::connect(&profile, password).await?;
+            let pool = EnginePool::oracle(
+                profile.clone(),
+                password.to_string(),
+                Pooled {
+                    session,
+                    cancel: CancelState::Oracle,
+                },
+            );
+            manager
+                .sessions
+                .lock()
+                .await
+                .insert(session_id, SessionEntry::new_pool(pool));
+            return Ok(ConnectionInfo {
+                session_id,
+                profile,
+                server_version,
+                current_user,
+            });
+        }
+        Engine::Postgres => {}
+    }
+
+    let mut config = tokio_postgres::Config::new();
+    config
+        .host(&profile.host)
+        .port(profile.port)
+        .user(&profile.username)
+        .password(password)
+        .dbname(&profile.database)
+        .application_name("Koyo");
+    config.ssl_mode(match profile.ssl_mode {
+        crate::models::SslMode::VerifyFull => SslMode::Require,
+        crate::models::SslMode::Disable => SslMode::Disable,
+    });
+
+    let (client, connection_task) = open_postgres_connection(&config, profile.ssl_mode).await?;
+
+    let row = client
+        .query_one(
+            "SELECT current_user, current_setting('server_version')",
+            &[],
+        )
+        .await
+        .map_err(|error| format!("Could not read PostgreSQL server details: {error}"))?;
+    let current_user: String = row
+        .try_get(0)
+        .map_err(|error| format!("Could not read current PostgreSQL user: {error}"))?;
+    let server_version: String = row
+        .try_get(1)
+        .map_err(|error| format!("Could not read PostgreSQL server version: {error}"))?;
+
+    let permits = Arc::new(Semaphore::new(POSTGRES_POOL_MAX));
+    let permit = permits
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "PostgreSQL pool was closed.".to_string())?;
+    let cancel = CancelState::Postgres {
+        token: client.cancel_token(),
+        ssl_mode: profile.ssl_mode,
+    };
+    let pool = PostgresPool {
+        config,
+        ssl_mode: profile.ssl_mode,
+        idle: Mutex::new(vec![PostgresConnection {
+            client,
+            cancel,
+            connection_task,
+            _permit: permit,
+        }]),
+        transaction: Mutex::new(None),
+        transaction_gate: Mutex::new(()),
+        permits,
+    };
+    manager
+        .sessions
+        .lock()
+        .await
+        .insert(session_id, SessionEntry::new_postgres(pool));
+    Ok(ConnectionInfo {
+        session_id,
+        profile,
+        server_version,
+        current_user,
+    })
+}
+
+pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<(), String> {
+    let entry = get_session(manager, session_id).await?;
+    let cancels = {
+        let ops = entry
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ops.active.values().cloned().collect::<Vec<_>>()
+    };
+    if let Some(cancel) = cancels.first() {
+        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, send_cancel(cancel)).await;
+    }
+
+    if let Some(pool) = &entry.postgres {
+        pool.close().await;
+        {
+            let mut ops = entry
+                .operations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ops.active.clear();
+            ops.cancelled.clear();
+        }
+        manager.sessions.lock().await.remove(&session_id);
+        return Ok(());
+    }
+
+    if let Some(pool) = &entry.engine_pool {
+        pool.close().await;
+        {
+            let mut ops = entry
+                .operations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ops.active.clear();
+            ops.cancelled.clear();
+        }
+        manager.sessions.lock().await.remove(&session_id);
+        return Ok(());
+    }
+
+    let connection_task = entry
+        .connection_task
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(task) = connection_task {
+        task.abort();
+    }
+    let mut session = match tokio::time::timeout(DISCONNECT_TIMEOUT, entry.session.lock()).await {
+        Ok(session) => session,
+        Err(_) => {
+            // The operation still holds the session. Drop the map entry and
+            // credentials now. The running task owns the last Arc, so the
+            // session closes when that task releases it; a detached waiter
+            // would keep the connection alive forever if the task never ends.
+            *entry.cancel.lock().await = None;
+            {
+                let mut ops = entry
+                    .operations
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                ops.active.clear();
+                ops.cancelled.clear();
+            }
+            manager.sessions.lock().await.remove(&session_id);
+            return Err(
+                "Session was detached while a database operation was still finishing.".to_string(),
+            );
+        }
+    };
+    *session = None;
+    *entry.cancel.lock().await = None;
+    {
+        let mut ops = entry
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ops.active.clear();
+        ops.cancelled.clear();
+    }
+    manager.sessions.lock().await.remove(&session_id);
+    Ok(())
+}
+
+pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), String> {
+    let entry = get_session(manager, session_id).await?;
+    if let Some(pool) = &entry.postgres {
+        if let Some(pool) = &entry.engine_pool {
+            let ping = pool.ping(&entry.operations, Uuid::new_v4());
+            return tokio::time::timeout(Duration::from_secs(2), ping)
+                .await
+                .map_err(|_| "Database ping timed out.".to_string())?;
+        }
+        let ping = async {
+            let connection = pool.acquire().await?;
+            let result = connection
+                .client
+                .simple_query("SELECT 1")
+                .await
+                .map(|_| ())
+                .map_err(|error| postgres::format_pg_error(&error));
+            pool.release(connection).await;
+            result
+        };
+        return tokio::time::timeout(Duration::from_secs(2), ping)
+            .await
+            .map_err(|_| "Database ping timed out.".to_string())?;
+    }
+    let ping = async {
+        let Ok(mut session_guard) = entry.session.try_lock() else {
+            return Ok(());
+        };
+        let session = session_guard
+            .as_mut()
+            .ok_or_else(|| "Session is no longer connected.".to_string())?;
+        match session {
+            DbSession::Sqlite(sqlite_session) => sqlite::ping(sqlite_session).await,
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(2), ping)
+        .await
+        .map_err(|_| "Database ping timed out.".to_string())?
+}
+
+pub async fn cancel_query(
+    manager: &SessionManager,
+    session_id: Uuid,
+    operation_id: Uuid,
+) -> Result<bool, String> {
+    let entry = get_session(manager, session_id).await?;
+    let cancel = {
+        let mut ops = entry
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match ops.active.get(&operation_id).cloned() {
+            Some(cancel) => cancel,
+            None => {
+                if ops.cancelled.len() >= 64 {
+                    ops.cancelled.clear();
+                }
+                ops.cancelled.insert(operation_id);
+                return Ok(false);
+            }
+        }
+    };
+    tokio::time::timeout(DISCONNECT_TIMEOUT, send_cancel(&cancel))
+        .await
+        .map_err(|_| "Cancellation timed out.".to_string())??;
+    Ok(true)
+}
+
+pub(super) async fn send_cancel(cancel: &CancelState) -> Result<(), String> {
+    match cancel {
+        CancelState::Postgres { token, ssl_mode } => match ssl_mode {
+            crate::models::SslMode::VerifyFull => {
+                let tls = config_platform_verifier().map_err(|error| {
+                    format!("Could not initialize system TLS verification: {error}")
+                })?;
+                token
+                    .cancel_query(MakeRustlsConnect::new(tls))
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            crate::models::SslMode::Disable => token
+                .cancel_query(tokio_postgres::NoTls)
+                .await
+                .map_err(|error| error.to_string()),
+        },
+        CancelState::Sqlite { interrupt } => {
+            interrupt.interrupt();
+            Ok(())
+        }
+        CancelState::Mysql {
+            opts,
+            connection_id,
+        } => mysql::cancel_query(opts, *connection_id).await,
+        CancelState::Mssql { config, spid } => mssql::cancel_query(config, *spid).await,
+        CancelState::Oracle => oracle::cancel_query(),
+    }
+}
