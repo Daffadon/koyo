@@ -63,7 +63,7 @@ impl SettingsSection {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct PersistedState {
     pub(crate) theme: String,
