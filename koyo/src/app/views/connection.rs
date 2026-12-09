@@ -199,9 +199,17 @@ pub(super) fn render_dialog(
                         .rounded_md()
                         .border_1()
                         .border_color(palette.border)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(palette.panel))
                         .when(dialog.editing == Some(profile.id), |this| {
                             this.bg(palette.panel_alt)
                         })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if busy {
+                                return;
+                            }
+                            this.edit_profile_in_dialog(edit_id, window, cx);
+                        }))
                         .child(
                             h_flex()
                                 .items_center()
@@ -232,6 +240,7 @@ pub(super) fn render_dialog(
                                         .icon(IconName::Settings2)
                                         .disabled(busy)
                                         .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
                                             this.edit_profile_in_dialog(edit_id, window, cx);
                                         })),
                                     "Edit connection",
@@ -243,6 +252,7 @@ pub(super) fn render_dialog(
                                         .icon(IconName::Delete)
                                         .disabled(busy)
                                         .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
                                             this.delete_profile(delete_id, window, cx);
                                         })),
                                     "Remove connection",
@@ -517,7 +527,7 @@ pub(super) fn render_dialog(
                     )
                     .child(
                         Button::new("dialog-test")
-                            .secondary()
+                            .outline()
                             .label(if dialog.busy && dialog.test_abort.is_some() {
                                 "Testing..."
                             } else {

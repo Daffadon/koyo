@@ -663,6 +663,7 @@ fn apply_changes_sync(
 }
 
 fn run_sql_sync(connection: &Connection, sql: &str) -> Result<QueryOutput, String> {
+    let sql = strip_statement_terminator(sql);
     let keyword = first_keyword(sql);
     let is_query = matches!(keyword.as_str(), "select" | "with");
     if !is_query {
@@ -798,6 +799,20 @@ fn page_column_expression(column: &ColumnInfo) -> String {
     } else {
         identifier
     }
+}
+
+/// OCI rejects a statement terminator that SQL*Plus accepts. Strip `;` and a
+/// trailing `/` line for normal SQL, but keep PL/SQL blocks intact.
+fn strip_statement_terminator(sql: &str) -> &str {
+    if matches!(first_keyword(sql).as_str(), "begin" | "declare") {
+        return sql;
+    }
+    let trimmed = sql.trim_end();
+    let trimmed = match trimmed.strip_suffix('/') {
+        Some(rest) if rest.trim_end().is_empty() || rest.ends_with('\n') => rest.trim_end(),
+        _ => trimmed,
+    };
+    trimmed.strip_suffix(';').unwrap_or(trimmed).trim_end()
 }
 
 fn first_keyword(sql: &str) -> String {
@@ -1498,6 +1513,18 @@ mod truncation_predicate_tests {
         profile.database = "FREEPDB1".into();
         profile.host = "evil/service".into();
         assert!(build_connect_string(&profile).is_err());
+    }
+
+    #[test]
+    fn strips_statement_terminators_but_keeps_plsql() {
+        assert_eq!(strip_statement_terminator("SELECT 1;"), "SELECT 1");
+        assert_eq!(strip_statement_terminator("SELECT 1;\n"), "SELECT 1");
+        assert_eq!(strip_statement_terminator("SELECT 1;\n/\n"), "SELECT 1");
+        assert_eq!(strip_statement_terminator("SELECT 1/2"), "SELECT 1/2");
+        assert_eq!(
+            strip_statement_terminator("BEGIN NULL; END;"),
+            "BEGIN NULL; END;"
+        );
     }
 
     #[test]

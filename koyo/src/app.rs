@@ -14,6 +14,7 @@ mod shortcuts;
 mod sql_guard;
 mod state;
 mod theme;
+mod updates;
 mod views;
 
 pub(crate) use ai::*;
@@ -28,3 +29,4 @@ pub(crate) use shortcuts::*;
 pub(crate) use sql_guard::*;
 pub(crate) use state::*;
 pub(crate) use theme::*;
+pub(crate) use updates::*;

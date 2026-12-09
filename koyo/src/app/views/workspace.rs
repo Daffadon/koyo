@@ -1,6 +1,7 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tab::{Tab as BarTab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
@@ -316,6 +317,7 @@ impl KoyoApp {
         let sidebar_open = self.workspace.sidebar_open;
         let ai_open = self.ai.open;
         let split = self.workspace.split;
+        let weak_app = cx.entity().downgrade();
         let tab_bar_id: SharedString = match pane {
             Pane::Primary => "primary-tabs".into(),
             Pane::Secondary => "secondary-tabs".into(),
@@ -375,24 +377,8 @@ impl KoyoApp {
                                 .selected_index(selected)
                                 .children(tabs)
                                 .suffix(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .when_some(tab_id, |this, _| {
-                                            this.child(widgets::top_bar_tooltip(
-                                                Button::new(("pane-close-tab", index))
-                                                    .ghost()
-                                                    .compact()
-                                                    .icon(IconName::Close)
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.close_active_tab(window, cx);
-                                                        },
-                                                    )),
-                                                "Close tab",
-                                            ))
-                                        })
-                                        .child(widgets::top_bar_tooltip(
+                                    h_flex().items_center().gap_1().child(
+                                        widgets::top_bar_tooltip(
                                             Button::new(("pane-new-tab", index))
                                                 .ghost()
                                                 .compact()
@@ -404,7 +390,8 @@ impl KoyoApp {
                                                     },
                                                 )),
                                             "New tab",
-                                        )),
+                                        ),
+                                    ),
                                 ),
                         ),
                     )
@@ -449,44 +436,67 @@ impl KoyoApp {
                                         })),
                                     if ai_open { "Hide AI" } else { "Show AI" },
                                 ))
-                                .child(widgets::top_bar_tooltip(
-                                    Button::new("split-vertical")
-                                        .when(split == Some(SplitAxis::Vertical), |this| {
-                                            this.secondary()
-                                        })
-                                        .when(split != Some(SplitAxis::Vertical), |this| {
-                                            this.ghost()
-                                        })
-                                        .compact()
-                                        .icon(IconName::PanelLeft)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.toggle_split(SplitAxis::Vertical, window, cx);
-                                        })),
-                                    if split == Some(SplitAxis::Vertical) {
-                                        "Close split"
+                                .child({
+                                    let vertical_app = weak_app.clone();
+                                    let horizontal_app = weak_app.clone();
+                                    let icon = match split {
+                                        Some(SplitAxis::Horizontal) => IconName::PanelBottom,
+                                        _ => IconName::PanelLeft,
+                                    };
+                                    let label = if split.is_some() {
+                                        "Change split layout, or close the secondary pane"
                                     } else {
-                                        "Split vertically"
-                                    },
-                                ))
-                                .child(widgets::top_bar_tooltip(
-                                    Button::new("split-horizontal")
-                                        .when(split == Some(SplitAxis::Horizontal), |this| {
-                                            this.secondary()
-                                        })
-                                        .when(split != Some(SplitAxis::Horizontal), |this| {
-                                            this.ghost()
-                                        })
+                                        "Split editor"
+                                    };
+                                    Button::new("split-menu")
+                                        .when(split.is_some(), |this| this.secondary())
+                                        .when(split.is_none(), |this| this.ghost())
                                         .compact()
-                                        .icon(IconName::PanelBottom)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.toggle_split(SplitAxis::Horizontal, window, cx);
-                                        })),
-                                    if split == Some(SplitAxis::Horizontal) {
-                                        "Close split"
-                                    } else {
-                                        "Split horizontally"
-                                    },
-                                )),
+                                        .icon(icon)
+                                        .accessibility_label(label)
+                                        .tooltip(label)
+                                        .dropdown_menu(move |menu, _, _| {
+                                            let vertical_app = vertical_app.clone();
+                                            let horizontal_app = horizontal_app.clone();
+                                            menu.item(
+                                                PopupMenuItem::new(
+                                                    if split == Some(SplitAxis::Vertical) {
+                                                        "Close split"
+                                                    } else {
+                                                        "Split vertically"
+                                                    },
+                                                )
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = vertical_app.update(cx, |this, cx| {
+                                                        this.toggle_split(
+                                                            SplitAxis::Vertical,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    if split == Some(SplitAxis::Horizontal) {
+                                                        "Close split"
+                                                    } else {
+                                                        "Split horizontally"
+                                                    },
+                                                )
+                                                .on_click(move |_, window, cx| {
+                                                    let _ =
+                                                        horizontal_app.update(cx, |this, cx| {
+                                                            this.toggle_split(
+                                                                SplitAxis::Horizontal,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        });
+                                                }),
+                                            )
+                                        })
+                                }),
                         )
                     })
                     .child(

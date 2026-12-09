@@ -267,7 +267,7 @@ impl KoyoApp {
         if self.ai.pending || self.ai_messages().is_empty() {
             return;
         }
-        let config = match AiConfig::parse(&self.ai.config_json) {
+        let mut config = match AiConfig::parse(&self.ai.config_json) {
             Ok(config) => config,
             Err(error) => {
                 self.ai.config_error = error.clone();
@@ -278,6 +278,7 @@ impl KoyoApp {
                 return;
             }
         };
+        config.session_id = format!("koyo-thread-{}", self.ai.active_thread);
 
         self.ai.generation = self.ai.generation.wrapping_add(1);
         let generation = self.ai.generation;
@@ -339,7 +340,7 @@ impl KoyoApp {
         if prompt.is_empty() {
             return;
         }
-        let config = match AiConfig::parse(&self.ai.config_json) {
+        let mut config = match AiConfig::parse(&self.ai.config_json) {
             Ok(config) => config,
             Err(error) => {
                 self.ai.config_error = error.clone();
@@ -350,6 +351,7 @@ impl KoyoApp {
                 return;
             }
         };
+        config.session_id = format!("koyo-thread-{}", self.ai.active_thread);
 
         self.ai.input.update(cx, |input, cx| {
             input.set_value("", window, cx);

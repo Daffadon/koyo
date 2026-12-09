@@ -175,7 +175,7 @@ Open or create a SQL tab, write a statement, and click **Run query** or press `C
 When a statement is ready:
 
 - With text selected, only the selection runs.
-- With no selection, the whole editor runs.
+- With no selection, the statement under the cursor runs. Statements end at `;` or at a blank line, like DBeaver's default delimiter.
 - **Format** formats the selection or the whole editor.
 - **Cancel** stops a running query where the engine supports it.
 
@@ -393,7 +393,7 @@ History is capped by Settings → Data → Query history. Lowering the limit tri
 - `Ctrl/Cmd + W` closes the active tab.
 - `Ctrl + Tab` / `Ctrl + Shift + Tab` moves to the next or previous tab.
 - `Ctrl/Cmd + Shift + PageUp/PageDown` moves the active tab left or right.
-- The tab bar split buttons create a vertical or horizontal split.
+- The tab bar split button opens a menu to create a vertical or horizontal split, or close the split.
 - Drag a tab onto the other pane to move it.
 - Drag the pane divider to resize the split.
 - Click the move-tab button to send the active tab to the other pane.
@@ -430,29 +430,42 @@ Lists live connections without a visible tab. **Disconnect unused** closes them.
 
 ### About
 
-Shows the version, executable checksum, log path, and config path.
+Shows the version, executable checksum, log path, and config path. **Check for updates** reads the latest GitHub release. On Windows, **Download and install** verifies the installer against the release `SHA256SUMS`, then closes Koyo and starts the installer after the process exits. Unsaved work still asks before closing. Other platforms open the release page.
 
 ---
 
 ## Chapter 14. AI Assistant
 
-The AI panel is optional and needs an OpenAI-compatible provider before it can answer.
+The AI panel is optional and needs a provider before it can answer. Koyo supports `openai`, `anthropic` (alias `claude`), `gemini`, `opencode`, `opencode-go`, and `ollama`.
 
 1. Click the AI toggle or press `Ctrl/Cmd + Alt + B`.
 2. Open the AI settings button.
-3. Enter an OpenAI-compatible provider configuration and save.
+3. Enter a provider configuration and save.
 
 Minimal configuration:
 
 ```json
 {
-  "base_url": "https://api.openai.com/v1",
+  "provider": "openai",
   "api_key": "your-key",
   "model": "gpt-4o-mini"
 }
 ```
 
-`base_url` must use HTTPS unless it points at localhost. The model name is passed through to the provider.
+`base_url` is optional and defaults to the provider's endpoint. When set, it must use HTTPS unless it points at localhost. The model name is passed through to the provider. Provider defaults:
+
+| provider | default base_url |
+| --- | --- |
+| `openai` | `https://api.openai.com/v1` |
+| `anthropic` | `https://api.anthropic.com/v1` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta` |
+| `opencode` | `https://opencode.ai/inference/openai/v1` |
+| `opencode-go` | `https://opencode.ai/inference/go/openai/v1` |
+| `ollama` | `http://localhost:11434/v1` |
+
+`openai`, `opencode`, `opencode-go`, and `ollama` use the OpenAI chat completions API and accept `headers` overrides. `opencode-go` uses the same API key as the Go, Go Plus, or Go Teams plan. `ollama` runs locally and usually needs no `api_key`. `anthropic` and `gemini` use their native APIs.
+
+When you change `provider`, remove `base_url` so the new provider's default applies. Koyo drops a leftover `base_url` that belongs to a provider with a different API shape, for example OpenAI to Anthropic. Providers that share the OpenAI shape (`openai`, `opencode`, `opencode-go`, `ollama`) keep a leftover `base_url`, so clear it yourself when moving between them.
 
 Each request carries schema context only: engine, database, tables, columns, and keys. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read data. Generated SQL must still be run through the normal editor and confirmation flow.
 
