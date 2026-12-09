@@ -613,7 +613,7 @@ mod tests {
         state.sidebar_open = false;
         state.ai_open = true;
         state.ai_config_json =
-            r#"{"base_url":"https://example.test/v1","api_key":"ai_secret_value","model":"test"}"#
+            r#"{"provider":"gemini","base_url":"https://example.test/v1","api_key":"ai_secret_value","model":"test"}"#
                 .into();
         state.notifications.queries = true;
         state.notifications.exports = false;
@@ -648,6 +648,7 @@ mod tests {
         assert!(!loaded.sidebar_open);
         assert!(loaded.ai_open);
         assert!(loaded.ai_config_json.contains("ai_secret_value"));
+        assert!(loaded.ai_config_json.contains("\"provider\":\"gemini\""));
         assert!(loaded.notifications.queries);
         assert!(!loaded.notifications.exports);
         assert_eq!(loaded.idle_pool_size, 2);
