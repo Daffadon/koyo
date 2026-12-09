@@ -34,13 +34,21 @@ pub(crate) struct Placeholder {
 pub(crate) fn find_placeholders(sql: &str, engine: Engine) -> Vec<Placeholder> {
     let bytes = sql.as_bytes();
     let mut found = Vec::new();
+    let mut next_positional = 1usize;
+    let declared = if engine == Engine::SqlServer {
+        sqlserver_declared_vars(sql)
+    } else {
+        HashSet::new()
+    };
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
             b'\'' | b'"' | b'`' => {
                 index = skip_quoted(bytes, index, bytes[index], engine);
             }
-            b'[' if engine == Engine::SqlServer && bytes.get(index + 1) != Some(&b'[') => {
+            b'[' if (engine == Engine::SqlServer || is_sqlite_family(engine))
+                && bytes.get(index + 1) != Some(&b'[') =>
+            {
                 index = skip_quoted(bytes, index, b']', engine);
             }
             b'-' if bytes.get(index + 1) == Some(&b'-') => {
@@ -66,8 +74,74 @@ pub(crate) fn find_placeholders(sql: &str, engine: Engine) -> Vec<Placeholder> {
                             key: ParameterKey::Positional(position),
                             range: start..index,
                         });
+                        next_positional = next_positional.max(position + 1);
                     }
                 } else if let Some(end) = dollar_quoted_end(bytes, index) {
+                    index = end;
+                } else if is_sqlite_family(engine)
+                    && !prev_is_ident(bytes, index)
+                    && bytes
+                        .get(index + 1)
+                        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                {
+                    let end = bind_name_end(bytes, index + 1).unwrap_or(index + 1);
+                    found.push(Placeholder {
+                        key: ParameterKey::Named(sql[index + 1..end].to_string()),
+                        range: index..end,
+                    });
+                    index = end;
+                } else {
+                    index += 1;
+                }
+            }
+            b'?' if matches!(engine, Engine::Mysql | Engine::Mariadb) => {
+                found.push(Placeholder {
+                    key: ParameterKey::Positional(next_positional),
+                    range: index..index + 1,
+                });
+                next_positional += 1;
+                index += 1;
+            }
+            b'?' if is_sqlite_family(engine) => {
+                let start = index;
+                index += 1;
+                while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                    index += 1;
+                }
+                let position = if index > start + 1 {
+                    match sql[start + 1..index].parse::<usize>() {
+                        Ok(position) if position > 0 => {
+                            next_positional = next_positional.max(position + 1);
+                            position
+                        }
+                        _ => {
+                            index = start + 1;
+                            next_positional
+                        }
+                    }
+                } else {
+                    next_positional
+                };
+                next_positional = next_positional.max(position + 1);
+                found.push(Placeholder {
+                    key: ParameterKey::Positional(position),
+                    range: start..index,
+                });
+            }
+            b'@' if matches!(engine, Engine::SqlServer | Engine::Sqlite | Engine::D1) => {
+                if bytes.get(index + 1) == Some(&b'@') {
+                    // SQL Server system variables such as @@ROWCOUNT.
+                    index += 2;
+                } else if let Some(end) = bind_name_end(bytes, index + 1) {
+                    let name = &sql[index + 1..end];
+                    let declared_var = engine == Engine::SqlServer
+                        && declared.contains(&name.to_ascii_lowercase());
+                    if !declared_var {
+                        found.push(Placeholder {
+                            key: ParameterKey::Named(name.to_string()),
+                            range: index..end,
+                        });
+                    }
                     index = end;
                 } else {
                     index += 1;
@@ -103,11 +177,11 @@ pub(crate) fn find_placeholders(sql: &str, engine: Engine) -> Vec<Placeholder> {
                     index += 1;
                 }
             }
-            b':' if engine == Engine::Oracle => {
+            b':' if matches!(engine, Engine::Oracle | Engine::Sqlite | Engine::D1) => {
                 if matches!(bytes.get(index + 1), Some(b':') | Some(b'=')) {
                     // PostgreSQL-style casts and PL/SQL assignments are not binds.
                     index += 2;
-                } else if let Some(end) = oracle_bind_end(bytes, index + 1) {
+                } else if let Some(end) = bind_name_end(bytes, index + 1) {
                     let name = &sql[index + 1..end];
                     found.push(Placeholder {
                         key: ParameterKey::Named(name.to_string()),
@@ -206,7 +280,18 @@ fn is_number(value: &str) -> bool {
     value.parse::<f64>().is_ok()
 }
 
-fn oracle_bind_end(bytes: &[u8], start: usize) -> Option<usize> {
+fn is_sqlite_family(engine: Engine) -> bool {
+    matches!(engine, Engine::Sqlite | Engine::D1)
+}
+
+fn prev_is_ident(bytes: &[u8], index: usize) -> bool {
+    index > 0 && {
+        let previous = bytes[index - 1];
+        previous.is_ascii_alphanumeric() || matches!(previous, b'_' | b'$')
+    }
+}
+
+fn bind_name_end(bytes: &[u8], start: usize) -> Option<usize> {
     let first = *bytes.get(start)?;
     if !(first.is_ascii_alphabetic() || first == b'_' || first.is_ascii_digit()) {
         return None;
@@ -219,6 +304,91 @@ fn oracle_bind_end(bytes: &[u8], start: usize) -> Option<usize> {
         end += 1;
     }
     Some(end)
+}
+
+/// Collect SQL Server variables declared with DECLARE so they are not treated
+/// as parameters. Declarations share the `@name` syntax with parameters.
+fn sqlserver_declared_vars(sql: &str) -> HashSet<String> {
+    let bytes = sql.as_bytes();
+    let mut declared = HashSet::new();
+    let mut in_declare = false;
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\'' | b'"' => {
+                index = skip_quoted(bytes, index, bytes[index], Engine::SqlServer);
+            }
+            b'[' => {
+                index = skip_quoted(bytes, index, b']', Engine::SqlServer);
+            }
+            b'-' if bytes.get(index + 1) == Some(&b'-') => {
+                index = skip_line(bytes, index + 2);
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                index = skip_block_comment(bytes, index + 2);
+            }
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
+            b';' if depth == 0 => {
+                in_declare = false;
+                index += 1;
+            }
+            b'@' => {
+                if bytes.get(index + 1) == Some(&b'@') {
+                    index += 2;
+                } else if let Some(end) = bind_name_end(bytes, index + 1) {
+                    if in_declare {
+                        declared.insert(sql[index + 1..end].to_ascii_lowercase());
+                    }
+                    index = end;
+                } else {
+                    index += 1;
+                }
+            }
+            byte if byte.is_ascii_alphabetic() || byte == b'_' => {
+                let start = index;
+                while bytes.get(index).is_some_and(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'$' | b'#')
+                }) {
+                    index += 1;
+                }
+                if depth == 0 && sql[start..index].eq_ignore_ascii_case("declare") {
+                    in_declare = true;
+                } else if in_declare
+                    && depth == 0
+                    && matches!(
+                        sql[start..index].to_ascii_lowercase().as_str(),
+                        "select"
+                            | "insert"
+                            | "update"
+                            | "delete"
+                            | "merge"
+                            | "set"
+                            | "exec"
+                            | "execute"
+                            | "if"
+                            | "while"
+                            | "begin"
+                            | "print"
+                            | "return"
+                            | "throw"
+                            | "with"
+                    )
+                {
+                    in_declare = false;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    declared
 }
 
 pub(crate) fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8, engine: Engine) -> usize {
@@ -357,6 +527,76 @@ mod tests {
         assert!(keys("SELECT x::int FROM t WHERE y = ':notbind'", Engine::Oracle).is_empty());
         // Other engines keep colon text alone.
         assert!(keys("SELECT x::int FROM t WHERE id = :id", Engine::Postgres).is_empty());
+    }
+
+    #[test]
+    fn mysql_question_marks_are_positional() {
+        assert_eq!(
+            keys("SELECT * FROM t WHERE a = ? AND b = ?", Engine::Mysql),
+            vec![ParameterKey::Positional(1), ParameterKey::Positional(2)]
+        );
+        assert_eq!(
+            keys("SELECT * FROM t WHERE a = ?", Engine::Mariadb),
+            vec![ParameterKey::Positional(1)]
+        );
+
+        let sql = "UPDATE t SET a = ? WHERE b = ?";
+        let placeholders = find_placeholders(sql, Engine::Mysql);
+        let values = HashMap::from([
+            (ParameterKey::Positional(1), "1".to_string()),
+            (ParameterKey::Positional(2), "O'Brien".to_string()),
+        ]);
+        assert_eq!(
+            substitute(sql, &placeholders, &values, &HashMap::new(), Engine::Mysql),
+            "UPDATE t SET a = 1 WHERE b = 'O''Brien'"
+        );
+    }
+
+    #[test]
+    fn sqlite_family_supports_every_bind_form() {
+        let sql =
+            "SELECT * FROM t WHERE a = ? AND b = ?3 AND c = :c AND d = @d AND e = $e AND f = ?";
+        for engine in [Engine::Sqlite, Engine::D1] {
+            assert_eq!(
+                keys(sql, engine),
+                vec![
+                    ParameterKey::Positional(1),
+                    ParameterKey::Positional(3),
+                    ParameterKey::Named("c".into()),
+                    ParameterKey::Named("d".into()),
+                    ParameterKey::Named("e".into()),
+                    ParameterKey::Positional(4),
+                ],
+                "{engine:?}"
+            );
+        }
+        // A `$` inside an identifier is not a bind.
+        assert_eq!(
+            keys("SELECT a$b FROM t WHERE x = $e", Engine::Sqlite),
+            vec![ParameterKey::Named("e".into())]
+        );
+    }
+
+    #[test]
+    fn sqlserver_at_variables_and_functions_are_not_parameters() {
+        let sql = "DECLARE @local INT = 1;\nSELECT @local, @@ROWCOUNT FROM t WHERE id = @id AND note = 'x@y';";
+        assert_eq!(
+            keys(sql, Engine::SqlServer),
+            vec![ParameterKey::Named("id".into())]
+        );
+        assert_eq!(
+            keys("SELECT @local FROM t", Engine::Sqlite),
+            vec![ParameterKey::Named("local".into())],
+            "SQLite has no DECLARE, so @name is a bind"
+        );
+    }
+
+    #[test]
+    fn other_engines_keep_their_operators_and_variables() {
+        // PostgreSQL jsonb operators are not placeholders.
+        assert!(keys("SELECT data ? 'key' FROM t WHERE id = ?", Engine::Postgres).is_empty());
+        // MySQL session variables are not binds; binds use `?`.
+        assert!(keys("SELECT @user_var FROM t WHERE id = ?", Engine::Mysql).len() == 1);
     }
 
     #[test]

@@ -202,10 +202,14 @@ Supported placeholder styles:
 
 | Syntax | Example | Notes |
 | --- | --- | --- |
-| Named braces | `{{status}}` | One field per distinct name. |
+| Named braces | `{{status}}` | One field per distinct name, every engine. |
 | Named brackets | `[[sort_column]]` | Same as braces; useful visually for fragments. |
-| Positional | `$1`, `$2` | One field per position. |
-| Oracle binds | `:id`, `:1` | Only in Oracle connections; `:=` and `::` are ignored. |
+| Positional | `$1`, `$2` | One field per position, every engine. |
+| MySQL `?` | `WHERE id = ?` | MySQL and MariaDB; numbered in appearance order. |
+| SQLite `?` | `WHERE id = ?`, `?3` | SQLite and D1. Bare `?` takes the next index. |
+| Colon binds | `:id`, `:1` | Oracle, SQLite, and D1; `:=` and `::` are ignored. |
+| At binds | `@id` | SQL Server, SQLite, and D1. SQL Server `@@` system variables and `DECLARE @name` variables are skipped. |
+| Dollar binds | `$id` | SQLite and D1 when `$` starts a token; `$1` stays positional. |
 
 A general example:
 
@@ -242,6 +246,8 @@ Raw SQL bypasses escaping. Only use it with values you control.
 ### Details
 
 - Placeholders inside strings, comments, quoted identifiers, and PostgreSQL dollar-quoted bodies are ignored.
+- PostgreSQL `?`, `?|`, and `?&` jsonb operators are not placeholders.
+- MySQL `@name` session variables are not placeholders; MySQL binds use `?`.
 - Repeated names share one field.
 - Only the selected SQL is scanned.
 - Values are substituted before execution; `$1` is not sent as a native driver bind parameter.
