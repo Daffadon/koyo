@@ -361,11 +361,8 @@ fn render_data_row(
         } if staged_key == key => Some(values),
         _ => None,
     });
-    let copy_row_text = Rc::new(row_copy_text(page, staged, row_index));
     let app = cx.entity();
 
-    let row_text_for_rail = Rc::clone(&copy_row_text);
-    let row_text_for_keyboard = Rc::clone(&row_text_for_rail);
     let mut row_view = h_flex()
         .relative()
         .id(SharedString::from(format!(
@@ -400,9 +397,6 @@ fn render_data_row(
             && !column.identity
             && !row.truncated.get(column_index).copied().unwrap_or(false);
         let tooltip_value = value.as_ref().filter(|value| !value.is_empty()).cloned();
-        let copy_value = value.clone().unwrap_or_default();
-        let copy_row = Rc::clone(&copy_row_text);
-        let keyboard_copy = copy_value.clone();
         let keyboard_can_edit = can_edit;
         let cell = keyboard_row(
             div()
@@ -445,7 +439,7 @@ fn render_data_row(
                 if keyboard_can_edit {
                     this.open_cell_editor(tab_id, row_index, column_index, window, cx);
                 } else {
-                    this.copy_to_clipboard(keyboard_copy.clone(), "Copied cell.", cx);
+                    this.copy_table_cell(tab_id, row_index, column_index, cx);
                 }
             },
         );
@@ -456,15 +450,19 @@ fn render_data_row(
         };
         let menu_app = app.clone();
         row_view = row_view.child(cell.context_menu(move |menu, _, _| {
-            let cell = copy_value.clone();
-            let row = copy_row.clone();
+            let value_app = menu_app.clone();
+            let row_app = menu_app.clone();
             let menu_app = menu_app.clone();
             let mut menu = menu
                 .item(PopupMenuItem::new("Copy value").on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(cell.clone()));
+                    let _ = value_app.update(cx, |this, cx| {
+                        this.copy_table_cell(tab_id, row_index, column_index, cx);
+                    });
                 }))
                 .item(PopupMenuItem::new("Copy row").on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(row.to_string()));
+                    let _ = row_app.update(cx, |this, cx| {
+                        this.copy_table_row(tab_id, row_index, cx);
+                    });
                 }));
             if editable && connected {
                 menu = menu.separator().item(
@@ -540,7 +538,7 @@ fn render_data_row(
                     .cursor_pointer()
                     .hover(|style| style.text_color(palette.foreground))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.copy_to_clipboard(row_text_for_rail.to_string(), "Copied row.", cx);
+                        this.copy_table_row(tab_id, row_index, cx);
                     }))
                     .child(row_number.to_string())
                     .when(deleted, |this| {
@@ -554,36 +552,11 @@ fn render_data_row(
         &palette,
         cx,
         move |this, _, cx| {
-            this.copy_to_clipboard(row_text_for_keyboard.to_string(), "Copied row.", cx);
+            this.copy_table_row(tab_id, row_index, cx);
         },
     ));
 
     row_view.into_any_element()
-}
-
-fn row_copy_text(page: &TablePage, staged: &[StagedChange], row_index: usize) -> String {
-    let Some(row) = page.rows.get(row_index) else {
-        return String::new();
-    };
-    let update_values = staged.iter().find_map(|change| match change {
-        StagedChange::Update {
-            key: staged_key,
-            values,
-            ..
-        } if staged_key == &row.key => Some(values),
-        _ => None,
-    });
-    page.columns
-        .iter()
-        .enumerate()
-        .map(|(column_index, column)| {
-            update_values
-                .and_then(|values| values.get(&column.name).cloned())
-                .unwrap_or_else(|| row.values.get(column_index).cloned().flatten())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join("\t")
 }
 
 #[allow(clippy::too_many_arguments)]

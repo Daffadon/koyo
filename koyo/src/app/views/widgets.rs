@@ -355,7 +355,11 @@ pub(super) fn value_text(value: &Option<String>, palette: &Palette) -> AnyElemen
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .child(value.replace('\n', " ").replace('\r', " "))
+            .child(if value.contains(['\n', '\r']) {
+                value.replace(['\n', '\r'], " ")
+            } else {
+                value.clone()
+            })
             .into_any_element(),
     }
 }
