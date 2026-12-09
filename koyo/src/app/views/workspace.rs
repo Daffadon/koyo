@@ -377,24 +377,8 @@ impl KoyoApp {
                                 .selected_index(selected)
                                 .children(tabs)
                                 .suffix(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .when_some(tab_id, |this, _| {
-                                            this.child(widgets::top_bar_tooltip(
-                                                Button::new(("pane-close-tab", index))
-                                                    .ghost()
-                                                    .compact()
-                                                    .icon(IconName::Close)
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.close_active_tab(window, cx);
-                                                        },
-                                                    )),
-                                                "Close tab",
-                                            ))
-                                        })
-                                        .child(widgets::top_bar_tooltip(
+                                    h_flex().items_center().gap_1().child(
+                                        widgets::top_bar_tooltip(
                                             Button::new(("pane-new-tab", index))
                                                 .ghost()
                                                 .compact()
@@ -406,7 +390,8 @@ impl KoyoApp {
                                                     },
                                                 )),
                                             "New tab",
-                                        )),
+                                        ),
+                                    ),
                                 ),
                         ),
                     )
