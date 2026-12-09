@@ -393,7 +393,7 @@ History is capped by Settings → Data → Query history. Lowering the limit tri
 - `Ctrl/Cmd + W` closes the active tab.
 - `Ctrl + Tab` / `Ctrl + Shift + Tab` moves to the next or previous tab.
 - `Ctrl/Cmd + Shift + PageUp/PageDown` moves the active tab left or right.
-- The tab bar split buttons create a vertical or horizontal split.
+- The tab bar split button opens a menu to create a vertical or horizontal split, or close the split.
 - Drag a tab onto the other pane to move it.
 - Drag the pane divider to resize the split.
 - Click the move-tab button to send the active tab to the other pane.
