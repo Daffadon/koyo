@@ -2,14 +2,15 @@ use std::sync::Arc;
 
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::Textarea;
+use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, Size};
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{AiMessage, AiRole, KoyoApp, Palette};
+use crate::app::{AiMessage, AiProvider, AiRole, KoyoApp, Palette};
 
 pub(super) fn render(
     app: &KoyoApp,
@@ -180,6 +181,30 @@ pub(super) fn render(
             "Delete chat",
         ));
 
+    let weak_app = cx.entity().downgrade();
+    let provider_button = Button::new("ai-provider")
+        .secondary()
+        .compact()
+        .label(app.ai.settings_provider.label())
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            for provider in AiProvider::ALL {
+                let weak_app = weak_app.clone();
+                menu = menu.item(PopupMenuItem::new(provider.label()).on_click(
+                    move |_, window, cx| {
+                        let _ = weak_app.update(cx, |this, cx| {
+                            this.ai.settings_provider = provider;
+                            let placeholder = provider.default_base_url();
+                            this.ai.base_url_input.update(cx, |input, cx| {
+                                input.set_placeholder(placeholder, window, cx);
+                            });
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
+            menu
+        });
     let settings = v_flex()
         .id("ai-settings")
         .flex_1()
@@ -194,38 +219,93 @@ pub(super) fn render(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("AI provider"),
+                        .child("Provider"),
                 )
+                .child(provider_button)
                 .child(
                     div()
                         .text_xs()
                         .text_color(palette.muted)
                         .whitespace_normal()
+                        .child("Keys are stored in encrypted state.enc."),
+                ),
+        )
+        .child(
+            v_flex().gap_1().child(label_text("Model", palette)).child(
+                Input::new(&app.ai.model_input)
+                    .aria_label("AI model")
+                    .w_full()
+                    .with_size(Size::Small),
+            ),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .child(label_text("API key", palette))
+                .child(
+                    Input::new(&app.ai.api_key_input)
+                        .aria_label("AI API key")
+                        .w_full()
+                        .with_size(Size::Small),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .child(label_text("Base URL (optional)", palette))
+                .child(
+                    Input::new(&app.ai.base_url_input)
+                        .aria_label("AI base URL")
+                        .w_full()
+                        .with_size(Size::Small),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .child(label_text("System prompt (optional)", palette))
+                .child(
+                    div()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.background)
+                        .p_2()
                         .child(
-                            "Set provider to openai, anthropic (claude), gemini, opencode, opencode-go, or ollama. base_url is optional and defaults to the provider's endpoint. Use api_key, model, system_prompt, temperature, max_tokens, and optional headers. system_prompt is appended after Koyo's built-in policy; it cannot replace it. Values are stored in encrypted state.enc.",
+                            Textarea::new(&app.ai.config_input)
+                                .aria_label("AI system prompt")
+                                .w_full()
+                                .h(px(120.0))
+                                .bordered(false),
                         ),
                 ),
         )
         .child(
-            div()
-                .text_xs()
-                .text_color(palette.muted)
-                .child("Settings JSON"),
-        )
-        .child(
-            div()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .p_2()
+            h_flex()
+                .gap_3()
                 .child(
-                    Textarea::new(&app.ai.config_input)
-                        .aria_label("AI provider settings JSON")
-                        .w_full()
-                        .h(px(320.0))
-                        .bordered(false)
-                        .font_family(cx.theme().mono_font_family.clone()),
+                    v_flex()
+                        .flex_1()
+                        .gap_1()
+                        .child(label_text("Temperature", palette))
+                        .child(
+                            Input::new(&app.ai.temperature_input)
+                                .aria_label("AI temperature")
+                                .w_full()
+                                .with_size(Size::Small),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap_1()
+                        .child(label_text("Max tokens", palette))
+                        .child(
+                            Input::new(&app.ai.max_tokens_input)
+                                .aria_label("AI max tokens")
+                                .w_full()
+                                .with_size(Size::Small),
+                        ),
                 ),
         )
         .when(!app.ai.config_error.is_empty(), |this| {
@@ -450,6 +530,10 @@ pub(super) fn render(
             this.child(thread_bar).child(chat).child(composer)
         })
         .into_any_element()
+}
+
+fn label_text(text: &'static str, palette: &Palette) -> impl IntoElement {
+    div().text_xs().text_color(palette.muted).child(text)
 }
 
 fn block_images(_: &SharedUri) -> ImageSource {

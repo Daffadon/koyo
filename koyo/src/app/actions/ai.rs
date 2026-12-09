@@ -147,7 +147,7 @@ impl KoyoApp {
             self.ai.settings_open = true;
             self.load_ai_config_input(window, cx);
         }
-        self.ai.config_input.update(cx, |input, cx| {
+        self.ai.api_key_input.update(cx, |input, cx| {
             input.focus(window, cx);
         });
         cx.notify();
@@ -164,10 +164,81 @@ impl KoyoApp {
     }
 
     pub(crate) fn save_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let json = self.ai.config_input.read(cx).value().to_string();
+        let seed = AiConfig::parse(&self.ai.config_json)
+            .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
+            .expect("default AI config parses");
+        let base_url = self.ai.base_url_input.read(cx).value().trim().to_string();
+        let api_key = self.ai.api_key_input.read(cx).value().trim().to_string();
+        let model = self.ai.model_input.read(cx).value().trim().to_string();
+        let system_prompt = self.ai.config_input.read(cx).value().trim().to_string();
+        let temperature_text = self
+            .ai
+            .temperature_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let max_tokens_text = self.ai.max_tokens_input.read(cx).value().trim().to_string();
+        let temperature = if temperature_text.is_empty() {
+            None
+        } else {
+            match temperature_text.parse::<f32>() {
+                Ok(value) if (0.0..=2.0).contains(&value) => Some(value),
+                Ok(_) => {
+                    self.ai.config_error = "Temperature must be between 0 and 2.".into();
+                    cx.notify();
+                    return;
+                }
+                Err(_) => {
+                    self.ai.config_error = "Temperature must be a number.".into();
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        let max_tokens = if max_tokens_text.is_empty() {
+            2048
+        } else {
+            match max_tokens_text.parse::<u32>() {
+                Ok(value) if value > 0 => value,
+                _ => {
+                    self.ai.config_error = "Max tokens must be a positive number.".into();
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        let json = serde_json::json!({
+            "provider": self.ai.settings_provider.as_str(),
+            "base_url": base_url,
+            "api_key": api_key,
+            "model": model,
+            "system_prompt": system_prompt,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "headers": seed.headers,
+        });
+        let json = match serde_json::to_string_pretty(&json) {
+            Ok(json) => json,
+            Err(error) => {
+                self.ai.config_error = format!("Could not encode AI configuration: {error}");
+                cx.notify();
+                return;
+            }
+        };
         match AiConfig::parse(&json) {
             Ok(config) => {
-                self.ai.config_json = json;
+                let normalized = serde_json::json!({
+                    "provider": config.provider.as_str(),
+                    "base_url": config.base_url,
+                    "api_key": config.api_key,
+                    "model": config.model,
+                    "system_prompt": config.system_prompt,
+                    "temperature": config.temperature,
+                    "max_tokens": config.max_tokens,
+                    "headers": config.headers,
+                });
+                self.ai.config_json = serde_json::to_string_pretty(&normalized).unwrap_or(json);
                 self.ai.config_error.clear();
                 self.ai.model = config.model;
                 self.ai.settings_open = false;
@@ -529,10 +600,27 @@ impl KoyoApp {
             .collect()
     }
 
-    fn load_ai_config_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let json = self.ai.config_json.clone();
+    fn load_ai_config_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let config = AiConfig::parse(&self.ai.config_json)
+            .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
+            .expect("default AI config parses");
+        self.ai.settings_provider = config.provider;
+        set_input(&self.ai.api_key_input, &config.api_key, window, cx);
+        set_input(&self.ai.model_input, &config.model, window, cx);
+        set_input(&self.ai.base_url_input, &config.base_url, window, cx);
+        let temperature = config
+            .temperature
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        set_input(&self.ai.temperature_input, &temperature, window, cx);
+        set_input(
+            &self.ai.max_tokens_input,
+            &config.max_tokens.to_string(),
+            window,
+            cx,
+        );
         self.ai.config_input.update(cx, |input, cx| {
-            input.set_value(json, window, cx);
+            input.set_value(config.system_prompt, window, cx);
         });
     }
 
