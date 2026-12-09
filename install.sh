@@ -10,7 +10,7 @@
 # macOS installs Koyo.app to /Applications, or ~/Applications when
 # /Applications is not writable. Set KOYO_APP_DIR to choose another directory.
 #
-# Pin a release with KOYO_VERSION=v0.3.28.
+# Pin a release with KOYO_VERSION=v0.3.29.
 set -eu
 
 REPO=${KOYO_REPO:-Daffadon/koyo}
