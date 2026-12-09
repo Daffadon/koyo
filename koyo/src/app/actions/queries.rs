@@ -414,6 +414,8 @@ impl KoyoApp {
                 query.running = false;
                 let cancelled = query.cancelling;
                 query.cancelling = false;
+                // Surface the outcome even when the results pane was collapsed.
+                query.results_collapsed = false;
                 let duration_ms = started.elapsed().as_millis();
                 query.duration_ms = Some(duration_ms);
                 let success = result.is_ok();
