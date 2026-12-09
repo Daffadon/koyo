@@ -194,7 +194,7 @@ pub(super) fn render(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("OpenAI-compatible provider"),
+                        .child("AI provider"),
                 )
                 .child(
                     div()
@@ -202,7 +202,7 @@ pub(super) fn render(
                         .text_color(palette.muted)
                         .whitespace_normal()
                         .child(
-                            "Use base_url, api_key, model, system_prompt, temperature, max_tokens, and optional headers. system_prompt is appended after Koyo's built-in policy; it cannot replace it. Values are stored in encrypted state.enc.",
+                            "Set provider to openai, anthropic (claude), gemini, opencode, opencode-go, or ollama. base_url is optional and defaults to the provider's endpoint. Use api_key, model, system_prompt, temperature, max_tokens, and optional headers. system_prompt is appended after Koyo's built-in policy; it cannot replace it. Values are stored in encrypted state.enc.",
                         ),
                 ),
         )
@@ -302,9 +302,7 @@ pub(super) fn render(
                         .text_color(palette.muted)
                         .text_center()
                         .whitespace_normal()
-                        .child(
-                            "Use the settings button to configure an OpenAI-compatible provider.",
-                        ),
+                        .child("Use the settings button to configure an AI provider."),
                 )
                 .child(
                     Button::new("ai-empty-settings")

@@ -436,23 +436,36 @@ Shows the version, executable checksum, log path, and config path. **Check for u
 
 ## Chapter 14. AI Assistant
 
-The AI panel is optional and needs an OpenAI-compatible provider before it can answer.
+The AI panel is optional and needs a provider before it can answer. Koyo supports `openai`, `anthropic` (alias `claude`), `gemini`, `opencode`, `opencode-go`, and `ollama`.
 
 1. Click the AI toggle or press `Ctrl/Cmd + Alt + B`.
 2. Open the AI settings button.
-3. Enter an OpenAI-compatible provider configuration and save.
+3. Enter a provider configuration and save.
 
 Minimal configuration:
 
 ```json
 {
-  "base_url": "https://api.openai.com/v1",
+  "provider": "openai",
   "api_key": "your-key",
   "model": "gpt-4o-mini"
 }
 ```
 
-`base_url` must use HTTPS unless it points at localhost. The model name is passed through to the provider.
+`base_url` is optional and defaults to the provider's endpoint. When set, it must use HTTPS unless it points at localhost. The model name is passed through to the provider. Provider defaults:
+
+| provider | default base_url |
+| --- | --- |
+| `openai` | `https://api.openai.com/v1` |
+| `anthropic` | `https://api.anthropic.com/v1` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta` |
+| `opencode` | `https://opencode.ai/inference/openai/v1` |
+| `opencode-go` | `https://opencode.ai/inference/go/openai/v1` |
+| `ollama` | `http://localhost:11434/v1` |
+
+`openai`, `opencode`, `opencode-go`, and `ollama` use the OpenAI chat completions API and accept `headers` overrides. `opencode-go` uses the same API key as the Go, Go Plus, or Go Teams plan. `ollama` runs locally and usually needs no `api_key`. `anthropic` and `gemini` use their native APIs.
+
+When you change `provider`, remove `base_url` so the new provider's default applies. Koyo drops a leftover `base_url` that belongs to a provider with a different API shape, for example OpenAI to Anthropic. Providers that share the OpenAI shape (`openai`, `opencode`, `opencode-go`, `ollama`) keep a leftover `base_url`, so clear it yourself when moving between them.
 
 Each request carries schema context only: engine, database, tables, columns, and keys. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read data. Generated SQL must still be run through the normal editor and confirmation flow.
 
