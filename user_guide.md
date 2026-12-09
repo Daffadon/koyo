@@ -205,6 +205,7 @@ Supported placeholder styles:
 | Named braces | `{{status}}` | One field per distinct name. |
 | Named brackets | `[[sort_column]]` | Same as braces; useful visually for fragments. |
 | Positional | `$1`, `$2` | One field per position. |
+| Oracle binds | `:id`, `:1` | Only in Oracle connections; `:=` and `::` are ignored. |
 
 A general example:
 

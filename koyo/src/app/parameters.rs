@@ -103,6 +103,21 @@ pub(crate) fn find_placeholders(sql: &str, engine: Engine) -> Vec<Placeholder> {
                     index += 1;
                 }
             }
+            b':' if engine == Engine::Oracle => {
+                if matches!(bytes.get(index + 1), Some(b':') | Some(b'=')) {
+                    // PostgreSQL-style casts and PL/SQL assignments are not binds.
+                    index += 2;
+                } else if let Some(end) = oracle_bind_end(bytes, index + 1) {
+                    let name = &sql[index + 1..end];
+                    found.push(Placeholder {
+                        key: ParameterKey::Named(name.to_string()),
+                        range: index..end,
+                    });
+                    index = end;
+                } else {
+                    index += 1;
+                }
+            }
             _ => index += 1,
         }
     }
@@ -189,6 +204,21 @@ fn is_number(value: &str) -> bool {
         return false;
     }
     value.parse::<f64>().is_ok()
+}
+
+fn oracle_bind_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let first = *bytes.get(start)?;
+    if !(first.is_ascii_alphabetic() || first == b'_' || first.is_ascii_digit()) {
+        return None;
+    }
+    let mut end = start;
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'$' | b'#'))
+    {
+        end += 1;
+    }
+    Some(end)
 }
 
 pub(crate) fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8, engine: Engine) -> usize {
@@ -299,6 +329,34 @@ mod tests {
             keys("SELECT 1 # {{ignored}}\n, {{kept}}", Engine::Mysql)
                 == vec![ParameterKey::Named("kept".into())]
         );
+    }
+
+    #[test]
+    fn oracle_colon_binds_are_placeholders() {
+        assert_eq!(
+            keys(
+                "SELECT * FROM t WHERE id = :id AND name = :name AND n = :1 AND lbl = :2",
+                Engine::Oracle
+            ),
+            vec![
+                ParameterKey::Named("id".into()),
+                ParameterKey::Named("name".into()),
+                ParameterKey::Named("1".into()),
+                ParameterKey::Named("2".into()),
+            ]
+        );
+
+        // Assignments, casts, quoted text, and comments are not binds.
+        assert_eq!(
+            keys(
+                "BEGIN n := :real; -- :ignored\n v := 't:lit'; END;",
+                Engine::Oracle
+            ),
+            vec![ParameterKey::Named("real".into())]
+        );
+        assert!(keys("SELECT x::int FROM t WHERE y = ':notbind'", Engine::Oracle).is_empty());
+        // Other engines keep colon text alone.
+        assert!(keys("SELECT x::int FROM t WHERE id = :id", Engine::Postgres).is_empty());
     }
 
     #[test]
