@@ -527,7 +527,7 @@ pub(super) fn render_dialog(
                     )
                     .child(
                         Button::new("dialog-test")
-                            .secondary()
+                            .outline()
                             .label(if dialog.busy && dialog.test_abort.is_some() {
                                 "Testing..."
                             } else {
