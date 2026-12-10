@@ -13,6 +13,30 @@ use uuid::Uuid;
 use super::notifications::ToastCategory;
 use crate::app::*;
 
+fn table_cell_text(table: &TableTab, row_index: usize, column_index: usize) -> Option<String> {
+    let page = table.page.as_ref()?;
+    let row = page.rows.get(row_index)?;
+    let column = page.columns.get(column_index)?;
+    let staged = table.staged.iter().find_map(|change| match change {
+        StagedChange::Update { key, values, .. } if key == &row.key => Some(values),
+        _ => None,
+    });
+    if let Some(value) = staged.and_then(|values| values.get(&column.name)) {
+        return value.clone();
+    }
+    row.values.get(column_index).cloned().flatten()
+}
+
+fn table_row_text(table: &TableTab, row_index: usize) -> String {
+    let Some(page) = table.page.as_ref() else {
+        return String::new();
+    };
+    (0..page.columns.len())
+        .map(|column_index| table_cell_text(table, row_index, column_index).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
 fn definition_from_output(
     engine: Engine,
     kind: SchemaObjectKind,
@@ -414,6 +438,8 @@ impl KoyoApp {
                 query.running = false;
                 let cancelled = query.cancelling;
                 query.cancelling = false;
+                // Surface the outcome even when the results pane was collapsed.
+                query.results_collapsed = false;
                 let duration_ms = started.elapsed().as_millis();
                 query.duration_ms = Some(duration_ms);
                 let success = result.is_ok();
@@ -668,6 +694,88 @@ impl KoyoApp {
         cx.write_to_clipboard(ClipboardItem::new_string(csv));
         self.workspace.tabs[index].notice = "Copied active result as CSV.".into();
         cx.notify();
+    }
+
+    pub(crate) fn copy_result_cell(
+        &mut self,
+        tab_id: u64,
+        result_index: usize,
+        row_index: usize,
+        column_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let text = match &self.workspace.tabs[index].body {
+            TabBody::Query(query) => query
+                .output
+                .as_ref()
+                .and_then(|output| output.result_sets.get(result_index))
+                .and_then(|result| result.rows.get(row_index))
+                .and_then(|row| row.get(column_index))
+                .cloned()
+                .flatten()
+                .unwrap_or_default(),
+            TabBody::Table(_) => return,
+        };
+        self.copy_to_clipboard(text, "Copied cell.", cx);
+    }
+
+    pub(crate) fn copy_result_row(
+        &mut self,
+        tab_id: u64,
+        result_index: usize,
+        row_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let text = match &self.workspace.tabs[index].body {
+            TabBody::Query(query) => query
+                .output
+                .as_ref()
+                .and_then(|output| output.result_sets.get(result_index))
+                .and_then(|result| result.rows.get(row_index))
+                .map(|row| {
+                    row.iter()
+                        .map(|value| value.as_deref().unwrap_or(""))
+                        .collect::<Vec<_>>()
+                        .join("\t")
+                })
+                .unwrap_or_default(),
+            TabBody::Table(_) => return,
+        };
+        self.copy_to_clipboard(text, "Copied row.", cx);
+    }
+
+    pub(crate) fn copy_table_cell(
+        &mut self,
+        tab_id: u64,
+        row_index: usize,
+        column_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let text = match &self.workspace.tabs[index].body {
+            TabBody::Table(table) => table_cell_text(table, row_index, column_index),
+            TabBody::Query(_) => return,
+        };
+        self.copy_to_clipboard(text.unwrap_or_default(), "Copied cell.", cx);
+    }
+
+    pub(crate) fn copy_table_row(&mut self, tab_id: u64, row_index: usize, cx: &mut Context<Self>) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let text = match &self.workspace.tabs[index].body {
+            TabBody::Table(table) => table_row_text(table, row_index),
+            TabBody::Query(_) => return,
+        };
+        self.copy_to_clipboard(text, "Copied row.", cx);
     }
 
     pub(crate) fn download_active_result(

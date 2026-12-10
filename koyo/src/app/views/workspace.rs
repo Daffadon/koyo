@@ -170,7 +170,6 @@ impl KoyoApp {
                             .flex_basis(px(0.0))
                             .min_h(px(0.0))
                             .w_full()
-                            .h_full()
                             .child(first),
                     )
                     .child(
@@ -195,7 +194,6 @@ impl KoyoApp {
                             .flex_basis(px(0.0))
                             .min_h(px(0.0))
                             .w_full()
-                            .h_full()
                             .child(second),
                     )
                     .into_any_element()

@@ -69,6 +69,24 @@ impl CompletionCatalog {
     }
 }
 
+const COMPLETION_WINDOW_BYTES: usize = 128 * 1024;
+
+/// Copy at most a window around the cursor. Large scripts otherwise pay a
+/// full-text copy and tokenize for every completion trigger.
+fn completion_window(text: &Rope, offset: usize) -> (String, usize) {
+    let len_bytes = text.char_to_byte_idx(text.len_chars());
+    let offset = offset.min(len_bytes);
+    if len_bytes <= COMPLETION_WINDOW_BYTES {
+        return (text.to_string(), offset);
+    }
+    let half = COMPLETION_WINDOW_BYTES / 2;
+    let start_byte = offset.saturating_sub(half);
+    let start = text.char_to_byte_idx(text.byte_to_char_idx(start_byte));
+    let end_byte = (start + COMPLETION_WINDOW_BYTES).min(len_bytes);
+    let end = text.char_to_byte_idx(text.byte_to_char_idx(end_byte));
+    (text.slice(start..end).to_string(), offset - start)
+}
+
 pub(crate) struct SqlCompletionProvider {
     catalog: Rc<RefCell<CompletionCatalog>>,
 }
@@ -95,7 +113,7 @@ impl CompletionProvider for SqlCompletionProvider {
         _cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let manual = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
-        let text = text.to_string();
+        let (text, offset) = completion_window(text, offset);
         let offset = offset.min(text.len());
         let offset = text.floor_char_boundary(offset);
         let before = &text[..offset];
@@ -793,6 +811,22 @@ const SQL_KEYWORDS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_window_keeps_small_text_and_bounds_large_text() {
+        let rope = Rope::from_str("SELECT 1");
+        let (text, offset) = completion_window(&rope, 6);
+        assert_eq!(text, "SELECT 1");
+        assert_eq!(offset, 6);
+
+        let large = "x".repeat(COMPLETION_WINDOW_BYTES * 2);
+        let rope = Rope::from_str(&large);
+        let cursor = COMPLETION_WINDOW_BYTES + 100;
+        let (text, offset) = completion_window(&rope, cursor);
+        assert!(text.len() <= COMPLETION_WINDOW_BYTES);
+        assert_eq!(offset, COMPLETION_WINDOW_BYTES / 2);
+        assert!(text.starts_with('x'));
+    }
 
     #[test]
     fn schema_filter_narrows_tables_case_insensitively() {

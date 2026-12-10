@@ -98,11 +98,44 @@ impl KoyoApp {
                 .submit_on_enter(true)
                 .auto_grow(1, 6)
         });
-        let ai_config_seed = ai_config_json.clone();
+        let ai_seed = AiConfig::parse(&ai_config_json)
+            .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
+            .expect("default AI config parses");
+        let ai_api_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("API key")
+                .default_value(ai_seed.api_key.clone())
+        });
+        let ai_model_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("gpt-4o-mini")
+                .default_value(ai_seed.model.clone())
+        });
+        let ai_base_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(ai_seed.provider.default_base_url())
+                .default_value(ai_seed.base_url.clone())
+        });
+        let ai_temperature_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("0.2")
+                .default_value(
+                    ai_seed
+                        .temperature
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                )
+        });
+        let ai_max_tokens_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("2048")
+                .default_value(ai_seed.max_tokens.to_string())
+        });
         let ai_config_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .default_value(ai_config_seed)
-                .auto_grow(6, 20)
+                .default_value(ai_seed.system_prompt.clone())
+                .auto_grow(3, 10)
         });
         let explorer_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search tables"));
         let profile_filter =
@@ -188,6 +221,12 @@ impl KoyoApp {
                 config_json: ai_config_json,
                 model: ai_model,
                 config_error: ai_config_error,
+                settings_provider: ai_seed.provider,
+                api_key_input: ai_api_key_input,
+                model_input: ai_model_input,
+                base_url_input: ai_base_url_input,
+                temperature_input: ai_temperature_input,
+                max_tokens_input: ai_max_tokens_input,
                 threads: ai_threads,
                 active_thread: ai_active_thread,
                 next_thread_id: next_ai_thread_id,

@@ -540,7 +540,7 @@ pub(crate) enum AiProvider {
 }
 
 impl AiProvider {
-    const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::OpenAi,
         Self::Anthropic,
         Self::Gemini,
@@ -549,7 +549,29 @@ impl AiProvider {
         Self::Ollama,
     ];
 
-    fn parse_name(raw: &str) -> Option<Self> {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            AiProvider::OpenAi => "openai",
+            AiProvider::Anthropic => "anthropic",
+            AiProvider::Gemini => "gemini",
+            AiProvider::OpenCode => "opencode",
+            AiProvider::OpenCodeGo => "opencode-go",
+            AiProvider::Ollama => "ollama",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            AiProvider::OpenAi => "OpenAI",
+            AiProvider::Anthropic => "Anthropic (Claude)",
+            AiProvider::Gemini => "Google Gemini",
+            AiProvider::OpenCode => "OpenCode",
+            AiProvider::OpenCodeGo => "OpenCode Go",
+            AiProvider::Ollama => "Ollama (local)",
+        }
+    }
+
+    pub(crate) fn parse_name(raw: &str) -> Option<Self> {
         let name = raw.trim().to_ascii_lowercase().replace('_', "-");
         match name.as_str() {
             "" | "openai" | "open-ai" | "openai-compatible" => Some(Self::OpenAi),
@@ -562,7 +584,7 @@ impl AiProvider {
         }
     }
 
-    fn default_base_url(self) -> &'static str {
+    pub(crate) fn default_base_url(self) -> &'static str {
         match self {
             AiProvider::OpenAi => "https://api.openai.com/v1",
             AiProvider::Anthropic => "https://api.anthropic.com/v1",

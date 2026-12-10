@@ -14,7 +14,7 @@ use koyo_core::models::{
 };
 use koyo_core::{ProfileStore, SessionManager};
 
-use super::ai::AiThread;
+use super::ai::{AiProvider, AiThread};
 use super::completion::CompletionCatalog;
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
@@ -324,6 +324,12 @@ pub(crate) struct AiState {
     pub(crate) config_json: String,
     pub(crate) model: String,
     pub(crate) config_error: String,
+    pub(crate) settings_provider: AiProvider,
+    pub(crate) api_key_input: Entity<InputState>,
+    pub(crate) model_input: Entity<InputState>,
+    pub(crate) base_url_input: Entity<InputState>,
+    pub(crate) temperature_input: Entity<InputState>,
+    pub(crate) max_tokens_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,
     pub(crate) next_thread_id: u64,

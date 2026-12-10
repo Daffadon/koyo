@@ -177,10 +177,15 @@ pub(crate) fn apply_theme(choice: ThemeChoice, cx: &mut App) {
         ThemeChoice::Light => ThemeMode::Light,
     };
     Theme::change(mode, None, cx);
-    Theme::update(cx, |theme| match choice {
-        ThemeChoice::Dark => apply_dark(theme),
-        ThemeChoice::Light => apply_light(theme),
-        ThemeChoice::Kimi => apply_kimi(theme),
+    Theme::update(cx, |theme| {
+        // A painted outer ring plus a tinted border reads as a heavy double
+        // outline in compact forms. Keep the border tint only.
+        theme.focus_ring = false;
+        match choice {
+            ThemeChoice::Dark => apply_dark(theme),
+            ThemeChoice::Light => apply_light(theme),
+            ThemeChoice::Kimi => apply_kimi(theme),
+        }
     });
 }
 

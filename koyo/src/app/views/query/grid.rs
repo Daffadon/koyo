@@ -173,13 +173,8 @@ fn render_result_row(
     let Some(row) = result.rows.get(row_index) else {
         return div().h(px(ROW_HEIGHT)).into_any_element();
     };
-    let row_text = Rc::new(
-        (0..result.columns.len())
-            .map(|index| row.get(index).and_then(Option::as_deref).unwrap_or(""))
-            .collect::<Vec<_>>()
-            .join("\t"),
-    );
-    let row_text_for_keyboard = Rc::clone(&row_text);
+    let weak_app = cx.entity().downgrade();
+    let no_value = None;
     h_flex()
         .relative()
         .id(SharedString::from(format!(
@@ -192,15 +187,12 @@ fn render_result_row(
         .hover(|style| style.bg(palette.panel))
         .child(div().w(px(ROW_RAIL_WIDTH)).flex_shrink_0())
         .children((0..result.columns.len()).map(|column_index| {
-            let value = row.get(column_index).cloned().unwrap_or(None);
+            let value = row.get(column_index).unwrap_or(&no_value);
             let tooltip_value = value.as_ref().filter(|value| !value.is_empty()).cloned();
-            let copy_text = value.clone().unwrap_or_default();
             let column_width = widths
                 .get(column_index)
                 .copied()
                 .unwrap_or(RESULT_COLUMN_WIDTH);
-            let menu_value = copy_text.clone();
-            let menu_row = Rc::clone(&row_text);
             let mut cell = keyboard_row(
                 div()
                     .id(SharedString::from(format!(
@@ -224,29 +216,33 @@ fn render_result_row(
                     .cursor_pointer()
                     .hover(|style| style.bg(palette.panel_alt))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.copy_to_clipboard(copy_text.clone(), "Copied cell.", cx);
+                        this.copy_result_cell(tab_id, result_index, row_index, column_index, cx);
                     }))
-                    .child(value_text(&value, &palette)),
+                    .child(value_text(value, &palette)),
                 tab_id,
                 format!("result-cell-{result_index}-{row_index}-{column_index}"),
                 &palette,
                 cx,
                 move |this, _, cx| {
-                    let copy_text = value.clone().unwrap_or_default();
-                    this.copy_to_clipboard(copy_text, "Copied cell.", cx);
+                    this.copy_result_cell(tab_id, result_index, row_index, column_index, cx);
                 },
             );
             if let Some(full) = tooltip_value {
                 cell = cell.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx));
             }
+            let menu_app = weak_app.clone();
             cell.context_menu(move |menu, _, _| {
-                let value = menu_value.clone();
-                let row = menu_row.clone();
+                let value_app = menu_app.clone();
+                let row_app = menu_app.clone();
                 menu.item(PopupMenuItem::new("Copy value").on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                    let _ = value_app.update(cx, |this, cx| {
+                        this.copy_result_cell(tab_id, result_index, row_index, column_index, cx);
+                    });
                 }))
                 .item(PopupMenuItem::new("Copy row").on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string((*row).clone()));
+                    let _ = row_app.update(cx, |this, cx| {
+                        this.copy_result_row(tab_id, result_index, row_index, cx);
+                    });
                 }))
             })
         }))
@@ -273,7 +269,7 @@ fn render_result_row(
                 .cursor_pointer()
                 .hover(|style| style.bg(palette.panel_alt))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.copy_to_clipboard(row_text.to_string(), "Copied row.", cx);
+                    this.copy_result_row(tab_id, result_index, row_index, cx);
                 }))
                 .child((row_index + 1).to_string()),
             tab_id,
@@ -281,7 +277,7 @@ fn render_result_row(
             &palette,
             cx,
             move |this, _, cx| {
-                this.copy_to_clipboard(row_text_for_keyboard.to_string(), "Copied row.", cx);
+                this.copy_result_row(tab_id, result_index, row_index, cx);
             },
         ))
         .into_any_element()
