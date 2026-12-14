@@ -172,7 +172,7 @@ impl EncryptedStateStore {
             .map_err(|error| format!("Could not open encrypted state key: {error}"))
     }
 
-    fn existing_state_key(&self) -> Result<Zeroizing<[u8; 32]>, String> {
+    fn state_key(&self, create: bool) -> Result<Zeroizing<[u8; 32]>, String> {
         if let Some(key) = &self.override_key {
             return Ok(key.clone());
         }
@@ -187,6 +187,19 @@ impl EncryptedStateStore {
             Ok(encoded) => {
                 let encoded = Zeroizing::new(encoded);
                 let key = decode_state_key(&encoded)?;
+                *guard = Some(key.clone());
+                Ok(key)
+            }
+            Err(KeyringError::NoEntry) if create => {
+                let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
+                let mut key = Zeroizing::new([0u8; 32]);
+                key.copy_from_slice(&generated);
+                let encoded = encode_state_key(&key);
+                entry.set_password(&encoded).map_err(|error| {
+                    format!(
+                        "Could not store encrypted state key in the OS credential store: {error}"
+                    )
+                })?;
                 *guard = Some(key.clone());
                 Ok(key)
             }
@@ -200,41 +213,12 @@ impl EncryptedStateStore {
         }
     }
 
+    fn existing_state_key(&self) -> Result<Zeroizing<[u8; 32]>, String> {
+        self.state_key(false)
+    }
+
     fn create_or_load_state_key(&self) -> Result<Zeroizing<[u8; 32]>, String> {
-        if let Some(key) = &self.override_key {
-            return Ok(key.clone());
-        }
-        let mut guard = KEYRING_STATE_KEY
-            .lock()
-            .map_err(|_| "Encrypted state key cache is corrupted.".to_string())?;
-        if let Some(key) = guard.as_ref() {
-            return Ok(key.clone());
-        }
-        let entry = self.state_entry()?;
-        match entry.get_password() {
-            Ok(encoded) => {
-                let encoded = Zeroizing::new(encoded);
-                let key = decode_state_key(&encoded)?;
-                *guard = Some(key.clone());
-                Ok(key)
-            }
-            Err(KeyringError::NoEntry) => {
-                let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
-                let mut key = Zeroizing::new([0u8; 32]);
-                key.copy_from_slice(&generated);
-                let encoded = encode_state_key(&key);
-                entry.set_password(&encoded).map_err(|error| {
-                    format!(
-                        "Could not store encrypted state key in the OS credential store: {error}"
-                    )
-                })?;
-                *guard = Some(key.clone());
-                Ok(key)
-            }
-            Err(error) => Err(format!(
-                "Could not read encrypted state key from the OS credential store: {error}"
-            )),
-        }
+        self.state_key(true)
     }
 }
 
