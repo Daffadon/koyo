@@ -152,6 +152,7 @@ fn statement_ranges(sql: &str, engine: Engine) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = 0;
     let mut index = 0;
+    let mut depth = 0usize;
     while index < bytes.len() {
         match bytes[index] {
             b'\'' | b'"' | b'`' => index = skip_quoted(bytes, index, bytes[index], engine),
@@ -179,12 +180,20 @@ fn statement_ranges(sql: &str, engine: Engine) -> Vec<Range<usize>> {
                 start = index + 1;
                 index += 1;
             }
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
             b'\n' => {
                 let mut next = index + 1;
                 while matches!(bytes.get(next), Some(b' ' | b'\t' | b'\r')) {
                     next += 1;
                 }
-                if bytes.get(next) == Some(&b'\n') {
+                if depth == 0 && bytes.get(next) == Some(&b'\n') {
                     push_statement(sql, start..index, &mut ranges);
                     start = next + 1;
                     index = next + 1;
@@ -294,6 +303,12 @@ mod tests {
     #[::core::prelude::v1::test]
     fn blank_lines_inside_strings_do_not_split() {
         let sql = "SELECT 'a\n\nb' AS value";
+        assert_eq!(statement_at(sql, sql.len(), Engine::Postgres), sql);
+    }
+
+    #[::core::prelude::v1::test]
+    fn blank_lines_inside_parentheses_do_not_split() {
+        let sql = "SELECT * FROM t WHERE id IN (\n\n1, 2)";
         assert_eq!(statement_at(sql, sql.len(), Engine::Postgres), sql);
     }
 }
