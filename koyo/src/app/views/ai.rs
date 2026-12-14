@@ -195,7 +195,16 @@ pub(super) fn render(
                         let _ = weak_app.update(cx, |this, cx| {
                             this.ai.settings_provider = provider;
                             let placeholder = provider.default_base_url();
+                            let current =
+                                this.ai.base_url_input.read(cx).value().trim().to_string();
+                            let use_default = current.is_empty()
+                                || AiProvider::ALL
+                                    .iter()
+                                    .any(|other| other.default_base_url() == current.as_str());
                             this.ai.base_url_input.update(cx, |input, cx| {
+                                if use_default {
+                                    input.set_value(placeholder, window, cx);
+                                }
                                 input.set_placeholder(placeholder, window, cx);
                             });
                             cx.notify();
