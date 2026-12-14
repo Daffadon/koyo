@@ -115,6 +115,7 @@ impl Render for KoyoApp {
             (divider, panel)
         });
 
+        let sidebar_open = self.workspace.sidebar_open;
         let titlebar = TitleBar::new()
             .bg(palette.sidebar_gradient)
             .border_color(palette.sidebar_border)
@@ -162,7 +163,34 @@ impl Render for KoyoApp {
                                         })),
                                     "Settings",
                                 )),
-                            ),
+                            )
+                            .when(main_view == MainView::Workspace, |this| {
+                                this.child(
+                                    div().occlude().child(widgets::button_tooltip(
+                                        Button::new("titlebar-sidebar")
+                                            .ghost()
+                                            .compact()
+                                            .icon(if sidebar_open {
+                                                IconName::PanelLeftClose
+                                            } else {
+                                                IconName::PanelLeftOpen
+                                            })
+                                            .accessibility_label(if sidebar_open {
+                                                "Hide sidebar"
+                                            } else {
+                                                "Show sidebar"
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_sidebar(cx);
+                                            })),
+                                        if sidebar_open {
+                                            "Hide sidebar"
+                                        } else {
+                                            "Show sidebar"
+                                        },
+                                    )),
+                                )
+                            }),
                     ),
             );
 
@@ -213,7 +241,7 @@ impl Render for KoyoApp {
                                         ),
                                 )
                         })
-                        .child(self.render_workspace(window, &palette, cx))
+                        .child(self.render_workspace(window, !show_custom_titlebar, &palette, cx))
                         .when_some(ai, |this, (divider, panel)| {
                             this.child(divider).child(panel)
                         }),

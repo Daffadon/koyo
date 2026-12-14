@@ -72,13 +72,14 @@ impl KoyoApp {
     pub(super) fn render_workspace(
         &mut self,
         _window: &mut Window,
+        show_sidebar_toggle: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.normalize_panes();
         let primary = self.pane_index(Pane::Primary).unwrap_or(0);
         let focused = self.focused_index().unwrap_or(primary);
-        let first = self.render_pane(Pane::Primary, primary, true, palette, cx);
+        let first = self.render_pane(Pane::Primary, primary, show_sidebar_toggle, palette, cx);
         let content = match self.workspace.split {
             Some(SplitAxis::Vertical) => {
                 let secondary = self.pane_index(Pane::Secondary).unwrap_or(primary);
