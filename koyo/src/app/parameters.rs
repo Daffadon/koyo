@@ -183,11 +183,18 @@ pub(crate) fn find_placeholders(sql: &str, engine: Engine) -> Vec<Placeholder> {
                     index += 2;
                 } else if let Some(end) = bind_name_end(bytes, index + 1) {
                     let name = &sql[index + 1..end];
-                    found.push(Placeholder {
-                        key: ParameterKey::Named(name.to_string()),
-                        range: index..end,
-                    });
-                    index = end;
+                    let trigger_record = engine == Engine::Oracle
+                        && (name.eq_ignore_ascii_case("new") || name.eq_ignore_ascii_case("old"));
+                    if trigger_record {
+                        // Oracle :NEW / :OLD pseudo-records are not bind variables.
+                        index = end;
+                    } else {
+                        found.push(Placeholder {
+                            key: ParameterKey::Named(name.to_string()),
+                            range: index..end,
+                        });
+                        index = end;
+                    }
                 } else {
                     index += 1;
                 }
@@ -527,6 +534,11 @@ mod tests {
         assert!(keys("SELECT x::int FROM t WHERE y = ':notbind'", Engine::Oracle).is_empty());
         // Other engines keep colon text alone.
         assert!(keys("SELECT x::int FROM t WHERE id = :id", Engine::Postgres).is_empty());
+        // Trigger pseudo-records are not binds.
+        assert_eq!(
+            keys("UPDATE t SET x = :NEW.x WHERE id = :id", Engine::Oracle),
+            vec![ParameterKey::Named("id".into())]
+        );
     }
 
     #[test]
