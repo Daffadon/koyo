@@ -937,7 +937,8 @@ async fn stream_inner(
 ) -> Result<(), String> {
     crate::app::ensure_crypto_provider();
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(120))
         .user_agent("Koyo")
         .redirect(reqwest::redirect::Policy::none())
         .build()
