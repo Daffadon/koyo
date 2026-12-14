@@ -303,7 +303,9 @@ fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
             quote @ (b'\'' | b'"') => {
                 i += 1;
                 while i < bytes.len() {
-                    if bytes[i] == quote {
+                    if is_mysql && quote == b'\'' && bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if bytes[i] == quote {
                         if bytes.get(i + 1) == Some(&quote) {
                             i += 2;
                         } else {
@@ -369,6 +371,15 @@ fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
                     out.push(' ');
                 }
             }
+            b'q' | b'Q'
+                if engine == Engine::Oracle
+                    && bytes.get(i + 1) == Some(&b'\'')
+                    && (i == 0
+                        || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')) =>
+            {
+                i = oracle_q_quote_end(bytes, i).unwrap_or(bytes.len());
+                out.push(' ');
+            }
             b';' | b'(' | b')' | b'\n' | b'\r' | b'\t' | b' ' => {
                 out.push(bytes[i] as char);
                 i += 1;
@@ -385,6 +396,24 @@ fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
     }
 
     out
+}
+
+fn oracle_q_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let closing = match *bytes.get(start + 2)? {
+        b'[' => b']',
+        b'{' => b'}',
+        b'<' => b'>',
+        b'(' => b')',
+        other => other,
+    };
+    let mut i = start + 3;
+    while i < bytes.len() {
+        if bytes[i] == closing && bytes.get(i + 1) == Some(&b'\'') {
+            return Some(i + 2);
+        }
+        i += 1;
+    }
+    Some(bytes.len())
 }
 
 fn dollar_quote_tag(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
@@ -587,11 +616,12 @@ mod tests {
             sql_risk("SELECT 1-- DELETE FROM users;", Engine::Mysql),
             None
         );
-        // NO_BACKSLASH_ESCAPES is configurable per connection, so do not assume
-        // MySQL backslashes keep the next quote inside a string.
+        // MySQL backslash escapes keep the next quote inside the string. The
+        // NO_BACKSLASH_ESCAPES sql_mode can be enabled per connection, so a
+        // query that relies on that mode can still bypass this guard.
         assert_eq!(
             sql_risk("SELECT 'x\\'; DELETE FROM users;", Engine::Mysql),
-            Some(SqlRisk::UnfilteredDelete)
+            None
         );
         assert_eq!(
             sql_risk("/*M!100100 DELETE FROM users */", Engine::Mariadb),
@@ -616,6 +646,26 @@ mod tests {
         assert_eq!(
             sql_risk("SELECT E'\\'; DELETE FROM users;'", Engine::Postgres),
             None
+        );
+    }
+
+    #[test]
+    fn mysql_escapes_and_oracle_q_quotes_do_not_leak_keywords() {
+        assert_eq!(
+            sql_risk("SELECT 'it\\'s a drop table'", Engine::Mysql),
+            None
+        );
+        assert_eq!(
+            sql_risk("SELECT q'[it's a drop table]' FROM dual", Engine::Oracle),
+            None
+        );
+        assert_eq!(
+            sql_risk("DROP TABLE users;", Engine::Mysql),
+            Some(SqlRisk::DestructiveDdl)
+        );
+        assert_eq!(
+            sql_risk("DROP TABLE users;", Engine::Oracle),
+            Some(SqlRisk::DestructiveDdl)
         );
     }
 
