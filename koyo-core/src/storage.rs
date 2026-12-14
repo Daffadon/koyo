@@ -146,7 +146,20 @@ impl EncryptedStateStore {
             }
         };
         let key = self.existing_state_key()?;
-        decrypt_state(&key, &contents).map(Some)
+        match decrypt_state(&key, &contents) {
+            Ok(plaintext) => Ok(Some(plaintext)),
+            Err(error) => {
+                if let Ok(backup) = fs::read(self.path.with_extension("enc.bak"))
+                    && let Ok(plaintext) = decrypt_state(&key, &backup)
+                {
+                    log::warn!(
+                        "Encrypted application state could not be decrypted; recovered the previous backup."
+                    );
+                    return Ok(Some(plaintext));
+                }
+                Err(error)
+            }
+        }
     }
 
     pub fn save(&self, plaintext: &[u8]) -> Result<(), String> {
@@ -352,6 +365,21 @@ impl ProfileStore {
             .and_then(|mut warning| warning.take())
     }
 
+    /// Attempt to remove the old plaintext file, but never fail the load for it.
+    /// A read-only or locked file is surfaced as a warning instead.
+    fn note_legacy_removal(&self, path: &Path) {
+        if let Err(error) = remove_legacy_profiles(path) {
+            log::warn!("{error}");
+            if let Ok(mut warning) = self.migration_warning.lock() {
+                let message = match warning.as_deref() {
+                    Some(existing) => format!("{existing} {error}"),
+                    None => error,
+                };
+                *warning = Some(message);
+            }
+        }
+    }
+
     pub fn load_profiles(&self) -> Result<Vec<ConnectionProfile>, String> {
         if let Some(contents) = self
             .encrypted
@@ -359,7 +387,7 @@ impl ProfileStore {
             .map_err(|error| format!("Could not read saved connection profiles: {error}"))?
         {
             let profiles = decode_profiles(&contents)?;
-            remove_legacy_profiles(&self.legacy_path)?;
+            self.note_legacy_removal(&self.legacy_path);
             return Ok(profiles);
         }
 
@@ -381,13 +409,13 @@ impl ProfileStore {
             self.encrypted.save(&encoded).map_err(|error| {
                 format!("Could not save encrypted connection profiles: {error}")
             })?;
-            remove_legacy_profiles(&self.legacy_path)?;
             if let Ok(mut warning) = self.migration_warning.lock() {
                 *warning = Some(
                     "Plaintext connection profiles were imported and encrypted. Old passwords remain in the OS credential store under the previous profile IDs; remove them manually if needed."
                         .into(),
                 );
             }
+            self.note_legacy_removal(&self.legacy_path);
             return Ok(profiles);
         }
 
@@ -667,6 +695,45 @@ mod tests {
                 .windows(b"app_user".len())
                 .any(|window| window == b"app_user"),
             "plaintext profile data must not be written to profiles.enc"
+        );
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn undeletable_legacy_file_keeps_profiles_and_warns() {
+        let directory = temp_dir("legacy-undeletable");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("create config dir");
+        let store = ProfileStore::with_key(&directory, [22u8; 32]);
+        store
+            .write_profiles(&[profile()])
+            .expect("write encrypted profiles");
+        // A directory cannot be removed by remove_file, which simulates a legacy
+        // file the platform refuses to delete. This works on every platform.
+        fs::create_dir(directory.join(LEGACY_PROFILE_FILE)).expect("create blocking legacy path");
+
+        let loaded = store
+            .load_profiles()
+            .expect("removal failure must not fail the load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].username, "app_user");
+        assert!(store.take_migration_warning().is_some());
+        assert!(store.take_migration_warning().is_none());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn state_load_falls_back_to_backup_when_main_file_is_corrupt() {
+        let directory = temp_dir("state-backup");
+        let path = directory.join("state.enc");
+        let store = EncryptedStateStore::with_key(&path, [9u8; 32]);
+        store.save(b"first").expect("save first state");
+        store.save(b"second").expect("save second state");
+        fs::write(&path, b"not encrypted").expect("corrupt main file");
+
+        assert_eq!(
+            store.load().expect("load from backup"),
+            Some(b"first".to_vec())
         );
         let _ = fs::remove_dir_all(directory);
     }
