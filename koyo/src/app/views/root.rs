@@ -162,18 +162,6 @@ impl Render for KoyoApp {
                                         })),
                                     "Settings",
                                 )),
-                            )
-                            .child(
-                                div().occlude().child(widgets::button_tooltip(
-                                    Button::new("titlebar-hide-sidebar")
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::PanelLeftClose)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_sidebar(cx);
-                                        })),
-                                    "Hide sidebar",
-                                )),
                             ),
                     ),
             );

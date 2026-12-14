@@ -91,46 +91,84 @@ impl KoyoApp {
             .h_full()
             .flex_shrink_0()
             .bg(palette.sidebar_gradient)
-            .when(include_header, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_4()
-                        .py_3()
-                        .border_b_1()
-                        .border_color(palette.sidebar_border)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(super::widgets::logo_mark(28.0))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Koyo"),
-                                ),
-                        )
-                        .child(super::widgets::button_tooltip(
-                            Button::new("sidebar-settings-empty")
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Settings2)
-                                .accessibility_label("Open settings")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_settings(window, cx);
-                                })),
-                            "Settings",
-                        )),
-                )
-            })
+            .child(self.render_sidebar_header(palette, include_header, false, cx))
             .child(self.render_connections(palette, 0, &connection_rows, None, cx))
             .when_some(history_panel, |this, panel| this.child(panel))
             .child(render_status_bar(None, false, palette))
             .into_any_element()
+    }
+
+    /// The sidebar owns its collapse control. Branding, new-connection, and
+    /// settings move to the title bar on platforms that draw one.
+    fn render_sidebar_header(
+        &self,
+        palette: &Palette,
+        include_branding: bool,
+        include_new_connection: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut actions = h_flex().items_center().gap_1();
+        if include_branding && include_new_connection {
+            actions = actions.child(super::widgets::button_tooltip(
+                Button::new("manage-connections")
+                    .ghost()
+                    .compact()
+                    .icon(IconName::Plus)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_connection_dialog(None, window, cx);
+                    })),
+                "New connection",
+            ));
+        }
+        if include_branding {
+            actions = actions.child(super::widgets::button_tooltip(
+                Button::new("settings")
+                    .ghost()
+                    .compact()
+                    .icon(IconName::Settings2)
+                    .accessibility_label("Open settings")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(window, cx);
+                    })),
+                "Settings",
+            ));
+        }
+        actions = actions.child(super::widgets::button_tooltip(
+            Button::new("collapse-sidebar")
+                .ghost()
+                .compact()
+                .icon(IconName::PanelLeftClose)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_sidebar(cx);
+                })),
+            "Hide sidebar",
+        ));
+
+        let mut header = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(palette.sidebar_border);
+        if include_branding {
+            header = header.child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(super::widgets::logo_mark(28.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Koyo"),
+                    ),
+            );
+        } else {
+            header = header.child(div().flex_1());
+        }
+        header.child(actions).into_any_element()
     }
 
     pub(super) fn render_sidebar(
@@ -227,67 +265,7 @@ impl KoyoApp {
             .h_full()
             .flex_shrink_0()
             .bg(palette.sidebar_gradient)
-            .when(include_header, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_4()
-                        .py_3()
-                        .border_b_1()
-                        .border_color(palette.sidebar_border)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(super::widgets::logo_mark(28.0))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Koyo"),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .child(super::widgets::button_tooltip(
-                                    Button::new("manage-connections")
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Plus)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_connection_dialog(None, window, cx);
-                                        })),
-                                    "New connection",
-                                ))
-                                .child(super::widgets::button_tooltip(
-                                    Button::new("settings")
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Settings2)
-                                        .accessibility_label("Open settings")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_settings(window, cx);
-                                        })),
-                                    "Settings",
-                                ))
-                                .child(super::widgets::button_tooltip(
-                                    Button::new("collapse-sidebar")
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::PanelLeftClose)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_sidebar(cx);
-                                        })),
-                                    "Hide sidebar",
-                                )),
-                        ),
-                )
-            })
+            .child(self.render_sidebar_header(palette, include_header, true, cx))
             .child(self.render_connections(palette, tab_id, &connection_rows, selected_profile, cx))
             .when(!connection_rows.is_empty(), |this| {
                 this.child(render_explorer_header(
