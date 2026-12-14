@@ -419,13 +419,13 @@ pub async fn disconnect(manager: &SessionManager, session_id: Uuid) -> Result<()
 
 pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), String> {
     let entry = get_session(manager, session_id).await?;
+    if let Some(pool) = &entry.engine_pool {
+        let ping = pool.ping(&entry.operations, Uuid::new_v4());
+        return tokio::time::timeout(Duration::from_secs(2), ping)
+            .await
+            .map_err(|_| "Database ping timed out.".to_string())?;
+    }
     if let Some(pool) = &entry.postgres {
-        if let Some(pool) = &entry.engine_pool {
-            let ping = pool.ping(&entry.operations, Uuid::new_v4());
-            return tokio::time::timeout(Duration::from_secs(2), ping)
-                .await
-                .map_err(|_| "Database ping timed out.".to_string())?;
-        }
         let ping = async {
             let connection = pool.acquire().await?;
             let result = connection
