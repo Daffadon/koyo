@@ -458,6 +458,31 @@ pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), Stri
         .map_err(|_| "Database ping timed out.".to_string())?
 }
 
+/// Ask the engine whether a transaction is open on this session. SQL Server
+/// and Oracle use this after a run because their block syntax cannot be told
+/// apart from transaction control by scanning the text.
+pub async fn transaction_open(manager: &SessionManager, session_id: Uuid) -> Result<bool, String> {
+    let entry = get_session(manager, session_id).await?;
+    if let Some(pool) = &entry.postgres {
+        return pool
+            .run(&entry.operations, Uuid::new_v4(), None, |client, _| {
+                Box::pin(async move { postgres::postgres_transaction_assigned(client).await })
+            })
+            .await;
+    }
+    if let Some(pool) = &entry.engine_pool {
+        return pool.transaction_state(&entry.operations).await;
+    }
+    let mut session_guard = entry.session.lock().await;
+    let session = session_guard
+        .as_mut()
+        .ok_or_else(|| "Session is no longer connected.".to_string())?;
+    match session {
+        DbSession::Sqlite(sqlite_session) => sqlite::has_open_transaction(sqlite_session).await,
+        DbSession::D1(_) => Ok(false),
+    }
+}
+
 pub async fn cancel_query(
     manager: &SessionManager,
     session_id: Uuid,

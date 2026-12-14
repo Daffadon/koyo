@@ -721,7 +721,7 @@ pub async fn run_sql(session: &mut MssqlSession, sql: &str) -> Result<QueryOutpu
     })
 }
 
-async fn has_open_transaction(session: &mut MssqlSession) -> Result<bool, String> {
+pub(crate) async fn has_open_transaction(session: &mut MssqlSession) -> Result<bool, String> {
     let value = session
         .client
         .query("SELECT @@TRANCOUNT", &[])

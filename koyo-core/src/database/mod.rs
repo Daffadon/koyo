@@ -9,7 +9,7 @@ pub use query::{
     apply_grid_changes, list_column_catalog, list_database_metadata, list_foreign_keys,
     list_indexes, list_schema_objects, list_tables, load_table_page, run_sql,
 };
-pub use session::{SessionManager, cancel_query, connect, disconnect, ping};
+pub use session::{SessionManager, cancel_query, connect, disconnect, ping, transaction_open};
 
 #[cfg(test)]
 use pool::{CancelState, should_pin, should_release_pinned};

@@ -610,7 +610,7 @@ fn pool_test_profile(
 #[tokio::test]
 #[ignore]
 async fn pools_mysql_autocommit_queries_and_pins_transactions() {
-    use super::{SessionManager, connect, disconnect, run_sql};
+    use super::{SessionManager, connect, disconnect, ping, run_sql, transaction_open};
     use crate::models::Engine;
     use std::time::Instant;
 
@@ -626,6 +626,15 @@ async fn pools_mysql_autocommit_queries_and_pins_transactions() {
         .await
         .expect("connect mysql");
     let session_id = connection.session_id;
+    ping(&manager, session_id)
+        .await
+        .expect("ping mysql session");
+    assert!(
+        !transaction_open(&manager, session_id)
+            .await
+            .expect("read mysql transaction state"),
+        "a fresh MySQL session is not in a transaction"
+    );
 
     let started = Instant::now();
     let (first, second) = tokio::join!(
@@ -715,7 +724,7 @@ async fn pools_mysql_autocommit_queries_and_pins_transactions() {
 #[tokio::test]
 #[ignore]
 async fn pools_mssql_autocommit_queries_and_pins_transactions() {
-    use super::{SessionManager, connect, disconnect, run_sql};
+    use super::{SessionManager, connect, disconnect, ping, run_sql, transaction_open};
     use crate::models::Engine;
     use std::time::Instant;
 
@@ -731,6 +740,15 @@ async fn pools_mssql_autocommit_queries_and_pins_transactions() {
         .await
         .expect("connect mssql");
     let session_id = connection.session_id;
+    ping(&manager, session_id)
+        .await
+        .expect("ping mssql session");
+    assert!(
+        !transaction_open(&manager, session_id)
+            .await
+            .expect("read mssql transaction state"),
+        "a fresh SQL Server session is not in a transaction"
+    );
 
     let started = Instant::now();
     let (first, second) = tokio::join!(
@@ -835,7 +853,7 @@ async fn pools_mssql_autocommit_queries_and_pins_transactions() {
 #[tokio::test]
 #[ignore]
 async fn pools_oracle_autocommit_queries_and_pins_transactions() {
-    use super::{SessionManager, connect, disconnect, run_sql};
+    use super::{SessionManager, connect, disconnect, ping, run_sql, transaction_open};
     use crate::models::Engine;
     use std::time::Instant;
 
@@ -851,6 +869,15 @@ async fn pools_oracle_autocommit_queries_and_pins_transactions() {
         .await
         .expect("connect oracle");
     let session_id = connection.session_id;
+    ping(&manager, session_id)
+        .await
+        .expect("ping oracle session");
+    assert!(
+        !transaction_open(&manager, session_id)
+            .await
+            .expect("read oracle transaction state"),
+        "a fresh Oracle session is not in a transaction"
+    );
 
     let started = Instant::now();
     let (first, second) = tokio::join!(

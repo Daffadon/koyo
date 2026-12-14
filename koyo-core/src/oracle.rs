@@ -474,7 +474,6 @@ pub async fn run_sql(session: &OracleSession, sql: &str) -> Result<QueryOutput, 
     .await
 }
 
-#[cfg(test)]
 pub async fn has_open_transaction(session: &OracleSession) -> Result<bool, String> {
     let connection = session.connection.clone();
     blocking(move || {

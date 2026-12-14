@@ -400,8 +400,9 @@ impl KoyoApp {
             tab_id,
             {
                 let cancel_manager = manager.clone();
+                let transaction_manager = manager.clone();
                 async move {
-                    super::connections::run_with_cancel(
+                    let result = super::connections::run_with_cancel(
                         query_timeout,
                         "Query timed out. Cancel was requested.",
                         &cancel_manager,
@@ -420,10 +421,25 @@ impl KoyoApp {
                             .await
                         },
                     )
-                    .await
+                    .await;
+                    // SQL Server and Oracle blocks cannot be classified from
+                    // text alone, so ask the engine after the run.
+                    let server_transaction = if matches!(engine, Engine::SqlServer | Engine::Oracle)
+                    {
+                        tokio::time::timeout(
+                            Duration::from_secs(2),
+                            database::transaction_open(&transaction_manager, session_id),
+                        )
+                        .await
+                        .ok()
+                        .and_then(|result| result.ok())
+                    } else {
+                        None
+                    };
+                    (result, server_transaction)
                 }
             },
-            move |this, cx, result| {
+            move |this, cx, (result, server_transaction)| {
                 let Some(index) = this.tab_index(tab_id) else {
                     return;
                 };
@@ -522,13 +538,12 @@ impl KoyoApp {
                 if let Some(error) = lost {
                     this.mark_connection_lost(session_id, &format!("Connection lost: {error}"), cx);
                 } else {
-                    if success || transaction_after {
+                    if success || server_transaction.is_some() {
                         let open = this.session_transaction_open(session_id);
-                        this.set_session_transaction(
-                            session_id,
-                            transaction_state_after(open, &transaction_sql, engine),
-                            cx,
-                        );
+                        let next = server_transaction.unwrap_or_else(|| {
+                            transaction_state_after(open, &transaction_sql, engine)
+                        });
+                        this.set_session_transaction(session_id, next, cx);
                     }
                     if let Some(toast) = toast {
                         this.push_toast(ToastCategory::Queries, tab_id.to_string(), toast, cx);

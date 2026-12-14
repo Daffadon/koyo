@@ -58,6 +58,15 @@ pub async fn ping(session: &SqliteSession) -> Result<(), String> {
     .await
 }
 
+pub(crate) async fn has_open_transaction(session: &SqliteSession) -> Result<bool, String> {
+    let connection = session.connection.clone();
+    blocking(move || {
+        let connection = lock(&connection)?;
+        Ok(!connection.is_autocommit())
+    })
+    .await
+}
+
 pub async fn list_tables(session: &SqliteSession) -> Result<Vec<TableSummary>, String> {
     let connection = session.connection.clone();
     blocking(move || {

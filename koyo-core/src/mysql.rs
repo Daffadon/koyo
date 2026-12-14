@@ -585,7 +585,7 @@ pub async fn run_sql(session: &mut MysqlSession, sql: &str) -> Result<QueryOutpu
     })
 }
 
-async fn has_open_transaction(session: &mut MysqlSession) -> Result<bool, String> {
+pub(crate) async fn has_open_transaction(session: &mut MysqlSession) -> Result<bool, String> {
     session
         .conn
         .query_drop("DO 0")

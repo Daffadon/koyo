@@ -230,6 +230,7 @@ type PoolFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 type OpenConnection<C> =
     fn(ConnectionProfile, String) -> PoolFuture<'static, Result<(C, CancelState), String>>;
 type ResetConnection<C> = for<'a> fn(&'a mut C) -> PoolFuture<'a, Result<(), String>>;
+type TransactionOpen<C> = for<'a> fn(&'a mut C) -> PoolFuture<'a, Result<bool, String>>;
 
 pub(super) struct Pooled<C> {
     pub(super) session: C,
@@ -245,6 +246,7 @@ pub(super) struct GenericPool<C> {
     permits: Arc<Semaphore>,
     open: OpenConnection<C>,
     reset: ResetConnection<C>,
+    transaction_state: Option<TransactionOpen<C>>,
 }
 
 impl<C: Send> GenericPool<C> {
@@ -253,6 +255,7 @@ impl<C: Send> GenericPool<C> {
         password: String,
         open: OpenConnection<C>,
         reset: ResetConnection<C>,
+        transaction_open: Option<TransactionOpen<C>>,
         first: Pooled<C>,
     ) -> Self {
         Self {
@@ -264,6 +267,7 @@ impl<C: Send> GenericPool<C> {
             permits: Arc::new(Semaphore::new(POSTGRES_POOL_MAX)),
             open,
             reset,
+            transaction_state: transaction_open,
         }
     }
 
@@ -322,12 +326,25 @@ impl<C: Send> GenericPool<C> {
                 .as_ref()
                 .err()
                 .is_some_and(|error| is_connection_lost(error));
-            drop(guard);
-            let released = if lost || should_release_pinned(transaction, result.is_ok(), false) {
-                pinned.take()
+            let open = if transaction.is_some() && !lost {
+                match self.transaction_state {
+                    Some(check) => {
+                        tokio::time::timeout(DISCONNECT_TIMEOUT, check(&mut connection.session))
+                            .await
+                            .ok()
+                            .and_then(|result| result.ok())
+                    }
+                    None => None,
+                }
             } else {
                 None
             };
+            drop(guard);
+            let release = lost
+                || open
+                    .map(|open| !open)
+                    .unwrap_or_else(|| should_release_pinned(transaction, result.is_ok(), false));
+            let released = if release { pinned.take() } else { None };
             drop(pinned);
             if let Some(connection) = released {
                 if lost {
@@ -354,9 +371,22 @@ impl<C: Send> GenericPool<C> {
             .as_ref()
             .err()
             .is_some_and(|error| is_connection_lost(error));
+        let open = if transaction.is_some() && !lost {
+            match self.transaction_state {
+                Some(check) => {
+                    tokio::time::timeout(DISCONNECT_TIMEOUT, check(&mut connection.session))
+                        .await
+                        .ok()
+                        .and_then(|result| result.ok())
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         drop(guard);
 
-        let pin = !lost && should_pin(transaction, result.is_err(), false);
+        let pin = !lost && open.unwrap_or_else(|| should_pin(transaction, result.is_err(), false));
         if pin {
             let mut pinned = self.transaction.lock().await;
             if pinned.is_some() {
@@ -446,6 +476,18 @@ fn reset_oracle(_session: &mut OraclePoolConnection) -> PoolFuture<'_, Result<()
     Box::pin(async { Ok(()) })
 }
 
+fn transaction_state_mssql(
+    session: &mut MssqlPoolConnection,
+) -> PoolFuture<'_, Result<bool, String>> {
+    Box::pin(async move { mssql::has_open_transaction(session).await })
+}
+
+fn transaction_state_oracle(
+    session: &mut OraclePoolConnection,
+) -> PoolFuture<'_, Result<bool, String>> {
+    Box::pin(async move { oracle::has_open_transaction(session).await })
+}
+
 type MysqlPoolConnection = mysql::MysqlSession;
 type MssqlPoolConnection = mssql::MssqlSession;
 type OraclePoolConnection = oracle::OracleSession;
@@ -467,6 +509,7 @@ impl EnginePool {
             password,
             open_mysql,
             reset_mysql,
+            None,
             first,
         ))
     }
@@ -481,6 +524,7 @@ impl EnginePool {
             password,
             open_mssql,
             reset_mssql,
+            Some(transaction_state_mssql),
             first,
         ))
     }
@@ -495,6 +539,7 @@ impl EnginePool {
             password,
             open_oracle,
             reset_oracle,
+            Some(transaction_state_oracle),
             first,
         ))
     }
@@ -512,6 +557,34 @@ impl EnginePool {
             Self::Mysql(pool) => pool.transaction_open(),
             Self::Mssql(pool) => pool.transaction_open(),
             Self::Oracle(pool) => pool.transaction_open(),
+        }
+    }
+
+    /// Ask the engine whether a transaction is open on the session. Runs on the
+    /// pinned connection when one exists, otherwise on an autocommit connection.
+    pub(super) async fn transaction_state(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+    ) -> Result<bool, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mysql::has_open_transaction(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mssql::has_open_transaction(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { oracle::has_open_transaction(session).await })
+                })
+                .await
+            }
         }
     }
 
