@@ -80,6 +80,27 @@ fn runnable_sql(editor: &EditorState, engine: Engine) -> String {
     statement_at(&value, editor.cursor(), engine).to_string()
 }
 
+fn sql_risk_copy(risk: SqlRisk) -> (&'static str, &'static str) {
+    match risk {
+        SqlRisk::UnfilteredDelete => (
+            "Run DELETE without WHERE?",
+            "This statement has no WHERE clause and can delete every row from its target table. Run it?",
+        ),
+        SqlRisk::UnfilteredUpdate => (
+            "Run UPDATE without WHERE?",
+            "This statement has no WHERE clause and can update every row in its target table. Run it?",
+        ),
+        SqlRisk::DestructiveDdl => (
+            "Run destructive DDL?",
+            "TRUNCATE or DROP can permanently remove data. Run it?",
+        ),
+        SqlRisk::DynamicSql => (
+            "Run dynamic SQL?",
+            "EXECUTE and DO blocks can hide destructive statements. Run it?",
+        ),
+    }
+}
+
 impl KoyoApp {
     pub(crate) fn run_active_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self
@@ -188,24 +209,7 @@ impl KoyoApp {
                 runnable_sql(editor, engine)
             };
             if let Some(risk) = sql_risk(&sql, engine) {
-                let (title, description) = match risk {
-                    SqlRisk::UnfilteredDelete => (
-                        "Run DELETE without WHERE?",
-                        "This statement has no WHERE clause and can delete every row from its target table. Run it?",
-                    ),
-                    SqlRisk::UnfilteredUpdate => (
-                        "Run UPDATE without WHERE?",
-                        "This statement has no WHERE clause and can update every row in its target table. Run it?",
-                    ),
-                    SqlRisk::DestructiveDdl => (
-                        "Run destructive DDL?",
-                        "TRUNCATE or DROP can permanently remove data. Run it?",
-                    ),
-                    SqlRisk::DynamicSql => (
-                        "Run dynamic SQL?",
-                        "EXECUTE and DO blocks can hide destructive statements. Run it?",
-                    ),
-                };
+                let (title, description) = sql_risk_copy(risk);
                 self.confirm_deferred(
                     title,
                     description,
@@ -298,6 +302,22 @@ impl KoyoApp {
         let sql = substitute(&dialog.sql, &dialog.placeholders, &values, &raw, engine);
         if let TabBody::Query(query) = &self.workspace.tabs[index].body {
             query.editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        // Raw values are inserted as SQL text, so check the final statement
+        // again. Quoted values cannot add a new statement.
+        if raw.values().any(|raw| *raw)
+            && let Some(risk) = sql_risk(&sql, engine)
+        {
+            let (title, description) = sql_risk_copy(risk);
+            let tab_id = dialog.tab_id;
+            self.confirm_deferred(
+                title,
+                description,
+                move |this, cx| this.execute_query_sql(tab_id, sql.clone(), cx),
+                cx,
+            );
+            cx.notify();
+            return;
         }
         self.execute_query_sql(dialog.tab_id, sql, cx);
         cx.notify();
