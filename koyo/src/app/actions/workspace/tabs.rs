@@ -618,11 +618,27 @@ impl KoyoApp {
                 .profile
                 .clone()
                 .unwrap_or_else(|| connection.profile.clone());
+            // The idle pool holds at most one parked session per profile. Drop
+            // any older entry so this session becomes the reusable one.
+            let mut replaced = Vec::new();
+            self.workspace.parked_connections.retain(|parked| {
+                if parked.profile.id == profile.id {
+                    replaced.push(parked.connection.session_id);
+                    false
+                } else {
+                    true
+                }
+            });
+            for session_id in replaced {
+                self.disconnect_session(session_id);
+            }
             self.workspace.parked_connections.push(LiveConnection {
                 profile,
                 connection,
                 catalog: Arc::clone(&self.workspace.tabs[index].catalog),
+                parked_at: std::time::Instant::now(),
             });
+            self.prune_parked_connections(cx);
         }
         self.workspace.tabs[index].connection = None;
         self.workspace.tabs.remove(index);

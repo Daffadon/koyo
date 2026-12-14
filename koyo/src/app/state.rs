@@ -181,6 +181,8 @@ pub(crate) struct LiveConnection {
     pub(crate) profile: ConnectionProfile,
     pub(crate) connection: ConnectionInfo,
     pub(crate) catalog: Arc<CatalogSnapshot>,
+    /// When this connection entered the idle pool, used for TTL and cap.
+    pub(crate) parked_at: std::time::Instant,
 }
 
 #[derive(Clone, Default)]

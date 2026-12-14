@@ -1,3 +1,5 @@
+use super::super::planning::parked_to_close;
+
 use super::*;
 
 impl KoyoApp {
@@ -115,6 +117,44 @@ impl KoyoApp {
     ) {
         if !self.session_in_use(session_id, except_tab) {
             self.disconnect_session(session_id);
+        }
+    }
+
+    /// Enforce the idle pool's TTL and cap. Expired entries and the oldest
+    /// survivors beyond `idle_pool_size` are closed.
+    pub(crate) fn prune_parked_connections(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let ttl = std::time::Duration::from_secs(self.settings.idle_pool_ttl_secs);
+        let cap = self.settings.idle_pool_size;
+
+        let parked = std::mem::take(&mut self.workspace.parked_connections);
+        let ages: Vec<std::time::Duration> = parked
+            .iter()
+            .map(|entry| now.saturating_duration_since(entry.parked_at))
+            .collect();
+        let close = parked_to_close(&ages, ttl, cap);
+
+        let mut kept = Vec::with_capacity(parked.len());
+        let mut closed = Vec::new();
+        for (index, entry) in parked.into_iter().enumerate() {
+            if close.contains(&index) {
+                closed.push(entry.connection.session_id);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.workspace.parked_connections = kept;
+
+        if !closed.is_empty() {
+            let count = closed.len();
+            for session_id in closed {
+                self.disconnect_session(session_id);
+            }
+            self.workspace.status = format!(
+                "Closed {count} unused connection{}.",
+                if count == 1 { "" } else { "s" }
+            );
+            cx.notify();
         }
     }
 

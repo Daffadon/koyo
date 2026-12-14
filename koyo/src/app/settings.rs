@@ -57,7 +57,7 @@ impl SettingsSection {
             Self::Data => "Set table page size, query timeout, and history depth.",
             Self::Shortcuts => "Bind every Koyo action to your own keys.",
             Self::Notifications => "Choose which events show a toast.",
-            Self::Connections => "Set how long clean sessions wait for reuse.",
+            Self::Connections => "Review connections kept open without a tab.",
             Self::About => "Version, executable checksum, and local log location.",
         }
     }

@@ -448,6 +448,12 @@ fn notifications_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp
 }
 
 fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
+    let ttl_secs = app.settings.idle_pool_ttl_secs;
+    let ttl_label = if ttl_secs < 60 {
+        format!("{ttl_secs} seconds")
+    } else {
+        format!("{} minutes", ttl_secs / 60)
+    };
     v_flex()
         .gap_3()
         .child(
@@ -457,13 +463,15 @@ fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>)
                 .child("Connections without tabs"),
         )
         .child(div().text_xs().text_color(palette.muted).child(format!(
-            "{} connection{} without a tab. They stay open until you disconnect them or quit.",
+            "{} connection{} without a tab. Up to {} stay open and close after {} without use.",
             app.workspace.parked_connections.len(),
             if app.workspace.parked_connections.len() == 1 {
                 ""
             } else {
                 "s"
-            }
+            },
+            app.settings.idle_pool_size,
+            ttl_label,
         )))
         .child(
             Button::new("disconnect-idle")

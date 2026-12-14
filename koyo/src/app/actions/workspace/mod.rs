@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::input::{
     DeleteToPreviousWordStart, Enter, IndentInline, InputState, TextareaState,
@@ -196,7 +197,7 @@ impl KoyoApp {
                 shortcut_capture: None,
                 shortcut_error: String::new(),
                 notifications: saved.notifications.clone(),
-                idle_pool_size: saved.idle_pool_size.min(MAX_IDLE_POOL_SIZE),
+                idle_pool_size: saved.idle_pool_size.clamp(1, MAX_IDLE_POOL_SIZE),
                 idle_pool_ttl_secs: saved
                     .idle_pool_ttl_secs
                     .clamp(MIN_IDLE_POOL_TTL_SECS, MAX_IDLE_POOL_TTL_SECS),
@@ -248,6 +249,20 @@ impl KoyoApp {
                     this.workspace.status = error;
                     cx.notify();
                 });
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                if this
+                    .update(cx, |this, cx| this.prune_parked_connections(cx))
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();
