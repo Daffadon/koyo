@@ -462,8 +462,12 @@ async fn table_columns(session: &D1Session, table: &str) -> Result<Vec<ColumnInf
 fn filter_clause(filter: &TableFilter, params: &mut Vec<Value>) -> String {
     let column = quote_identifier(&filter.column);
     let value = || filter.value.clone().unwrap_or_default();
+    if filter.operator == FilterOperator::Contains {
+        params.push(Value::String(value()));
+        return format!("instr(lower(CAST({column} AS TEXT)), lower(?)) > 0");
+    }
     let (operator, mut param) = match filter.operator {
-        FilterOperator::Contains => ("LIKE", Some(format!("%{}%", value()))),
+        FilterOperator::Contains => unreachable!("contains filters are handled separately"),
         FilterOperator::Equals => ("=", Some(value())),
         FilterOperator::NotEquals => ("<>", Some(value())),
         FilterOperator::LessThan => ("<", Some(value())),
@@ -582,8 +586,20 @@ mod tests {
             },
             &mut params,
         );
-        assert_eq!(clause, "\"name\" LIKE ?");
-        assert_eq!(params, vec![Value::String("%Ada%".into())]);
+        assert_eq!(clause, "instr(lower(CAST(\"name\" AS TEXT)), lower(?)) > 0");
+        assert_eq!(params, vec![Value::String("Ada".into())]);
+
+        let mut params = Vec::new();
+        let clause = filter_clause(
+            &TableFilter {
+                column: "name".into(),
+                operator: FilterOperator::Contains,
+                value: Some("50%".into()),
+            },
+            &mut params,
+        );
+        assert!(clause.contains("instr("));
+        assert_eq!(params, vec![Value::String("50%".into())]);
 
         let clause = filter_clause(
             &TableFilter {
