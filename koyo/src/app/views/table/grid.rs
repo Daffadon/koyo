@@ -444,7 +444,13 @@ fn render_data_row(
             },
         );
         let cell = if let Some(full) = tooltip_value {
-            cell.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            cell.tooltip(move |window, cx| {
+                Tooltip::new(full.clone())
+                    .max_w(px(420.0))
+                    .max_h(px(280.0))
+                    .overflow_hidden()
+                    .build(window, cx)
+            })
         } else {
             cell
         };
