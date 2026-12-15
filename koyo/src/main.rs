@@ -224,15 +224,19 @@ fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
             let mut titlebar = TitleBar::title_bar_options();
             titlebar.title = Some("Koyo".into());
             options.titlebar = Some(titlebar);
-            if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
+            let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| KoyoApp::new(window, cx, runtime))
-            }) {
-                let message = format!("Could not open the Koyo window: {error}");
-                log::error!("{message}");
-                rfd::MessageDialog::new()
-                    .set_title("Koyo")
-                    .set_description(message)
-                    .show();
-            }
+            });
+            cx.spawn(async move |_| {
+                if let Err(error) = open_task.await {
+                    let message = format!("Could not open the Koyo window: {error}");
+                    log::error!("{message}");
+                    rfd::MessageDialog::new()
+                        .set_title("Koyo")
+                        .set_description(message)
+                        .show();
+                }
+            })
+            .detach();
         });
 }
