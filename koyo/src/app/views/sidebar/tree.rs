@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::super::widgets::{control_focus, is_activation_key};
 use super::connections::contains_ignore_ascii_case;
 use super::with_window;
-use crate::app::{KoyoApp, Palette, Tab, TabBody};
+use crate::app::{KoyoApp, Palette, Tab};
 
 const MAX_EXPLORER_ROWS: usize = 500;
 
@@ -49,6 +49,7 @@ fn schema_kind_icon(kind: koyo_core::models::SchemaObjectKind) -> IconName {
 pub(super) fn render_schema_tree(
     tab: &Tab,
     tab_id: u64,
+    selected_table: Option<(String, String)>,
     palette: &Palette,
     search: &str,
     cx: &mut Context<KoyoApp>,
@@ -58,10 +59,6 @@ pub(super) fn render_schema_tree(
     let engine = tab.profile.as_ref().map(|profile| profile.engine);
     let expanded = &tab.expanded;
     let objects = &tab.catalog.schema_objects;
-    let selected_table = match &tab.body {
-        TabBody::Table(table) => Some((table.schema.clone(), table.table.clone())),
-        TabBody::Query(_) => None,
-    };
     let editable_tables: HashSet<(&str, &str)> = tab
         .catalog
         .tables

@@ -4,7 +4,7 @@ use gpui_kit::component::{IconName, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{KoyoApp, Palette};
+use crate::app::{KoyoApp, Palette, TabBody};
 
 mod connections;
 mod history;
@@ -258,6 +258,24 @@ impl KoyoApp {
             cx,
         );
 
+        // The explorer belongs to the connection's source tab, but the
+        // highlight follows the table shown in the focused pane.
+        let selected_table = self
+            .focused_index()
+            .and_then(|index| self.workspace.tabs.get(index))
+            .filter(|focused| {
+                let focused_profile = focused
+                    .profile
+                    .as_ref()
+                    .map(|profile| profile.id)
+                    .or_else(|| focused.connection.as_ref().map(|info| info.profile.id));
+                focused_profile == selected_profile
+            })
+            .and_then(|focused| match &focused.body {
+                TabBody::Table(table) => Some((table.schema.clone(), table.table.clone())),
+                TabBody::Query(_) => None,
+            });
+
         v_flex()
             .w(px(self.workspace.sidebar_width))
             .h_full()
@@ -283,7 +301,14 @@ impl KoyoApp {
                 ))
             })
             .when(has_explorer, |this| {
-                this.child(render_schema_tree(tab, tab_id, palette, &search, cx))
+                this.child(render_schema_tree(
+                    tab,
+                    tab_id,
+                    selected_table,
+                    palette,
+                    &search,
+                    cx,
+                ))
             })
             .when(!has_explorer && !connection_rows.is_empty(), |this| {
                 this.child(
