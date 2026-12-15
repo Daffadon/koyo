@@ -471,14 +471,18 @@ fn render_data_row(
                     });
                 }));
             if editable && connected {
-                menu = menu.separator().item(
-                    PopupMenuItem::new(if deleted { "Restore row" } else { "Delete row" })
-                        .on_click(move |_, _, cx| {
-                            menu_app.update(cx, |this, cx| {
-                                this.toggle_row_delete(tab_id, row_index, cx);
-                            });
-                        }),
-                );
+                let delete_row =
+                    PopupMenuItem::new(if deleted { "Restore row" } else { "Delete row" });
+                let delete_row = if deleted {
+                    delete_row
+                } else {
+                    delete_row.danger()
+                };
+                menu = menu.separator().item(delete_row.on_click(move |_, _, cx| {
+                    menu_app.update(cx, |this, cx| {
+                        this.toggle_row_delete(tab_id, row_index, cx);
+                    });
+                }));
             }
             menu
         }));

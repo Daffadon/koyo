@@ -310,7 +310,7 @@ impl KoyoApp {
             },
             None => self.render_empty_editor(pane, palette, cx),
         };
-        let tabs = self.tab_elements(pane, cx);
+        let (tabs, tab_meta) = self.tab_elements(pane, cx);
         let selected = self.pane_selected(pane);
         let focused = self.workspace.focus == pane;
         let sidebar_open = self.workspace.sidebar_open;
@@ -366,34 +366,82 @@ impl KoyoApp {
                             "Show sidebar",
                         ))
                     })
-                    .child(
-                        div().flex_1().min_w(px(0.0)).overflow_hidden().child(
-                            TabBar::new(tab_bar_id)
-                                .underline()
-                                .menu(true)
-                                .track_scroll(&tab_scroll)
-                                .max_width(px(260.0))
-                                .selected_index(selected)
-                                .children(tabs)
-                                .suffix(
-                                    h_flex().items_center().gap_1().child(
-                                        widgets::top_bar_tooltip(
-                                            Button::new(("pane-new-tab", index))
-                                                .ghost()
-                                                .compact()
-                                                .icon(IconName::Plus)
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.focus_pane(pane, cx);
-                                                        this.new_sql_tab(window, cx);
-                                                    },
-                                                )),
-                                            "New tab",
-                                        ),
-                                    ),
-                                ),
-                        ),
-                    )
+                    .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child({
+                        let context_app = weak_app.clone();
+                        TabBar::new(tab_bar_id)
+                            .underline()
+                            .menu(true)
+                            .track_scroll(&tab_scroll)
+                            .max_width(px(260.0))
+                            .selected_index(selected)
+                            .context_menu(move |ix, menu, _, _| {
+                                let Some((tab_id, title)) = tab_meta.get(ix).cloned() else {
+                                    return menu;
+                                };
+                                let ids = tab_meta.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+                                let others = ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|id| *id != tab_id)
+                                    .collect::<Vec<_>>();
+                                let close_app = context_app.clone();
+                                let mut menu = menu.item(PopupMenuItem::new("Close").on_click(
+                                    move |_, window, cx| {
+                                        let _ = close_app.update(cx, |this, cx| {
+                                            this.close_tab(tab_id, window, cx);
+                                        });
+                                    },
+                                ));
+                                if !others.is_empty() {
+                                    let others_app = context_app.clone();
+                                    let other_ids = others.clone();
+                                    menu =
+                                        menu.item(PopupMenuItem::new("Close other tabs").on_click(
+                                            move |_, window, cx| {
+                                                let _ = others_app.update(cx, |this, cx| {
+                                                    this.close_tabs(&other_ids, window, cx);
+                                                });
+                                            },
+                                        ));
+                                }
+                                let all_app = context_app.clone();
+                                let all_ids = ids.clone();
+                                menu = menu
+                                    .item(PopupMenuItem::new("Close all tabs").on_click(
+                                        move |_, window, cx| {
+                                            let _ = all_app.update(cx, |this, cx| {
+                                                this.close_tabs(&all_ids, window, cx);
+                                            });
+                                        },
+                                    ))
+                                    .separator()
+                                    .item(PopupMenuItem::new("Copy title").on_click(
+                                        move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                title.clone(),
+                                            ));
+                                        },
+                                    ));
+                                menu
+                            })
+                            .children(tabs)
+                            .suffix(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(widgets::top_bar_tooltip(
+                                        Button::new(("pane-new-tab", index))
+                                            .ghost()
+                                            .compact()
+                                            .icon(IconName::Plus)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.focus_pane(pane, cx);
+                                                this.new_sql_tab(window, cx);
+                                            })),
+                                        "New tab",
+                                    )),
+                            )
+                    }))
                     .when(split.is_some() && tab_id.is_some(), |this| {
                         let Some(tab_id) = tab_id else {
                             return this;
@@ -601,66 +649,72 @@ impl KoyoApp {
             .into_any_element()
     }
 
-    fn tab_elements(&self, pane: Pane, cx: &mut Context<Self>) -> Vec<BarTab> {
-        self.pane_tab_ids(pane)
-            .iter()
-            .enumerate()
-            .filter_map(|(order, tab_id)| {
-                let index = self.tab_index(*tab_id)?;
-                let tab = &self.workspace.tabs[index];
-                let icon = match tab.profile.as_ref() {
-                    Some(profile) => super::connection::engine_icon(profile.engine),
-                    None => Icon::new(match tab.body {
-                        TabBody::Query(_) => IconName::SquareTerminal,
-                        TabBody::Table(_) => IconName::LayoutDashboard,
-                    }),
-                };
-                let title = tab.title.clone();
-                let tab_id = tab.id;
-                let drag = TabDrag {
-                    tab_id,
-                    title: title.clone(),
-                    engine: tab.profile.as_ref().map(|profile| profile.engine),
-                    table: matches!(tab.body, TabBody::Table(_)),
-                };
-                Some(
-                    BarTab::new()
-                        .on_drag(drag, |drag, _, _, cx| {
-                            cx.stop_propagation();
-                            cx.new(|_| drag.clone())
-                        })
-                        .on_drop::<TabDrag>(cx.listener(move |this, drag: &TabDrag, _, cx| {
-                            cx.stop_propagation();
-                            this.reorder_tab(drag.tab_id, tab_id, pane, cx);
-                        }))
-                        .prefix(
-                            div()
-                                .id(("tab-drag", tab_id))
-                                .flex()
-                                .items_center()
-                                .tooltip(|window, cx| {
-                                    Tooltip::new("Drag to reorder tabs or move to another pane")
-                                        .build(window, cx)
-                                })
-                                .child(icon.with_size(Size::Small)),
-                        )
-                        .label(title)
-                        .suffix(widgets::button_tooltip(
-                            Button::new(("tab-close", tab_id))
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.close_tab(tab_id, window, cx);
-                                })),
-                            "Close tab",
-                        ))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.switch_tab(pane, order, window, cx);
-                        })),
-                )
-            })
-            .collect()
+    fn tab_elements(
+        &self,
+        pane: Pane,
+        cx: &mut Context<Self>,
+    ) -> (Vec<BarTab>, Vec<(u64, String)>) {
+        let mut elements = Vec::new();
+        let mut meta = Vec::new();
+        for (order, tab_id) in self.pane_tab_ids(pane).iter().enumerate() {
+            let Some(index) = self.tab_index(*tab_id) else {
+                continue;
+            };
+            let tab = &self.workspace.tabs[index];
+            let icon = match tab.profile.as_ref() {
+                Some(profile) => super::connection::engine_icon(profile.engine),
+                None => Icon::new(match tab.body {
+                    TabBody::Query(_) => IconName::SquareTerminal,
+                    TabBody::Table(_) => IconName::LayoutDashboard,
+                }),
+            };
+            let title = tab.title.clone();
+            let tab_id = tab.id;
+            let drag = TabDrag {
+                tab_id,
+                title: title.clone(),
+                engine: tab.profile.as_ref().map(|profile| profile.engine),
+                table: matches!(tab.body, TabBody::Table(_)),
+            };
+            meta.push((tab_id, title.to_string()));
+            elements.push(
+                BarTab::new()
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.new(|_| drag.clone())
+                    })
+                    .on_drop::<TabDrag>(cx.listener(move |this, drag: &TabDrag, _, cx| {
+                        cx.stop_propagation();
+                        this.reorder_tab(drag.tab_id, tab_id, pane, cx);
+                    }))
+                    .prefix(
+                        div()
+                            .id(("tab-drag", tab_id))
+                            .flex()
+                            .items_center()
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Drag to reorder tabs or move to another pane")
+                                    .build(window, cx)
+                            })
+                            .child(icon.with_size(Size::Small)),
+                    )
+                    .label(title)
+                    .suffix(widgets::button_tooltip(
+                        Button::new(("tab-close", tab_id))
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Close)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(tab_id, window, cx);
+                            })),
+                        "Close tab",
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.switch_tab(pane, order, window, cx);
+                    })),
+            );
+        }
+        (elements, meta)
     }
 }

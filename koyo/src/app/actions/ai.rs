@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{ScrollHandle, Window};
+use gpui_kit::{Focusable, ScrollHandle, Window};
 use tokio::sync::mpsc;
 
 use crate::app::*;
@@ -115,6 +115,8 @@ impl KoyoApp {
         self.ai.open = !self.ai.open;
         if !self.ai.open {
             self.ai.settings_open = false;
+            self.ai.selection = None;
+            self.ai.selection_source = None;
             // Closing removes the focused composer. Put focus back on the
             // workspace so the global shortcut can reopen the panel.
             self.root_focus.focus(window, cx);
@@ -128,6 +130,8 @@ impl KoyoApp {
     pub(crate) fn close_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai.open = false;
         self.ai.settings_open = false;
+        self.ai.selection = None;
+        self.ai.selection_source = None;
         self.root_focus.focus(window, cx);
         self.persist_state(cx);
         cx.notify();
@@ -269,6 +273,8 @@ impl KoyoApp {
         self.ai.threads.push(AiThread::new(id));
         self.ai.active_thread = id;
         self.ai.error.clear();
+        self.ai.selection = None;
+        self.ai.selection_source = None;
         self.ai.settings_open = false;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
@@ -294,6 +300,8 @@ impl KoyoApp {
         }
         self.ai.active_thread = self.ai.threads[next].id;
         self.ai.error.clear();
+        self.ai.selection = None;
+        self.ai.selection_source = None;
         self.ai.settings_open = false;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
@@ -329,6 +337,8 @@ impl KoyoApp {
         let next = index.min(self.ai.threads.len() - 1);
         self.ai.active_thread = self.ai.threads[next].id;
         self.ai.error.clear();
+        self.ai.selection = None;
+        self.ai.selection_source = None;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
@@ -440,6 +450,8 @@ impl KoyoApp {
         self.ai.compacting = false;
         self.ai.config_error.clear();
         self.ai.error.clear();
+        self.ai.selection = None;
+        self.ai.selection_source = None;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
@@ -622,6 +634,59 @@ impl KoyoApp {
         self.ai.config_input.update(cx, |input, cx| {
             input.set_value(config.system_prompt, window, cx);
         });
+    }
+
+    pub(crate) fn ask_ai_about_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai.pending {
+            return;
+        }
+        let Some(selection) = self.ai.selection.take() else {
+            return;
+        };
+        self.ai.selection_source = None;
+        let quoted = selection
+            .trim()
+            .lines()
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let prompt = format!("About this selection:\n\n{quoted}\n\n");
+        self.ai.input.update(cx, |input, cx| {
+            input.set_value(prompt, window, cx);
+        });
+        self.ai.settings_open = false;
+        self.focus_ai_input(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn insert_ai_selection_into_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selection) = self.ai.selection.clone() else {
+            return;
+        };
+        let Some(editor) = self.focused_query_editor() else {
+            self.workspace.status =
+                "Open a SQL tab in the focused pane to insert the selection.".into();
+            cx.notify();
+            return;
+        };
+        self.ai.selection = None;
+        self.ai.selection_source = None;
+        editor.update(cx, |editor, cx| {
+            editor.insert(selection, window, cx);
+        });
+        editor.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_ai_selection(&mut self, cx: &mut Context<Self>) {
+        if self.ai.selection.take().is_some() {
+            self.ai.selection_source = None;
+            cx.notify();
+        }
     }
 
     fn focus_ai_input(&self, window: &mut Window, cx: &mut Context<Self>) {

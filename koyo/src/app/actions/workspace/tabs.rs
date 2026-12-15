@@ -530,9 +530,9 @@ impl KoyoApp {
         self.close_tab(tab_id, window, cx);
     }
 
-    pub(crate) fn close_tab(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn tab_close_needs_confirm(&self, tab_id: u64, cx: &App) -> bool {
         let Some(index) = self.tab_index(tab_id) else {
-            return;
+            return false;
         };
         let session_id = self.workspace.tabs[index]
             .connection
@@ -542,12 +542,18 @@ impl KoyoApp {
             session_id.is_some_and(|session_id| !self.session_in_use(session_id, Some(tab_id)));
         let open_transaction =
             session_id.is_some_and(|session_id| self.session_transaction_open(session_id));
-        let needs_confirm = (open_transaction && last_session_tab)
+        (open_transaction && last_session_tab)
             || match &self.workspace.tabs[index].body {
                 TabBody::Query(query) => query.running || query_has_unsaved_sql(query, cx),
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
-            };
-        if needs_confirm {
+            }
+    }
+
+    pub(crate) fn close_tab(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_index(tab_id).is_none() {
+            return;
+        }
+        if self.tab_close_needs_confirm(tab_id, cx) {
             self.confirm_then_focus_active_tab(
                 window,
                 cx,
@@ -557,6 +563,52 @@ impl KoyoApp {
             );
         } else {
             self.close_tab_now(tab_id, cx);
+            self.focus_active_tab(window, cx);
+        }
+    }
+
+    pub(crate) fn close_tabs(
+        &mut self,
+        tab_ids: &[u64],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = tab_ids
+            .iter()
+            .copied()
+            .filter(|tab_id| self.tab_index(*tab_id).is_some())
+            .collect::<Vec<_>>();
+        if targets.is_empty() {
+            return;
+        }
+        let needs_confirm = targets
+            .iter()
+            .any(|tab_id| self.tab_close_needs_confirm(*tab_id, cx));
+        if needs_confirm {
+            let count = targets.len();
+            self.confirm_then_focus_active_tab(
+                window,
+                cx,
+                if count == 1 {
+                    "Close tab?"
+                } else {
+                    "Close tabs?"
+                },
+                "One or more tabs have SQL, a query or export is running, a transaction is open, or edits are staged. Closing loses them; connections stay open.",
+                move |this, cx| {
+                    for tab_id in targets.iter().copied() {
+                        if this.tab_index(tab_id).is_some() {
+                            this.close_tab_now(tab_id, cx);
+                        }
+                    }
+                },
+            );
+        } else {
+            for tab_id in targets {
+                if self.tab_index(tab_id).is_some() {
+                    self.close_tab_now(tab_id, cx);
+                }
+            }
             self.focus_active_tab(window, cx);
         }
     }
