@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use gpui_kit::StatefulInteractiveElement;
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -405,8 +405,15 @@ pub(super) fn render(
         );
     }
     let thread_id = app.ai.active_thread;
+    let selection_app = cx.entity().downgrade();
     for (index, message) in app.ai_messages().iter().enumerate() {
-        transcript = transcript.child(render_message(message, thread_id, index, palette));
+        transcript = transcript.child(render_message(
+            message,
+            thread_id,
+            index,
+            palette,
+            selection_app.clone(),
+        ));
     }
     if app.ai.pending {
         transcript = transcript.child(
@@ -469,6 +476,66 @@ pub(super) fn render(
                 .text_color(palette.muted)
                 .child("Live schema metadata attached · AI cannot execute SQL"),
         )
+        .when_some(app.ai.selection.clone(), |this, selection| {
+            let chars = selection.chars().count();
+            this.child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.panel)
+                    .px_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(format!("{chars} chars selected")),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("ai-selection-ask")
+                                    .secondary()
+                                    .compact()
+                                    .label("Ask about selection")
+                                    .disabled(app.ai.pending)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.ask_ai_about_selection(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("ai-selection-insert")
+                                    .outline()
+                                    .compact()
+                                    .label("Insert into editor")
+                                    .disabled(app.ai.pending)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.insert_ai_selection_into_editor(window, cx);
+                                    })),
+                            )
+                            .child(super::widgets::button_tooltip(
+                                Button::new("ai-selection-dismiss")
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::Close)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.dismiss_ai_selection(cx);
+                                    })),
+                                "Dismiss selection",
+                            )),
+                    ),
+            )
+        })
         .child(
             div()
                 .rounded_md()
@@ -558,6 +625,7 @@ fn render_message(
     thread_id: u64,
     index: usize,
     palette: &Palette,
+    weak_app: WeakEntity<KoyoApp>,
 ) -> AnyElement {
     match message.role {
         AiRole::User => h_flex()
@@ -603,6 +671,29 @@ fn render_message(
                         log::info!("blocked non-http(s) AI Markdown link");
                     }
                 })
+                .on_selection_change({
+                    let weak_app = weak_app.clone();
+                    move |selection, _, cx| {
+                        let text = selection
+                            .map(|selection| selection.text.trim().to_string())
+                            .filter(|text| !text.is_empty());
+                        let _ = weak_app.update(cx, |this, cx| {
+                            if let Some(text) = text {
+                                if this.ai.selection.as_deref() != Some(text.as_str())
+                                    || this.ai.selection_source != Some(index)
+                                {
+                                    this.ai.selection = Some(text);
+                                    this.ai.selection_source = Some(index);
+                                    cx.notify();
+                                }
+                            } else if this.ai.selection_source == Some(index) {
+                                this.ai.selection = None;
+                                this.ai.selection_source = None;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
                 .w_full()
                 .text_sm()
                 .selectable(true),
@@ -638,6 +729,29 @@ fn render_message(
                             cx.open_url(url);
                         } else {
                             log::info!("blocked non-http(s) AI Markdown link");
+                        }
+                    })
+                    .on_selection_change({
+                        let weak_app = weak_app.clone();
+                        move |selection, _, cx| {
+                            let text = selection
+                                .map(|selection| selection.text.trim().to_string())
+                                .filter(|text| !text.is_empty());
+                            let _ = weak_app.update(cx, |this, cx| {
+                                if let Some(text) = text {
+                                    if this.ai.selection.as_deref() != Some(text.as_str())
+                                        || this.ai.selection_source != Some(index)
+                                    {
+                                        this.ai.selection = Some(text);
+                                        this.ai.selection_source = Some(index);
+                                        cx.notify();
+                                    }
+                                } else if this.ai.selection_source == Some(index) {
+                                    this.ai.selection = None;
+                                    this.ai.selection_source = None;
+                                    cx.notify();
+                                }
+                            });
                         }
                     })
                     .w_full()

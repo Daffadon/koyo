@@ -216,6 +216,18 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectionField {
+    Name,
+    Url,
+    Host,
+    Port,
+    Database,
+    Username,
+    Password,
+    SqlitePath,
+}
+
 pub(crate) struct ConnectionDialog {
     pub(crate) engine: Engine,
     pub(crate) editing: Option<Uuid>,
@@ -239,6 +251,7 @@ pub(crate) struct ConnectionDialog {
     pub(crate) test_abort: Option<tokio::task::AbortHandle>,
     pub(crate) _field_subscriptions: Vec<gpui_kit::Subscription>,
     pub(crate) error: String,
+    pub(crate) error_field: Option<ConnectionField>,
 }
 
 pub(crate) enum CellTarget {
@@ -340,6 +353,8 @@ pub(crate) struct AiState {
     pub(crate) compacting: bool,
     pub(crate) input: Entity<TextareaState>,
     pub(crate) config_input: Entity<TextareaState>,
+    pub(crate) selection: Option<String>,
+    pub(crate) selection_source: Option<usize>,
     pub(crate) pending: bool,
     pub(crate) error: String,
     pub(crate) scroll: ScrollHandle,

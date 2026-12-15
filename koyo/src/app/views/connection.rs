@@ -1,6 +1,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::form::Field;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -8,8 +9,8 @@ use gpui_kit::*;
 use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
 use koyo_core::models::Engine;
 
-use super::widgets::{button_tooltip, field_label, input_field};
-use crate::app::{ConnectionDialog, KoyoApp, Palette, engine_label};
+use super::widgets::button_tooltip;
+use crate::app::{ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label};
 
 const ENGINES: [Engine; 7] = [
     Engine::Postgres,
@@ -41,6 +42,28 @@ pub(super) fn engine_icon(engine: Engine) -> Icon {
         Engine::D1 => return Icon::new(IconName::Globe),
     };
     Icon::default().data(svg)
+}
+
+fn connection_field_shell(label: &'static str, error: Option<&str>) -> Field {
+    let field = Field::new().w_full().label(label);
+    match error {
+        Some(error) => field.error(error.to_string()),
+        None => field,
+    }
+}
+
+fn connection_field(
+    label: &'static str,
+    input: &Entity<InputState>,
+    disabled: bool,
+    error: Option<&str>,
+) -> Field {
+    connection_field_shell(label, error).child(
+        Input::new(input)
+            .aria_label(label)
+            .w_full()
+            .disabled(disabled),
+    )
 }
 
 pub(super) fn render_dialog(
@@ -348,101 +371,114 @@ pub(super) fn render_dialog(
                         this.child(div().text_xs().text_color(palette.muted).child(name))
                     }),
             )
-            .child(input_field("Connection name", &dialog.name, busy, palette))
+            .child(connection_field(
+                "Connection name",
+                &dialog.name,
+                busy,
+                dialog.field_error(ConnectionField::Name),
+            ))
             .when(
                 dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),
                 |this| {
-                    this.child(input_field(
-                        "Connection URL (optional)",
-                        &dialog.url,
-                        busy,
-                        palette,
-                    ))
-                    .child(div().text_xs().text_color(palette.muted).child(
-                        "Paste a postgres://, mysql://, mariadb://, sqlserver://, or oracle:// URL. It overrides the fields below.",
-                    ))
+                    this.child(
+                        connection_field(
+                            "Connection URL (optional)",
+                            &dialog.url,
+                            busy,
+                            dialog.field_error(ConnectionField::Url),
+                        )
+                        .description(
+                            "Paste a postgres://, mysql://, mariadb://, sqlserver://, or oracle:// URL. It overrides the fields below.",
+                        ),
+                    )
                 },
             )
             .when(dialog.engine == Engine::Sqlite, |this| {
                 this.child(
-                    v_flex()
-                        .gap_1()
-                        .child(field_label("Database file", palette))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    div().flex_1().min_w(px(0.0)).child(
-                                        Input::new(&dialog.sqlite_path)
-                                            .aria_label("Database file")
-                                            .w_full()
-                                            .disabled(busy),
-                                    ),
-                                )
-                                .child(
-                                    Button::new("browse-sqlite")
-                                        .secondary()
-                                        .label("Browse")
-                                        .disabled(busy)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.browse_sqlite(window, cx);
-                                        })),
+                    connection_field_shell(
+                        "Database file",
+                        dialog.field_error(ConnectionField::SqlitePath),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w(px(0.0)).child(
+                                    Input::new(&dialog.sqlite_path)
+                                        .aria_label("Database file")
+                                        .w_full()
+                                        .disabled(busy),
                                 ),
-                        ),
+                            )
+                            .child(
+                                Button::new("browse-sqlite")
+                                    .secondary()
+                                    .label("Browse")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.browse_sqlite(window, cx);
+                                    })),
+                            ),
+                    ),
                 )
             })
             .when(dialog.engine.is_d1(), |this| {
-                this.child(input_field("Account ID", &dialog.host, busy, palette))
-                    .child(input_field("Database ID", &dialog.database, busy, palette))
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(field_label("API token", palette))
-                            .child(
-                                Input::new(&dialog.password)
-                                    .aria_label("API token")
-                                    .w_full()
-                                    .disabled(busy),
-                            )
-                            .child(div().text_xs().text_color(palette.muted).child(
-                                "Needs D1 read and edit permission. Stored in the operating-system credential store.",
-                            )),
+                this.child(connection_field(
+                    "Account ID",
+                    &dialog.host,
+                    busy,
+                    dialog.field_error(ConnectionField::Host),
+                ))
+                .child(connection_field(
+                    "Database ID",
+                    &dialog.database,
+                    busy,
+                    dialog.field_error(ConnectionField::Database),
+                ))
+                .child(
+                    connection_field_shell(
+                        "API token",
+                        dialog.field_error(ConnectionField::Password),
                     )
-                    .child(div().text_xs().text_color(palette.warning).child(
-                        "D1 tables open read-only. Run INSERT, UPDATE, and DELETE from the SQL tab.",
-                    ))
+                    .description(
+                        "Needs D1 read and edit permission. Stored in the operating-system credential store.",
+                    )
+                    .child(
+                        Input::new(&dialog.password)
+                            .aria_label("API token")
+                            .w_full()
+                            .disabled(busy),
+                    ),
+                )
+                .child(div().text_xs().text_color(palette.warning).child(
+                    "D1 tables open read-only. Run INSERT, UPDATE, and DELETE from the SQL tab.",
+                ))
             })
             .when(
                 dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),
                 |this| {
                 this.child(
                     h_flex()
-                        .items_end()
+                        .items_start()
                         .gap_3()
-                        .child(div().flex_1().min_w(px(0.0)).child(input_field(
+                        .child(div().flex_1().min_w(px(0.0)).child(connection_field(
                             "Host",
                             &dialog.host,
                             busy,
-                            palette,
+                            dialog.field_error(ConnectionField::Host),
                         )))
-                        .child(
-                            v_flex()
-                                .w(px(120.0))
-                                .gap_1()
-                                .child(field_label("Port", palette))
-                                .child(
-                                    Input::new(&dialog.port)
-                                        .aria_label("Port")
-                                        .w_full()
-                                        .disabled(busy),
-                                ),
-                        ),
+                        .child(div().w(px(120.0)).child(connection_field(
+                            "Port",
+                            &dialog.port,
+                            busy,
+                            dialog.field_error(ConnectionField::Port),
+                        ))),
                 )
                 .child(
                     h_flex()
-                        .items_end()
+                        .items_start()
                         .gap_3()
-                        .child(div().flex_1().min_w(px(0.0)).child(input_field(
+                        .child(div().flex_1().min_w(px(0.0)).child(connection_field(
                             if dialog.engine == Engine::Oracle {
                                 "Service name"
                             } else {
@@ -450,32 +486,31 @@ pub(super) fn render_dialog(
                             },
                             &dialog.database,
                             busy,
-                            palette,
+                            dialog.field_error(ConnectionField::Database),
                         )))
-                        .child(div().flex_1().min_w(px(0.0)).child(input_field(
+                        .child(div().flex_1().min_w(px(0.0)).child(connection_field(
                             "Username",
                             &dialog.username,
                             busy,
-                            palette,
+                            dialog.field_error(ConnectionField::Username),
                         ))),
                 )
                 .child(
-                    v_flex()
-                        .gap_1()
-                        .child(field_label("Password", palette))
-                        .child(
-                            Input::new(&dialog.password)
-                                .aria_label("Password")
-                                .w_full()
-                                .disabled(busy),
-                        )
-                        .child(div().text_xs().text_color(palette.muted).child(
-                            if dialog.editing.is_some() {
-                                "Blank keeps the saved password only when the target is unchanged."
-                            } else {
-                                "Can be blank for passwordless authentication."
-                            },
-                        )),
+                    connection_field_shell(
+                        "Password",
+                        dialog.field_error(ConnectionField::Password),
+                    )
+                    .description(if dialog.editing.is_some() {
+                        "Blank keeps the saved password only when the target is unchanged."
+                    } else {
+                        "Can be blank for passwordless authentication."
+                    })
+                    .child(
+                        Input::new(&dialog.password)
+                            .aria_label("Password")
+                            .w_full()
+                            .disabled(busy),
+                    ),
                 )
                 .child(
                     Checkbox::new("disable-tls")
@@ -492,14 +527,17 @@ pub(super) fn render_dialog(
                     ))
                 })
             })
-            .when(!dialog.error.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.danger)
-                        .child(dialog.error.clone()),
-                )
-            })
+            .when(
+                !dialog.error.is_empty() && dialog.error_field.is_none(),
+                |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.danger)
+                            .child(dialog.error.clone()),
+                    )
+                },
+            )
             .when_some(dialog.test_result.clone(), |this, (success, message)| {
                 this.child(
                     div()

@@ -50,6 +50,7 @@ impl ConnectionDialog {
             test_abort: None,
             _field_subscriptions: Vec::new(),
             error: String::new(),
+            error_field: None,
         };
         dialog._field_subscriptions = vec![
             clear_test_on_change(&dialog.name, cx),
@@ -71,11 +72,16 @@ fn clear_test_on_change(
     cx: &mut Context<KoyoApp>,
 ) -> gpui_kit::Subscription {
     cx.subscribe(input, |this, _, event: &InputEvent, cx| {
-        if matches!(event, InputEvent::Change)
-            && let Some(dialog) = this.workspace.dialog.as_mut()
-            && dialog.test_result.take().is_some()
-        {
-            cx.notify();
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        if let Some(dialog) = this.workspace.dialog.as_mut() {
+            let had_state = dialog.test_result.take().is_some() || !dialog.error.is_empty();
+            dialog.error.clear();
+            dialog.error_field = None;
+            if had_state {
+                cx.notify();
+            }
         }
     })
 }
@@ -85,7 +91,7 @@ fn clear_test_on_change(
 fn dialog_connection(
     dialog: &ConnectionDialog,
     cx: &App,
-) -> Result<(ProfileInput, String), String> {
+) -> Result<(ProfileInput, String), (ConnectionField, String)> {
     let mut engine = dialog.engine;
     let mut host = dialog.host.read(cx).value().to_string();
     let port_text = dialog.port.read(cx).value().to_string();
@@ -97,7 +103,8 @@ fn dialog_connection(
     let url_text = dialog.url.read(cx).value().trim().to_string();
 
     let port = if !url_text.is_empty() {
-        let parsed = parse_connection_url(&url_text)?;
+        let parsed =
+            parse_connection_url(&url_text).map_err(|error| (ConnectionField::Url, error))?;
         engine = parsed.engine;
         host = parsed.host;
         database = parsed.database;
@@ -110,7 +117,12 @@ fn dialog_connection(
     } else {
         match port_text.trim().parse::<u16>() {
             Ok(port) if port > 0 => port,
-            _ => return Err("Port must be between 1 and 65535.".into()),
+            _ => {
+                return Err((
+                    ConnectionField::Port,
+                    "Port must be between 1 and 65535.".into(),
+                ));
+            }
         }
     };
 
@@ -129,7 +141,57 @@ fn dialog_connection(
         },
         sqlite_path,
     };
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err((ConnectionField::Name, "Connection name is required.".into()));
+    }
+    if input.engine.is_sqlite() {
+        if input.sqlite_path.trim().is_empty() {
+            return Err((
+                ConnectionField::SqlitePath,
+                "SQLite database file is required.".into(),
+            ));
+        }
+    } else if input.engine.is_d1() {
+        if input.host.trim().is_empty() {
+            return Err((ConnectionField::Host, "Account ID is required.".into()));
+        }
+        if input.database.trim().is_empty() {
+            return Err((ConnectionField::Database, "Database ID is required.".into()));
+        }
+    } else {
+        if input.host.trim().is_empty() {
+            return Err((ConnectionField::Host, "Host is required.".into()));
+        }
+        if input.database.trim().is_empty() {
+            return Err((
+                ConnectionField::Database,
+                if input.engine == Engine::Oracle {
+                    "Service name is required.".into()
+                } else {
+                    "Database is required.".to_string()
+                },
+            ));
+        }
+        if input.username.trim().is_empty() {
+            return Err((ConnectionField::Username, "Username is required.".into()));
+        }
+        if input.port == 0 {
+            return Err((
+                ConnectionField::Port,
+                "Port must be between 1 and 65535.".into(),
+            ));
+        }
+    }
     Ok((input, password))
+}
+
+impl ConnectionDialog {
+    pub(crate) fn field_error(&self, field: ConnectionField) -> Option<&str> {
+        (self.error_field == Some(field))
+            .then_some(self.error.as_str())
+            .filter(|error| !error.is_empty())
+    }
 }
 
 fn target_changed(previous: &ConnectionProfile, input: &ProfileInput) -> bool {
@@ -210,6 +272,7 @@ impl KoyoApp {
         }
         dialog.engine = engine;
         dialog.error.clear();
+        dialog.error_field = None;
         dialog.test_result = None;
         // Keep the edit target when the engine changes; saving updates the
         // profile and requires a new password for the new target.
@@ -237,6 +300,7 @@ impl KoyoApp {
         dialog.engine = profile.engine;
         dialog.editing = Some(profile.id);
         dialog.error.clear();
+        dialog.error_field = None;
         dialog.test_result = None;
         set_input(&dialog.name, &profile.name, window, cx);
         set_input(&dialog.url, "", window, cx);
@@ -287,9 +351,10 @@ impl KoyoApp {
         }
         let (input, password) = match dialog_connection(dialog, cx) {
             Ok(values) => values,
-            Err(error) => {
+            Err((field, error)) => {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = error;
+                    dialog.error_field = Some(field);
                 }
                 cx.notify();
                 return;
@@ -303,6 +368,7 @@ impl KoyoApp {
         if engine.needs_password() && password.is_empty() && target_changed {
             if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.error = "Re-enter the password when changing the connection target.".into();
+                dialog.error_field = Some(ConnectionField::Password);
             }
             cx.notify();
             return;
@@ -330,6 +396,7 @@ impl KoyoApp {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.editing = Some(saved.id);
                     dialog.error.clear();
+                    dialog.error_field = None;
                 }
                 self.connect_from_dialog(saved.id, window, cx);
             }
@@ -337,6 +404,7 @@ impl KoyoApp {
                 log::error!("could not save connection profile: {error}");
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = error;
+                    dialog.error_field = None;
                 }
                 cx.notify();
             }
@@ -354,41 +422,16 @@ impl KoyoApp {
         }
         let (input, mut password) = match dialog_connection(dialog, cx) {
             Ok(values) => values,
-            Err(error) => {
+            Err((field, error)) => {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = error;
+                    dialog.error_field = Some(field);
                     dialog.test_result = None;
                 }
                 cx.notify();
                 return;
             }
         };
-        if input.engine.is_sqlite() {
-            if input.sqlite_path.trim().is_empty() {
-                if let Some(dialog) = self.workspace.dialog.as_mut() {
-                    dialog.error = "SQLite database file is required.".into();
-                }
-                cx.notify();
-                return;
-            }
-        } else if input.engine.is_d1() {
-            if input.host.trim().is_empty() || input.database.trim().is_empty() {
-                if let Some(dialog) = self.workspace.dialog.as_mut() {
-                    dialog.error = "Cloudflare account ID and database ID are required.".into();
-                }
-                cx.notify();
-                return;
-            }
-        } else if input.host.trim().is_empty()
-            || input.database.trim().is_empty()
-            || input.username.trim().is_empty()
-        {
-            if let Some(dialog) = self.workspace.dialog.as_mut() {
-                dialog.error = "Host, database, and username are required.".into();
-            }
-            cx.notify();
-            return;
-        }
         let changed = input
             .id
             .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
@@ -396,6 +439,7 @@ impl KoyoApp {
         if input.engine.needs_password() && password.is_empty() && changed {
             if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.error = "Re-enter the password when changing the connection target.".into();
+                dialog.error_field = Some(ConnectionField::Password);
             }
             cx.notify();
             return;
@@ -421,6 +465,7 @@ impl KoyoApp {
         if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = true;
             dialog.error.clear();
+            dialog.error_field = None;
             dialog.test_result = None;
         }
         cx.notify();
@@ -485,6 +530,7 @@ impl KoyoApp {
         let target = dialog.target_tab;
         dialog.busy = true;
         dialog.error.clear();
+        dialog.error_field = None;
         self.connect_profile(profile_id, target, true, window, cx);
     }
 
@@ -511,6 +557,7 @@ impl KoyoApp {
                             if dialog.editing == Some(id) {
                                 dialog.editing = None;
                                 dialog.error.clear();
+                                dialog.error_field = None;
                             }
                         }
                     }
@@ -518,6 +565,7 @@ impl KoyoApp {
                         log::error!("could not delete connection profile {id}: {error}");
                         if let Some(dialog) = this.workspace.dialog.as_mut() {
                             dialog.error = error;
+                            dialog.error_field = None;
                         }
                     }
                 }
