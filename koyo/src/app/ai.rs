@@ -2249,11 +2249,17 @@ mod tests {
                 schema: "public".into(),
                 table: "users".into(),
                 column: "id".into(),
+                data_type: "integer".into(),
+                nullable: false,
+                primary_key: true,
             },
             ColumnCatalogEntry {
                 schema: "public".into(),
                 table: "users".into(),
                 column: "email".into(),
+                data_type: "text".into(),
+                nullable: true,
+                primary_key: false,
             },
         ];
         let foreign_keys = vec![ForeignKeyInfo {

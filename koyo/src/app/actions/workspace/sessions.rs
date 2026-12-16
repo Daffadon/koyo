@@ -63,6 +63,9 @@ impl KoyoApp {
                 table.export_abort = None;
                 table.export_generation = table.export_generation.wrapping_add(1);
             }
+            TabBody::Erd(erd) => {
+                erd.loading = false;
+            }
         }
         if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = false;
@@ -246,6 +249,7 @@ impl KoyoApp {
             .any(|tab| match &tab.body {
                 TabBody::Query(query) => query.running,
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
+                TabBody::Erd(_) => false,
             })
             || self
                 .profile_session_ids(profile_id)
@@ -339,6 +343,9 @@ impl KoyoApp {
                     query.cancelling = false;
                     query.operation_id = None;
                     query.pending_run = false;
+                }
+                TabBody::Erd(erd) => {
+                    erd.clear_graph();
                 }
                 TabBody::Table(table) => {
                     if let Some(abort) = table.export_abort.take() {
@@ -502,6 +509,9 @@ impl KoyoApp {
                 table.indexes.clear();
                 table.diagram_metadata_loaded = false;
             }
+            TabBody::Erd(erd) => {
+                erd.clear_graph();
+            }
         }
         if had_staged {
             self.workspace.tabs[index].notice = if preserve_staged {
@@ -572,6 +582,7 @@ impl KoyoApp {
                         TabBody::Table(table) => {
                             table.loading || table.cancelling || table.exporting
                         }
+                        TabBody::Erd(erd) => erd.loading,
                     })
         })
     }

@@ -379,6 +379,9 @@ impl KoyoApp {
                                 // The catalog task owns the session right now;
                                 // its callback starts this page.
                             }
+                            TabBody::Erd(erd) => {
+                                erd.clear_graph();
+                            }
                         }
                         if had_staged {
                             this.workspace.tabs[index].notice = if preserve_staged {

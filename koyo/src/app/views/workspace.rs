@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{CursorStyle, DragMoveEvent, InteractiveElement, StatefulInteractiveElement};
 
-use super::{query, table, widgets};
+use super::{erd, query, table, widgets};
 use crate::app::{KoyoApp, Palette, Pane, SplitAxis, TabBody, engine_label};
 
 struct PaneSplitDrag;
@@ -219,6 +219,7 @@ impl KoyoApp {
             .or(profile.as_ref().map(|profile| profile.engine));
         let rows = match &tab.body {
             TabBody::Table(table) => table.page.as_ref().map(|page| page.rows.len()).unwrap_or(0),
+            TabBody::Erd(_) => 0,
             TabBody::Query(query) => query
                 .output
                 .as_ref()
@@ -242,7 +243,7 @@ impl KoyoApp {
                 .as_ref()
                 .map(|page| page.columns.len())
                 .unwrap_or(0),
-            TabBody::Query(_) => 0,
+            TabBody::Query(_) | TabBody::Erd(_) => 0,
         };
 
         v_flex()
@@ -307,6 +308,7 @@ impl KoyoApp {
             Some(tab) => match tab.body {
                 TabBody::Query(_) => query::render(self, index, palette, cx),
                 TabBody::Table(_) => table::render(self, index, palette, cx),
+                TabBody::Erd(_) => erd::render(self, index, palette, cx),
             },
             None => self.render_empty_editor(pane, palette, cx),
         };
@@ -663,10 +665,11 @@ impl KoyoApp {
             let tab = &self.workspace.tabs[index];
             let icon = match tab.profile.as_ref() {
                 Some(profile) => super::connection::engine_icon(profile.engine),
-                None => Icon::new(match tab.body {
-                    TabBody::Query(_) => IconName::SquareTerminal,
-                    TabBody::Table(_) => IconName::LayoutDashboard,
-                }),
+                None => match tab.body {
+                    TabBody::Query(_) => Icon::new(IconName::SquareTerminal),
+                    TabBody::Table(_) => Icon::new(IconName::LayoutDashboard),
+                    TabBody::Erd(_) => Icon::new(gpui_kit::assets::IconName::Network),
+                },
             };
             let title = tab.title.clone();
             let tab_id = tab.id;

@@ -142,6 +142,11 @@ impl KoyoApp {
                 sort: Option<koyo_core::models::TableSort>,
                 column_widths: Vec<f32>,
             },
+            Erd {
+                graph: Option<ErdGraph>,
+                zoom: f32,
+                pan: (f32, f32),
+            },
         }
 
         let Some(index) = self.tab_index(source_id) else {
@@ -173,6 +178,11 @@ impl KoyoApp {
                 filter_text: table.filter_input.read(cx).value().to_string(),
                 sort: table.sort.clone(),
                 column_widths: table.column_widths.clone(),
+            },
+            TabBody::Erd(erd) => DuplicateBody::Erd {
+                graph: erd.graph.clone(),
+                zoom: erd.zoom,
+                pan: erd.pan,
             },
         };
 
@@ -232,6 +242,15 @@ impl KoyoApp {
                     table.sort = sort;
                     table.column_widths = column_widths;
                     table.loading = false;
+                }
+                tab
+            }
+            DuplicateBody::Erd { graph, zoom, pan } => {
+                let mut tab = self.make_erd_tab(profile);
+                if let TabBody::Erd(erd) = &mut tab.body {
+                    erd.graph = graph;
+                    erd.zoom = zoom;
+                    erd.pan = pan;
                 }
                 tab
             }
@@ -546,6 +565,7 @@ impl KoyoApp {
             || match &self.workspace.tabs[index].body {
                 TabBody::Query(query) => query.running || query_has_unsaved_sql(query, cx),
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
+                TabBody::Erd(_) => false,
             }
     }
 
@@ -985,6 +1005,7 @@ impl KoyoApp {
         let tab = &self.workspace.tabs[index];
         if tab.connection.is_some() {
             self.ensure_table_page(tab_id, cx);
+            self.ensure_erd_metadata(tab_id, cx);
             return false;
         }
         if tab.connecting {
@@ -1014,6 +1035,7 @@ impl KoyoApp {
             }
         } else if attached {
             self.ensure_table_page(tab_id, cx);
+            self.ensure_erd_metadata(tab_id, cx);
         }
         attached
     }

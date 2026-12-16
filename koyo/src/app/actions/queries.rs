@@ -588,6 +588,7 @@ impl KoyoApp {
         let running = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => !table_only && query.running,
             TabBody::Table(table) => table.loading,
+            TabBody::Erd(_) => false,
         };
         if !running {
             return;
@@ -595,6 +596,7 @@ impl KoyoApp {
         let operation_id = match &self.workspace.tabs[index].body {
             TabBody::Query(query) => query.operation_id,
             TabBody::Table(table) => table.operation_id,
+            TabBody::Erd(_) => None,
         };
         let Some(operation_id) = operation_id else {
             self.workspace.tabs[index].notice = "This operation cannot be cancelled.".into();
@@ -604,6 +606,7 @@ impl KoyoApp {
         match &mut self.workspace.tabs[index].body {
             TabBody::Query(query) => query.cancelling = true,
             TabBody::Table(table) => table.cancelling = true,
+            TabBody::Erd(_) => return,
         }
         cx.notify();
 
@@ -625,6 +628,7 @@ impl KoyoApp {
                 let same_operation = match &this.workspace.tabs[index].body {
                     TabBody::Query(query) => query.operation_id == Some(operation_id),
                     TabBody::Table(table) => table.operation_id == Some(operation_id),
+                    TabBody::Erd(_) => false,
                 };
                 if !same_operation {
                     return;
@@ -646,6 +650,7 @@ impl KoyoApp {
                         match &mut this.workspace.tabs[index].body {
                             TabBody::Query(query) => query.cancelling = false,
                             TabBody::Table(table) => table.cancelling = false,
+                            TabBody::Erd(_) => {}
                         }
                         this.workspace.tabs[index].notice = error;
                     }
@@ -662,7 +667,7 @@ impl KoyoApp {
                 .get(index)
                 .and_then(|tab| match &tab.body {
                     TabBody::Query(query) => Some(query.editor.clone()),
-                    TabBody::Table(_) => None,
+                    TabBody::Table(_) | TabBody::Erd(_) => None,
                 })
         })
     }
@@ -725,7 +730,7 @@ impl KoyoApp {
                 )?;
                 Some(results_as_csv(result))
             }),
-            TabBody::Table(_) => None,
+            TabBody::Table(_) | TabBody::Erd(_) => None,
         };
         let Some(csv) = csv else {
             return;
@@ -756,7 +761,7 @@ impl KoyoApp {
                 .cloned()
                 .flatten()
                 .unwrap_or_default(),
-            TabBody::Table(_) => return,
+            TabBody::Table(_) | TabBody::Erd(_) => return,
         };
         self.copy_to_clipboard(text, "Copied cell.", cx);
     }
@@ -784,7 +789,7 @@ impl KoyoApp {
                         .join("\t")
                 })
                 .unwrap_or_default(),
-            TabBody::Table(_) => return,
+            TabBody::Table(_) | TabBody::Erd(_) => return,
         };
         self.copy_to_clipboard(text, "Copied row.", cx);
     }
@@ -801,7 +806,7 @@ impl KoyoApp {
         };
         let text = match &self.workspace.tabs[index].body {
             TabBody::Table(table) => table_cell_text(table, row_index, column_index),
-            TabBody::Query(_) => return,
+            TabBody::Query(_) | TabBody::Erd(_) => return,
         };
         self.copy_to_clipboard(text.unwrap_or_default(), "Copied cell.", cx);
     }
@@ -812,7 +817,7 @@ impl KoyoApp {
         };
         let text = match &self.workspace.tabs[index].body {
             TabBody::Table(table) => table_row_text(table, row_index),
-            TabBody::Query(_) => return,
+            TabBody::Query(_) | TabBody::Erd(_) => return,
         };
         self.copy_to_clipboard(text, "Copied row.", cx);
     }
@@ -835,7 +840,7 @@ impl KoyoApp {
                 )?;
                 Some((result.clone(), output.truncated))
             }),
-            TabBody::Table(_) => None,
+            TabBody::Table(_) | TabBody::Erd(_) => None,
         };
         let Some((result, truncated)) = exported else {
             return;
@@ -917,7 +922,7 @@ impl KoyoApp {
                 )?;
                 Some(results_as_json(result))
             }),
-            TabBody::Table(_) => None,
+            TabBody::Table(_) | TabBody::Erd(_) => None,
         };
         let Some(json) = json else {
             return;
@@ -1076,7 +1081,7 @@ impl KoyoApp {
                         && !query_has_unsaved_sql(query, cx)
                         && matches_profile(self.workspace.tabs[*index].profile.as_ref())
                 }
-                TabBody::Table(_) => false,
+                TabBody::Table(_) | TabBody::Erd(_) => false,
             })
             .map(|index| self.workspace.tabs[index].id)
             .unwrap_or_else(|| {

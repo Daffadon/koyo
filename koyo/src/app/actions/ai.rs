@@ -91,7 +91,7 @@ impl KoyoApp {
                     .as_ref()
                     .map(|page| (table.schema.as_str(), table.table.as_str(), page)),
             ),
-            TabBody::Query(_) => (&[][..], None),
+            TabBody::Query(_) | TabBody::Erd(_) => (&[][..], None),
         };
         schema_context(
             profile.engine,

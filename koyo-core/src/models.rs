@@ -207,6 +207,9 @@ pub struct ColumnCatalogEntry {
     pub schema: String,
     pub table: String,
     pub column: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub primary_key: bool,
 }
 
 #[derive(Clone, Debug)]

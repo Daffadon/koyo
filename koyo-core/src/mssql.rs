@@ -126,10 +126,21 @@ pub async fn list_columns(session: &mut MssqlSession) -> Result<Vec<ColumnCatalo
     let rows = session
         .client
         .query(
-            "SELECT s.name, o.name, c.name
+            "SELECT s.name, o.name, c.name, COALESCE(sty.name, ty.name),
+                    c.max_length, c.precision, c.scale, c.is_nullable,
+                    CASE WHEN pk.column_id IS NULL THEN 0 ELSE 1 END
              FROM sys.columns c
              JOIN sys.objects o ON c.object_id = o.object_id
              JOIN sys.schemas s ON o.schema_id = s.schema_id
+             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+             LEFT JOIN sys.types sty ON sty.user_type_id = ty.system_type_id
+             LEFT JOIN (
+                 SELECT ic.object_id, ic.column_id
+                 FROM sys.index_columns ic
+                 JOIN sys.indexes i
+                   ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+                 WHERE i.is_primary_key = 1
+             ) pk ON pk.object_id = c.object_id AND pk.column_id = c.column_id
              WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0
              ORDER BY s.name, o.name, c.column_id",
             &[],
@@ -144,6 +155,14 @@ pub async fn list_columns(session: &mut MssqlSession) -> Result<Vec<ColumnCatalo
         .unwrap_or_default()
         .into_iter()
         .map(|row| {
+            let base_type = row.get::<&str, _>(3).unwrap_or("unknown").to_string();
+            let data_type = display_type(
+                &base_type,
+                row.get::<i16, _>(4).unwrap_or(0),
+                row.get::<u8, _>(5).unwrap_or(0),
+                row.get::<u8, _>(6).unwrap_or(0),
+            );
+            let primary_key = row.get::<i32, _>(8).unwrap_or(0) != 0;
             Ok(ColumnCatalogEntry {
                 schema: row
                     .get::<&str, _>(0)
@@ -157,6 +176,9 @@ pub async fn list_columns(session: &mut MssqlSession) -> Result<Vec<ColumnCatalo
                     .get::<&str, _>(2)
                     .ok_or_else(|| "SQL Server returned a NULL column name.".to_string())?
                     .to_string(),
+                data_type,
+                nullable: row.get::<bool, _>(7).unwrap_or(false) && !primary_key,
+                primary_key,
             })
         })
         .collect()
@@ -275,6 +297,55 @@ fn mssql_string(row: &tiberius::Row, index: usize) -> Result<String, String> {
     row.get::<&str, _>(index)
         .ok_or_else(|| "SQL Server returned a NULL metadata value.".to_string())
         .map(str::to_string)
+}
+
+pub async fn list_all_foreign_keys(
+    session: &mut MssqlSession,
+) -> Result<Vec<ForeignKeyInfo>, String> {
+    let query = Query::new(
+        "SELECT ps.name, pt.name, pc.name,
+                rs.name, rt.name, rc.name,
+                fk.name
+         FROM sys.foreign_keys fk
+         JOIN sys.foreign_key_columns fkc
+           ON fkc.constraint_object_id = fk.object_id
+         JOIN sys.tables pt ON pt.object_id = fkc.parent_object_id
+         JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
+         JOIN sys.columns pc
+           ON pc.object_id = fkc.parent_object_id
+          AND pc.column_id = fkc.parent_column_id
+         JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
+         JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+         JOIN sys.columns rc
+           ON rc.object_id = fkc.referenced_object_id
+          AND rc.column_id = fkc.referenced_column_id
+         WHERE fk.is_ms_shipped = 0
+         ORDER BY ps.name, pt.name, fk.name, fkc.constraint_column_id",
+    );
+    let results = query
+        .query(&mut session.client)
+        .await
+        .map_err(|error| error.to_string())?
+        .into_results()
+        .await
+        .map_err(|error| error.to_string())?;
+    results
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| {
+            Ok(ForeignKeyInfo {
+                schema: mssql_string(&row, 0)?,
+                table: mssql_string(&row, 1)?,
+                column: mssql_string(&row, 2)?,
+                referenced_schema: mssql_string(&row, 3)?,
+                referenced_table: mssql_string(&row, 4)?,
+                referenced_column: mssql_string(&row, 5)?,
+                constraint_name: mssql_string(&row, 6)?,
+            })
+        })
+        .collect()
 }
 
 pub async fn list_indexes(

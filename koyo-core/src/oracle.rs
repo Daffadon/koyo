@@ -135,21 +135,39 @@ pub async fn list_columns(session: &OracleSession) -> Result<Vec<ColumnCatalogEn
     blocking(move || {
         let connection = lock(&connection)?;
         let sql = format!(
-            "SELECT owner, table_name, column_name
-             FROM all_tab_columns
-             WHERE owner NOT IN {SYSTEM_SCHEMAS}
-               AND table_name NOT LIKE 'BIN$%'
-             ORDER BY owner, table_name, column_id"
+            "SELECT c.owner, c.table_name, c.column_name, c.data_type, c.nullable,
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM all_constraints p
+                        JOIN all_cons_columns pcc
+                          ON pcc.owner = p.owner
+                         AND pcc.constraint_name = p.constraint_name
+                        WHERE p.constraint_type = 'P'
+                          AND p.owner = c.owner
+                          AND p.table_name = c.table_name
+                          AND pcc.column_name = c.column_name
+                    ) THEN 1 ELSE 0 END
+             FROM all_tab_columns c
+             WHERE c.owner NOT IN {SYSTEM_SCHEMAS}
+               AND c.table_name NOT LIKE 'BIN$%'
+             ORDER BY c.owner, c.table_name, c.column_id"
         );
         let rows = connection
             .query(&sql, &[])
             .map_err(|error| error.to_string())?;
         rows.map(|row| {
             let row = row.map_err(|error| error.to_string())?;
+            let primary_key = row.get::<i32>(5).map_err(|error| error.to_string())? != 0;
             Ok(ColumnCatalogEntry {
                 schema: row.get::<String>(0).map_err(|error| error.to_string())?,
                 table: row.get::<String>(1).map_err(|error| error.to_string())?,
                 column: row.get::<String>(2).map_err(|error| error.to_string())?,
+                data_type: row.get::<String>(3).map_err(|error| error.to_string())?,
+                nullable: row
+                    .get::<String>(4)
+                    .map_err(|error| error.to_string())?
+                    .eq_ignore_ascii_case("Y")
+                    && !primary_key,
+                primary_key,
             })
         })
         .collect()
@@ -242,6 +260,48 @@ pub async fn list_foreign_keys(
             .collect::<Vec<_>>();
         let cursor = connection
             .query(sql, params.as_slice())
+            .map_err(|error| error.to_string())?;
+        let mut keys = Vec::new();
+        for row in cursor {
+            let row = row.map_err(|error| error.to_string())?;
+            keys.push(ForeignKeyInfo {
+                schema: row.get::<String>(0).map_err(|error| error.to_string())?,
+                table: row.get::<String>(1).map_err(|error| error.to_string())?,
+                column: row.get::<String>(2).map_err(|error| error.to_string())?,
+                referenced_schema: row.get::<String>(3).map_err(|error| error.to_string())?,
+                referenced_table: row.get::<String>(4).map_err(|error| error.to_string())?,
+                referenced_column: row.get::<String>(5).map_err(|error| error.to_string())?,
+                constraint_name: row.get::<String>(6).map_err(|error| error.to_string())?,
+            });
+        }
+        Ok(keys)
+    })
+    .await
+}
+
+pub async fn list_all_foreign_keys(session: &OracleSession) -> Result<Vec<ForeignKeyInfo>, String> {
+    let connection = session.connection.clone();
+    blocking(move || {
+        let connection = lock(&connection)?;
+        let sql = format!(
+            "SELECT c.owner, c.table_name, cc.column_name,
+                    r.owner, r.table_name, rcc.column_name,
+                    c.constraint_name
+             FROM all_constraints c
+             JOIN all_constraints r
+               ON r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name
+             JOIN all_cons_columns cc
+               ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+             JOIN all_cons_columns rcc
+               ON rcc.owner = r.owner
+              AND rcc.constraint_name = r.constraint_name
+              AND rcc.position = cc.position
+             WHERE c.constraint_type = 'R'
+               AND c.owner NOT IN {SYSTEM_SCHEMAS}
+             ORDER BY c.owner, c.table_name, c.constraint_name, cc.position"
+        );
+        let cursor = connection
+            .query(&sql, &[])
             .map_err(|error| error.to_string())?;
         let mut keys = Vec::new();
         for row in cursor {

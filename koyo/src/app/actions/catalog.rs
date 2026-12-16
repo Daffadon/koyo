@@ -95,6 +95,9 @@ impl KoyoApp {
                                     &snapshot.columns,
                                 );
                             }
+                            if let TabBody::Erd(erd) = &mut this.workspace.tabs[index].body {
+                                erd.clear_graph();
+                            }
                             let mut removed = None;
                             if let TabBody::Table(table) = &mut this.workspace.tabs[index].body {
                                 if !snapshot.has_table(&table.schema, &table.table) {
@@ -149,8 +152,10 @@ impl KoyoApp {
                 // this task releases it; every other tab loads on activation.
                 if let Some(active) = this.pane_active_id(this.workspace.focus) {
                     this.ensure_table_page(active, cx);
+                    this.ensure_erd_metadata(active, cx);
                 } else {
                     this.ensure_table_page(tab_id, cx);
+                    this.ensure_erd_metadata(tab_id, cx);
                 }
                 cx.notify();
             },
