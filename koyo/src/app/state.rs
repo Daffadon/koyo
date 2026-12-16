@@ -9,8 +9,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::models::{
     ColumnCatalogEntry, ConnectionInfo, ConnectionProfile, Engine, ForeignKeyInfo, GridRow,
-    MetadataGroup, QueryOutput, SchemaObject, TableFilter, TableIndexInfo, TablePage, TableSort,
-    TableSummary,
+    MetadataGroup, QueryOutput, SchemaObject, SchemaObjectKind, TableFilter, TableIndexInfo,
+    TablePage, TableSort, TableSummary,
 };
 use koyo_core::{ProfileStore, SessionManager};
 
@@ -191,6 +191,22 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) schema_objects: Vec<SchemaObject>,
     pub(crate) metadata_groups: Vec<MetadataGroup>,
     pub(crate) columns: Vec<ColumnCatalogEntry>,
+}
+
+impl CatalogSnapshot {
+    pub(crate) fn has_table(&self, schema: &str, table: &str) -> bool {
+        self.tables
+            .iter()
+            .any(|candidate| candidate.schema == schema && candidate.name == table)
+            || self.schema_objects.iter().any(|object| {
+                object.schema == schema
+                    && object.name == table
+                    && matches!(
+                        object.kind,
+                        SchemaObjectKind::Table | SchemaObjectKind::View
+                    )
+            })
+    }
 }
 
 pub(crate) struct Tab {

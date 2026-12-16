@@ -661,6 +661,7 @@ impl KoyoApp {
         if inactive_since.elapsed() >= INACTIVE_CONNECTION_RECHECK {
             self.probe_connections(cx);
         }
+        self.refresh_idle_catalogs(cx);
     }
 
     /// An engine-reported dead session. A lost session takes its whole

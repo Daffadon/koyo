@@ -414,6 +414,7 @@ impl KoyoApp {
         let manager = self.manager.clone();
         let session_id = connection.session_id;
         let engine = connection.profile.engine;
+        let schema_may_change = sql_may_change_schema(&sql, engine);
         let query_timeout = Duration::from_secs(self.settings.query_timeout_secs);
         self.spawn_task(
             cx,
@@ -568,6 +569,9 @@ impl KoyoApp {
                     if let Some(toast) = toast {
                         this.push_toast(ToastCategory::Queries, tab_id.to_string(), toast, cx);
                     }
+                }
+                if success && schema_may_change {
+                    this.refresh_tables(tab_id, cx);
                 }
                 cx.notify();
             },

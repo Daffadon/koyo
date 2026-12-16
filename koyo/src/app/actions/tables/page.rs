@@ -158,6 +158,12 @@ impl KoyoApp {
         let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
+        if !self.workspace.tabs[index]
+            .catalog
+            .has_table(&table.schema, &table.table)
+        {
+            return;
+        }
         if table.page.is_some() || table.loading {
             return;
         }
