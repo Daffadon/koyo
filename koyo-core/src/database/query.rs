@@ -127,6 +127,31 @@ pub async fn list_foreign_keys(
     }
 }
 
+pub async fn list_all_foreign_keys(
+    manager: &SessionManager,
+    session_id: Uuid,
+) -> Result<Vec<ForeignKeyInfo>, String> {
+    let entry = get_session(manager, session_id).await?;
+    if entry.postgres.is_some() {
+        return entry
+            .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
+                Box::pin(async move { postgres::list_all_foreign_keys_pg(client).await })
+            })
+            .await;
+    }
+    if let Some(pool) = &entry.engine_pool {
+        return pool.list_all_foreign_keys(&entry.operations).await;
+    }
+    let mut session_guard = entry.session.lock().await;
+    let session = session_guard
+        .as_mut()
+        .ok_or_else(|| "Session is no longer connected.".to_string())?;
+    match session {
+        DbSession::Sqlite(sqlite_session) => sqlite::list_all_foreign_keys(sqlite_session).await,
+        DbSession::D1(d1_session) => d1::list_all_foreign_keys(d1_session).await,
+    }
+}
+
 pub async fn list_indexes(
     manager: &SessionManager,
     session_id: Uuid,

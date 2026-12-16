@@ -48,7 +48,7 @@ pub(super) fn prune_scroll_handles(app: &KoyoApp) {
                 .find(|tab| tab.id == *tab_id)
                 .and_then(|tab| match &tab.body {
                     TabBody::Query(query) => query.output.as_ref(),
-                    TabBody::Table(_) => None,
+                    TabBody::Table(_) | TabBody::Erd(_) => None,
                 })
                 .is_some_and(|output| *result_index < output.result_sets.len())
         });

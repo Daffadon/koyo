@@ -447,17 +447,19 @@ The AI panel is optional and needs a provider before it can answer. Koyo support
 
 1. Click the AI toggle or press `Ctrl/Cmd + Alt + B`.
 2. Open the AI settings button.
-3. Pick a provider from the list, then fill in the model and API key.
+3. Pick a provider from the list, add an API key, then choose a model from the fetched list or type a model id.
 4. Save.
 
 The settings form has these fields:
 
-- **Provider**: the service that handles requests.
-- **Model**: passed through to the provider.
+- **Provider**: the service that handles requests, shown with its provider icon.
+- **Model**: choose **Fetch models** to query the provider and pick from the returned list, or type a model id manually. Fetched models fill in known context and output-token limits when the provider reports them.
 - **API key**: stored encrypted in `state.enc`. `ollama` usually needs none.
-- **Base URL**: optional; empty means the provider default.
+- **Base URL**: shown for `ollama`, where it sets the local or custom endpoint. Cloud providers use their fixed endpoint; if an existing config already has a custom endpoint for one, the field is shown so it can be kept or cleared to the default.
 - **System prompt**: appended after Koyo's built-in policy; it cannot replace it.
-- **Temperature** and **Max tokens**: optional request limits.
+- **Temperature**: controls randomness from 0 to 2. Lower values are more focused and deterministic; higher values are more varied. Blank uses the provider default.
+- **Max output tokens**: caps the length of each response. Koyo fills it from the selected model's limit when known and rejects values above that limit.
+- **Reasoning effort**: Default, Low, Medium, or High. Higher levels let reasoning-capable models think longer before replying; Default leaves the setting out of the request. For Anthropic this enables extended thinking, and Koyo raises the minimum output-token cap to leave room for it.
 
 `base_url` must use HTTPS unless it points at localhost. Provider defaults:
 
@@ -472,7 +474,7 @@ The settings form has these fields:
 
 `openai`, `opencode`, `opencode-go`, and `ollama` use the OpenAI chat completions API and accept `headers` overrides. `opencode-go` uses the same API key as the Go, Go Plus, or Go Teams plan. `ollama` runs locally and usually needs no `api_key`. `anthropic` and `gemini` use their native APIs.
 
-Provider names are case-insensitive. When you change provider, clear `base_url` so the new provider's default applies. Koyo drops a leftover `base_url` that belongs to a provider with a different API shape, for example OpenAI to Anthropic. Providers that share the OpenAI shape (`openai`, `opencode`, `opencode-go`, `ollama`) keep a leftover `base_url`, so clear it yourself when moving between them.
+Provider names are case-insensitive. Cloud providers use their fixed endpoints by default; only `ollama` exposes a configurable `base_url` for new configurations.
 
 Each request carries schema context only: engine, database, tables, columns, and keys. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read data. Generated SQL must still be run through the normal editor and confirmation flow.
 

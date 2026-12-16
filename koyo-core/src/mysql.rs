@@ -102,7 +102,8 @@ pub async fn list_tables(session: &mut MysqlSession) -> Result<Vec<TableSummary>
 
 pub async fn list_columns(session: &mut MysqlSession) -> Result<Vec<ColumnCatalogEntry>, String> {
     let sql = format!(
-        "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME
+        "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE,
+                IS_NULLABLE, COLUMN_KEY
          FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA NOT IN {SYSTEM_SCHEMAS}
          ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION"
@@ -114,10 +115,14 @@ pub async fn list_columns(session: &mut MysqlSession) -> Result<Vec<ColumnCatalo
         .map_err(|error| error.to_string())?;
     rows.into_iter()
         .map(|row| {
+            let primary_key = row_string(&row, 5)? == "PRI";
             Ok(ColumnCatalogEntry {
                 schema: row_string(&row, 0)?,
                 table: row_string(&row, 1)?,
                 column: row_string(&row, 2)?,
+                data_type: row_string(&row, 3)?,
+                nullable: row_string(&row, 4)?.eq_ignore_ascii_case("YES") && !primary_key,
+                primary_key,
             })
         })
         .collect()
@@ -195,6 +200,41 @@ pub async fn list_foreign_keys(
     let rows: Vec<MysqlRow> = session
         .conn
         .exec(sql, params)
+        .await
+        .map_err(|error| error.to_string())?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(ForeignKeyInfo {
+                schema: row_string(&row, 0)?,
+                table: row_string(&row, 1)?,
+                column: row_string(&row, 2)?,
+                referenced_schema: row_string(&row, 3)?,
+                referenced_table: row_string(&row, 4)?,
+                referenced_column: row_string(&row, 5)?,
+                constraint_name: row_string(&row, 6)?,
+            })
+        })
+        .collect()
+}
+
+pub async fn list_all_foreign_keys(
+    session: &mut MysqlSession,
+) -> Result<Vec<ForeignKeyInfo>, String> {
+    let sql = format!(
+        "SELECT k.CONSTRAINT_SCHEMA, k.TABLE_NAME, k.COLUMN_NAME,
+                k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME,
+                k.REFERENCED_COLUMN_NAME, k.CONSTRAINT_NAME
+         FROM information_schema.KEY_COLUMN_USAGE k
+         JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+           ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
+          AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+         WHERE k.REFERENCED_TABLE_NAME IS NOT NULL
+           AND k.TABLE_SCHEMA NOT IN {SYSTEM_SCHEMAS}
+         ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+    );
+    let rows: Vec<MysqlRow> = session
+        .conn
+        .exec(sql, Params::Positional(Vec::new()))
         .await
         .map_err(|error| error.to_string())?;
     rows.into_iter()

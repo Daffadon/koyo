@@ -88,7 +88,15 @@ pub(crate) async fn list_indexes_pg(
 pub(crate) async fn list_columns_pg(client: &Client) -> Result<Vec<ColumnCatalogEntry>, String> {
     let rows = client
         .query(
-            "SELECT n.nspname::text, c.relname::text, a.attname::text
+            "SELECT n.nspname::text, c.relname::text, a.attname::text,
+                    pg_catalog.format_type(a.atttypid, a.atttypmod),
+                    NOT a.attnotnull,
+                    EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_index i
+                        WHERE i.indrelid = c.oid
+                          AND i.indisprimary
+                          AND a.attnum = ANY(i.indkey)
+                    )
              FROM pg_catalog.pg_attribute a
              JOIN pg_catalog.pg_class c ON a.attrelid = c.oid
              JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid
@@ -108,6 +116,9 @@ pub(crate) async fn list_columns_pg(client: &Client) -> Result<Vec<ColumnCatalog
                 schema: row.try_get(0).map_err(|error| error.to_string())?,
                 table: row.try_get(1).map_err(|error| error.to_string())?,
                 column: row.try_get(2).map_err(|error| error.to_string())?,
+                data_type: row.try_get(3).map_err(|error| error.to_string())?,
+                nullable: row.try_get(4).map_err(|error| error.to_string())?,
+                primary_key: row.try_get(5).map_err(|error| error.to_string())?,
             })
         })
         .collect()
@@ -188,6 +199,48 @@ pub(crate) async fn list_foreign_keys_pg(
         .await
         .map_err(|error| format_pg_error(&error))?;
 
+    rows.into_iter()
+        .map(|row| {
+            Ok(ForeignKeyInfo {
+                schema: row.try_get(0).map_err(|error| error.to_string())?,
+                table: row.try_get(1).map_err(|error| error.to_string())?,
+                column: row.try_get(2).map_err(|error| error.to_string())?,
+                referenced_schema: row.try_get(3).map_err(|error| error.to_string())?,
+                referenced_table: row.try_get(4).map_err(|error| error.to_string())?,
+                referenced_column: row.try_get(5).map_err(|error| error.to_string())?,
+                constraint_name: row.try_get(6).map_err(|error| error.to_string())?,
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn list_all_foreign_keys_pg(
+    client: &Client,
+) -> Result<Vec<ForeignKeyInfo>, String> {
+    let rows = client
+        .query(
+            "SELECT sn.nspname::text, sc.relname::text, sa.attname::text,
+                    tn.nspname::text, tc.relname::text, ta.attname::text,
+                    con.conname::text
+             FROM pg_catalog.pg_constraint con
+             JOIN pg_catalog.pg_class sc ON sc.oid = con.conrelid
+             JOIN pg_catalog.pg_namespace sn ON sn.oid = sc.relnamespace
+             JOIN pg_catalog.pg_class tc ON tc.oid = con.confrelid
+             JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
+             JOIN LATERAL unnest(con.conkey, con.confkey)
+                  WITH ORDINALITY AS key(src_attnum, target_attnum, position) ON true
+             JOIN pg_catalog.pg_attribute sa
+                  ON sa.attrelid = sc.oid AND sa.attnum = key.src_attnum
+             JOIN pg_catalog.pg_attribute ta
+                  ON ta.attrelid = tc.oid AND ta.attnum = key.target_attnum
+             WHERE con.contype = 'f'
+               AND sn.nspname NOT IN ('pg_catalog', 'information_schema')
+               AND sn.nspname NOT LIKE 'pg_toast%'
+             ORDER BY sn.nspname, sc.relname, con.conname, key.position",
+            &[],
+        )
+        .await
+        .map_err(|error| format_pg_error(&error))?;
     rows.into_iter()
         .map(|row| {
             Ok(ForeignKeyInfo {

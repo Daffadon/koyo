@@ -95,17 +95,31 @@ pub async fn list_columns(session: &SqliteSession) -> Result<Vec<ColumnCatalogEn
         drop(tables);
         let mut columns = Vec::new();
         let mut statement = connection
-            .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden != 1 ORDER BY cid")
+            .prepare(
+                "SELECT name, type, \"notnull\", pk\n                 FROM pragma_table_xinfo(?1)\n                 WHERE hidden != 1 ORDER BY cid",
+            )
             .map_err(|error| error.to_string())?;
         for table in names {
             let rows = statement
-                .query_map([&table], |row| row.get::<_, String>(0))
+                .query_map([&table], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        row.get::<_, i64>(2)? != 0,
+                        row.get::<_, i64>(3)? > 0,
+                    ))
+                })
                 .map_err(|error| error.to_string())?;
             for column in rows {
+                let (column, data_type, not_null, primary_key) =
+                    column.map_err(|error| error.to_string())?;
                 columns.push(ColumnCatalogEntry {
                     schema: "main".to_string(),
                     table: table.clone(),
-                    column: column.map_err(|error| error.to_string())?,
+                    column,
+                    data_type,
+                    nullable: !not_null && !primary_key,
+                    primary_key,
                 });
             }
         }
@@ -168,6 +182,64 @@ pub async fn list_foreign_keys(
         list_foreign_keys_sync(&connection, &table)
     })
     .await
+}
+
+pub async fn list_all_foreign_keys(session: &SqliteSession) -> Result<Vec<ForeignKeyInfo>, String> {
+    let connection = session.connection.clone();
+    blocking(move || {
+        let connection = lock(&connection)?;
+        list_all_foreign_keys_sync(&connection)
+    })
+    .await
+}
+
+fn list_all_foreign_keys_sync(connection: &Connection) -> Result<Vec<ForeignKeyInfo>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT m.name, f.id, f.\"table\", f.\"from\",
+                    COALESCE(
+                        f.\"to\",
+                        (
+                            SELECT i.name
+                            FROM pragma_table_info(f.\"table\") i
+                            WHERE i.pk = f.seq + 1
+                        ),
+                        ''
+                    )
+             FROM sqlite_schema m
+             JOIN pragma_foreign_key_list(m.name) f
+             WHERE m.type = 'table'
+               AND m.name NOT LIKE 'sqlite_%'
+             ORDER BY m.name, f.id, f.seq",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(table, id, referenced_table, column, referenced_column)| ForeignKeyInfo {
+                schema: "main".into(),
+                constraint_name: format!("fk_{table}_{id}"),
+                table,
+                column,
+                referenced_schema: "main".into(),
+                referenced_table,
+                referenced_column,
+            },
+        )
+        .collect())
 }
 
 pub async fn list_indexes(
@@ -1235,6 +1307,52 @@ mod tests {
         assert!(columns.iter().any(|column| {
             column.schema == "main" && column.table == "items" && column.column == "name"
         }));
+    }
+
+    #[tokio::test]
+    async fn lists_column_metadata_and_all_foreign_keys() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        connection
+            .execute_batch(
+                "CREATE TABLE users (
+                     id INTEGER PRIMARY KEY,
+                     email TEXT NOT NULL
+                 );
+                 CREATE TABLE orders (
+                     id INTEGER PRIMARY KEY,
+                     user_id INTEGER NOT NULL REFERENCES users(id)
+                 );",
+            )
+            .expect("create sqlite fixture");
+        let interrupt = Arc::new(connection.get_interrupt_handle());
+        let session = SqliteSession {
+            connection: Arc::new(Mutex::new(connection)),
+            interrupt,
+        };
+
+        let columns = list_columns(&session).await.expect("list columns");
+        let user_id = columns
+            .iter()
+            .find(|column| column.table == "users" && column.column == "id")
+            .expect("users.id column");
+        assert!(user_id.primary_key);
+        assert!(!user_id.nullable);
+        assert!(user_id.data_type.eq_ignore_ascii_case("INTEGER"));
+        let email = columns
+            .iter()
+            .find(|column| column.table == "users" && column.column == "email")
+            .expect("users.email column");
+        assert!(!email.nullable);
+        assert!(!email.primary_key);
+
+        let keys = list_all_foreign_keys(&session)
+            .await
+            .expect("list all foreign keys");
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].table, "orders");
+        assert_eq!(keys[0].column, "user_id");
+        assert_eq!(keys[0].referenced_table, "users");
+        assert_eq!(keys[0].referenced_column, "id");
     }
 
     #[tokio::test]

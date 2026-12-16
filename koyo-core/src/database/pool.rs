@@ -733,6 +733,32 @@ impl EnginePool {
         }
     }
 
+    pub(super) async fn list_all_foreign_keys(
+        &self,
+        operations: &std::sync::Mutex<OperationState>,
+    ) -> Result<Vec<ForeignKeyInfo>, String> {
+        match self {
+            Self::Mysql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mysql::list_all_foreign_keys(session).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { mssql::list_all_foreign_keys(session).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run(operations, Uuid::new_v4(), None, |session, _| {
+                    Box::pin(async move { oracle::list_all_foreign_keys(session).await })
+                })
+                .await
+            }
+        }
+    }
+
     pub(super) async fn list_indexes(
         &self,
         operations: &std::sync::Mutex<OperationState>,

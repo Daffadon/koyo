@@ -173,7 +173,8 @@ pub(crate) async fn list_schema_objects(session: &D1Session) -> Result<Vec<Schem
 pub(crate) async fn list_columns(session: &D1Session) -> Result<Vec<ColumnCatalogEntry>, String> {
     let joined = session
         .query(
-            "SELECT m.name AS tbl, p.name AS col
+            "SELECT m.name AS tbl, p.name AS col, p.type AS col_type,
+                    p.\"notnull\" AS not_null, p.pk AS pk
              FROM sqlite_schema m
              JOIN pragma_table_xinfo(m.name) p
              WHERE m.type IN ('table', 'view')
@@ -187,10 +188,15 @@ pub(crate) async fn list_columns(session: &D1Session) -> Result<Vec<ColumnCatalo
         return Ok(rows(&tables)
             .into_iter()
             .filter_map(|row| {
+                let primary_key = row.get("pk").and_then(Value::as_i64).unwrap_or(0) > 0;
                 Some(ColumnCatalogEntry {
                     schema: "main".into(),
                     table: text(row.get("tbl"))?,
                     column: text(row.get("col"))?,
+                    data_type: text(row.get("col_type")).unwrap_or_default(),
+                    nullable: row.get("not_null").and_then(Value::as_i64).unwrap_or(0) == 0
+                        && !primary_key,
+                    primary_key,
                 })
             })
             .collect());
@@ -212,18 +218,24 @@ pub(crate) async fn list_columns(session: &D1Session) -> Result<Vec<ColumnCatalo
     {
         let result = session
             .query(
-                "SELECT name FROM pragma_table_xinfo(?) WHERE hidden != 1 ORDER BY cid",
+                "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?)
+                 WHERE hidden != 1 ORDER BY cid",
                 &[Value::String(table.clone())],
             )
             .await?;
-        for name in rows(&result)
-            .into_iter()
-            .filter_map(|row| text(row.get("name")))
-        {
+        for row in rows(&result) {
+            let Some(name) = text(row.get("name")) else {
+                continue;
+            };
+            let primary_key = row.get("pk").and_then(Value::as_i64).unwrap_or(0) > 0;
             columns.push(ColumnCatalogEntry {
                 schema: "main".into(),
                 table: table.clone(),
                 column: name,
+                data_type: text(row.get("type")).unwrap_or_default(),
+                nullable: row.get("notnull").and_then(Value::as_i64).unwrap_or(0) == 0
+                    && !primary_key,
+                primary_key,
             });
         }
     }
@@ -263,6 +275,86 @@ pub(crate) async fn list_foreign_keys(
             referenced_column: text(row.get("to")).unwrap_or_default(),
             constraint_name: format!("fk_{table}_{id}"),
         });
+    }
+    Ok(keys)
+}
+
+pub(crate) async fn list_all_foreign_keys(
+    session: &D1Session,
+) -> Result<Vec<ForeignKeyInfo>, String> {
+    let joined = session
+        .query(
+            "SELECT m.name AS src_table, f.id AS id, f.\"table\" AS ref_table,
+                    f.\"from\" AS col, f.\"to\" AS ref_col
+             FROM sqlite_schema m
+             JOIN pragma_foreign_key_list(m.name) f
+             WHERE m.type = 'table'
+               AND m.name NOT LIKE 'sqlite_%'
+             ORDER BY m.name, f.id, f.seq",
+            &[],
+        )
+        .await;
+    if let Ok(result) = joined {
+        let mut keys = Vec::new();
+        for row in rows(&result) {
+            let (Some(table), Some(id), Some(referenced_table), Some(column)) = (
+                text(row.get("src_table")),
+                row.get("id").and_then(json_text),
+                text(row.get("ref_table")),
+                text(row.get("col")),
+            ) else {
+                continue;
+            };
+            keys.push(ForeignKeyInfo {
+                schema: "main".into(),
+                constraint_name: format!("fk_{table}_{id}"),
+                table,
+                column,
+                referenced_schema: "main".into(),
+                referenced_table,
+                referenced_column: row.get("ref_col").and_then(json_text).unwrap_or_default(),
+            });
+        }
+        return Ok(keys);
+    }
+    let tables = session
+        .query(
+            "SELECT name FROM sqlite_schema
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             ORDER BY name",
+            &[],
+        )
+        .await?;
+    let mut keys = Vec::new();
+    for table in rows(&tables)
+        .into_iter()
+        .filter_map(|row| text(row.get("name")))
+    {
+        let result = session
+            .query(
+                "SELECT id, \"table\", \"from\", \"to\"
+                 FROM pragma_foreign_key_list(?) ORDER BY id, seq",
+                &[Value::String(table.clone())],
+            )
+            .await?;
+        for row in rows(&result) {
+            let (Some(id), Some(referenced_table), Some(column)) = (
+                row.get("id").and_then(json_text),
+                text(row.get("table")),
+                text(row.get("from")),
+            ) else {
+                continue;
+            };
+            keys.push(ForeignKeyInfo {
+                schema: "main".into(),
+                constraint_name: format!("fk_{table}_{id}"),
+                table: table.clone(),
+                column,
+                referenced_schema: "main".into(),
+                referenced_table,
+                referenced_column: row.get("to").and_then(json_text).unwrap_or_default(),
+            });
+        }
     }
     Ok(keys)
 }

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gpui_kit::StatefulInteractiveElement;
+use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, Textarea};
@@ -10,7 +11,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{AiMessage, AiProvider, AiRole, KoyoApp, Palette};
+use crate::app::{
+    AiMessage, AiModel, AiProvider, AiReasoning, AiRole, KoyoApp, Palette, model_details,
+};
 
 pub(super) fn render(
     app: &KoyoApp,
@@ -19,6 +22,7 @@ pub(super) fn render(
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
     let model = app.ai.model.clone();
+    let provider = app.ai.settings_provider;
 
     let header = h_flex()
         .items_center()
@@ -36,7 +40,7 @@ pub(super) fn render(
                 .rounded_md()
                 .bg(palette.accent_soft)
                 .child(
-                    Icon::new(IconName::Bot)
+                    Icon::new(provider_icon(provider))
                         .with_size(Size::Small)
                         .text_color(palette.accent),
                 ),
@@ -182,35 +186,169 @@ pub(super) fn render(
         ));
 
     let weak_app = cx.entity().downgrade();
+    let selected_provider = app.ai.settings_provider;
     let provider_button = Button::new("ai-provider")
         .secondary()
         .compact()
+        .icon(provider_icon(app.ai.settings_provider))
         .label(app.ai.settings_provider.label())
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu;
             for provider in AiProvider::ALL {
                 let weak_app = weak_app.clone();
-                menu = menu.item(PopupMenuItem::new(provider.label()).on_click(
-                    move |_, window, cx| {
-                        let _ = weak_app.update(cx, |this, cx| {
-                            this.ai.settings_provider = provider;
-                            let placeholder = provider.default_base_url();
-                            let current =
-                                this.ai.base_url_input.read(cx).value().trim().to_string();
-                            let use_default = current.is_empty()
-                                || AiProvider::ALL
-                                    .iter()
-                                    .any(|other| other.default_base_url() == current.as_str());
-                            this.ai.base_url_input.update(cx, |input, cx| {
-                                if use_default {
-                                    input.set_value(placeholder, window, cx);
-                                }
-                                input.set_placeholder(placeholder, window, cx);
-                            });
-                            cx.notify();
-                        });
+                let mut item =
+                    PopupMenuItem::new(provider.label()).icon(Icon::new(provider_icon(provider)));
+                if provider == selected_provider {
+                    item = item.checked(true);
+                }
+                menu = menu.item(item.on_click(move |_, window, cx| {
+                    let _ = weak_app.update(cx, |this, cx| {
+                        this.select_ai_provider(provider, window, cx);
+                    });
+                }));
+            }
+            menu
+        });
+    let base_url_value = app.ai.base_url_input.read(cx).value().trim().to_string();
+    let allows_custom_base_url = app.ai.settings_provider.allows_custom_base_url();
+    let has_custom_base_url =
+        !base_url_value.is_empty() && base_url_value != app.ai.settings_provider.default_base_url();
+    let show_base_url = allows_custom_base_url || has_custom_base_url;
+    let base_url_hint = if allows_custom_base_url {
+        "Ollama endpoint. Leave blank to use the local default."
+    } else {
+        "Custom endpoint kept from your config. Clear it to use the provider default."
+    };
+    let model_text = app.ai.model_input.read(cx).value().trim().to_string();
+    let model_info = model_details(app.ai.settings_provider, &model_text, &app.ai.models);
+    let model_limits = {
+        let mut parts = Vec::new();
+        if let Some(context) = model_info.context_window {
+            parts.push(format!("{} context", format_token_count(context)));
+        }
+        if let Some(output) = model_info.max_output_tokens {
+            parts.push(format!("{} output tokens", format_token_count(output)));
+        }
+        if parts.is_empty() {
+            "Model limits are shown when the provider reports them.".to_string()
+        } else {
+            format!("Model limits: {}", parts.join(" · "))
+        }
+    };
+    let max_tokens_hint = if let Some(limit) = model_info.max_output_tokens {
+        format!(
+            "Caps the length of each response. This model allows up to {} tokens.",
+            format_token_count(limit)
+        )
+    } else {
+        "Caps the length of each response. Leave blank to use the model default.".to_string()
+    };
+    let reasoning_hint = if model_info.supports_reasoning == Some(false) {
+        "This model does not support a reasoning effort setting."
+    } else {
+        "Higher effort lets reasoning models think longer before responding. Default leaves it to the provider."
+    };
+    let weak_models = cx.entity().downgrade();
+    let model_menu_models = app.ai.models.clone();
+    let selected_model = model_text.clone();
+    let model_picker = Button::new("ai-model-picker")
+        .secondary()
+        .compact()
+        .icon(Icon::new(LucideIconName::List))
+        .label("Choose model")
+        .disabled(app.ai.models.is_empty())
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            if model_menu_models.is_empty() {
+                menu = menu.item(PopupMenuItem::new("Fetch models first").disabled(true));
+            }
+            for model in &model_menu_models {
+                let model = model.clone();
+                let weak_models = weak_models.clone();
+                let mut item = PopupMenuItem::new(model.label()).icon(Icon::new(
+                    if model.id.eq_ignore_ascii_case(&selected_model) {
+                        IconName::Check
+                    } else {
+                        IconName::ChevronRight
                     },
                 ));
+                if model.id.eq_ignore_ascii_case(&selected_model) {
+                    item = item.checked(true);
+                }
+                menu = menu.item(item.on_click(move |_, window, cx| {
+                    let _ = weak_models.update(cx, |this, cx| {
+                        set_ai_model(this, &model, window, cx);
+                    });
+                }));
+            }
+            menu
+        });
+    let weak_reasoning = cx.entity().downgrade();
+    let current_reasoning = app.ai.settings_reasoning;
+    let reasoning_label = current_reasoning
+        .map(|reasoning| reasoning.label())
+        .unwrap_or("Default");
+    let reasoning_button = Button::new("ai-reasoning")
+        .secondary()
+        .compact()
+        .icon(Icon::new(LucideIconName::Brain))
+        .label(reasoning_label)
+        .disabled(model_info.supports_reasoning == Some(false))
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            let weak = weak_reasoning.clone();
+            let mut default_item = PopupMenuItem::new("Default");
+            if current_reasoning.is_none() {
+                default_item = default_item.checked(true);
+            }
+            menu = menu.item(
+                default_item
+                    .icon(Icon::new(if current_reasoning.is_none() {
+                        IconName::Check
+                    } else {
+                        IconName::Minus
+                    }))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.ai.settings_reasoning = None;
+                            cx.notify();
+                        });
+                    }),
+            );
+            for option in AiReasoning::ALL {
+                let weak = weak_reasoning.clone();
+                let selected = current_reasoning == Some(option);
+                let mut item = PopupMenuItem::new(option.label()).icon(Icon::new(if selected {
+                    IconName::Check
+                } else {
+                    IconName::Minus
+                }));
+                if selected {
+                    item = item.checked(true);
+                }
+                menu = menu.item(item.on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.ai.settings_reasoning = Some(option);
+                        if this.ai.settings_provider == AiProvider::Anthropic {
+                            let minimum = option.anthropic_budget() + 1024;
+                            let current = this
+                                .ai
+                                .max_tokens_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .parse::<u32>()
+                                .unwrap_or(0);
+                            if current < minimum {
+                                let value = minimum.to_string();
+                                this.ai.max_tokens_input.update(cx, |input, cx| {
+                                    input.set_value(value, window, cx);
+                                });
+                            }
+                        }
+                        cx.notify();
+                    });
+                }));
             }
             menu
         });
@@ -240,12 +378,54 @@ pub(super) fn render(
                 ),
         )
         .child(
-            v_flex().gap_1().child(label_text("Model", palette)).child(
-                Input::new(&app.ai.model_input)
-                    .aria_label("AI model")
-                    .w_full()
-                    .with_size(Size::Small),
-            ),
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(label_text("Model", palette))
+                        .child(
+                            Button::new("ai-fetch-models")
+                                .secondary()
+                                .compact()
+                                .icon(IconName::RefreshCw)
+                                .label(if app.ai.models_loading {
+                                    "Fetching..."
+                                } else {
+                                    "Fetch models"
+                                })
+                                .disabled(app.ai.models_loading)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.fetch_ai_models(cx);
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w(px(0.0)).child(
+                                Input::new(&app.ai.model_input)
+                                    .aria_label("AI model")
+                                    .w_full()
+                                    .with_size(Size::Small),
+                            ),
+                        )
+                        .child(model_picker),
+                )
+                .child(hint_text(model_limits, palette))
+                .when(!app.ai.models_error.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.danger)
+                            .whitespace_normal()
+                            .child(app.ai.models_error.clone()),
+                    )
+                }),
         )
         .child(
             v_flex()
@@ -258,17 +438,20 @@ pub(super) fn render(
                         .with_size(Size::Small),
                 ),
         )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(label_text("Base URL (optional)", palette))
-                .child(
-                    Input::new(&app.ai.base_url_input)
-                        .aria_label("AI base URL")
-                        .w_full()
-                        .with_size(Size::Small),
-                ),
-        )
+        .when(show_base_url, |this| {
+            this.child(
+                v_flex()
+                    .gap_1()
+                    .child(label_text("Base URL", palette))
+                    .child(
+                        Input::new(&app.ai.base_url_input)
+                            .aria_label("AI base URL")
+                            .w_full()
+                            .with_size(Size::Small),
+                    )
+                    .child(hint_text(base_url_hint, palette)),
+            )
+        })
         .child(
             v_flex()
                 .gap_1()
@@ -291,6 +474,7 @@ pub(super) fn render(
         )
         .child(
             h_flex()
+                .items_start()
                 .gap_3()
                 .child(
                     v_flex()
@@ -302,20 +486,32 @@ pub(super) fn render(
                                 .aria_label("AI temperature")
                                 .w_full()
                                 .with_size(Size::Small),
-                        ),
+                        )
+                        .child(hint_text(
+                            "Controls randomness from 0 to 2. Lower is more focused; higher is more varied. Blank uses the provider default.",
+                            palette,
+                        )),
                 )
                 .child(
                     v_flex()
                         .flex_1()
                         .gap_1()
-                        .child(label_text("Max tokens", palette))
+                        .child(label_text("Max output tokens", palette))
                         .child(
                             Input::new(&app.ai.max_tokens_input)
-                                .aria_label("AI max tokens")
+                                .aria_label("AI max output tokens")
                                 .w_full()
                                 .with_size(Size::Small),
-                        ),
+                        )
+                        .child(hint_text(max_tokens_hint, palette)),
                 ),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .child(label_text("Reasoning effort", palette))
+                .child(reasoning_button)
+                .child(hint_text(reasoning_hint, palette)),
         )
         .when(!app.ai.config_error.is_empty(), |this| {
             this.child(
@@ -409,6 +605,7 @@ pub(super) fn render(
     for (index, message) in app.ai_messages().iter().enumerate() {
         transcript = transcript.child(render_message(
             message,
+            provider,
             thread_id,
             index,
             palette,
@@ -612,6 +809,66 @@ fn label_text(text: &'static str, palette: &Palette) -> impl IntoElement {
     div().text_xs().text_color(palette.muted).child(text)
 }
 
+fn hint_text(text: impl Into<SharedString>, palette: &Palette) -> impl IntoElement {
+    div()
+        .text_xs()
+        .text_color(palette.muted)
+        .whitespace_normal()
+        .child(text.into())
+}
+
+const ICON_OPENAI: &[u8] = include_bytes!("../../../assets/ai-icons/openai.svg");
+const ICON_ANTHROPIC: &[u8] = include_bytes!("../../../assets/ai-icons/anthropic.svg");
+const ICON_GEMINI: &[u8] = include_bytes!("../../../assets/ai-icons/gemini.svg");
+const ICON_OPENCODE: &[u8] = include_bytes!("../../../assets/ai-icons/opencode.svg");
+const ICON_OLLAMA: &[u8] = include_bytes!("../../../assets/ai-icons/ollama.svg");
+
+fn provider_icon(provider: AiProvider) -> Icon {
+    let svg = match provider {
+        AiProvider::OpenAi => ICON_OPENAI,
+        AiProvider::Anthropic => ICON_ANTHROPIC,
+        AiProvider::Gemini => ICON_GEMINI,
+        AiProvider::OpenCode | AiProvider::OpenCodeGo => ICON_OPENCODE,
+        AiProvider::Ollama => ICON_OLLAMA,
+    };
+    Icon::default().data(svg)
+}
+
+fn format_token_count(value: u32) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn set_ai_model(
+    app: &mut KoyoApp,
+    model: &AiModel,
+    window: &mut Window,
+    cx: &mut Context<KoyoApp>,
+) {
+    let model_id = model.id.clone();
+    app.ai.model_input.update(cx, |input, cx| {
+        input.set_value(model_id, window, cx);
+    });
+    if let Some(limit) = model.max_output_tokens {
+        let limit = limit.to_string();
+        app.ai.max_tokens_input.update(cx, |input, cx| {
+            input.set_value(limit, window, cx);
+        });
+    }
+    if model.supports_reasoning == Some(false) {
+        app.ai.settings_reasoning = None;
+    }
+    app.ai.models_error.clear();
+    cx.notify();
+}
+
 fn block_images(_: &SharedUri) -> ImageSource {
     ImageSource::Custom(Arc::new(|_, _| {
         Some(Err(ImageCacheError::Asset(
@@ -622,6 +879,7 @@ fn block_images(_: &SharedUri) -> ImageSource {
 
 fn render_message(
     message: &AiMessage,
+    provider: AiProvider,
     thread_id: u64,
     index: usize,
     palette: &Palette,
@@ -712,7 +970,7 @@ fn render_message(
                     .rounded_full()
                     .bg(palette.accent_soft)
                     .child(
-                        Icon::new(IconName::Bot)
+                        Icon::new(provider_icon(provider))
                             .with_size(Size::Small)
                             .text_color(palette.accent),
                     ),

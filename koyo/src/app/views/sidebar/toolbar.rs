@@ -1,3 +1,4 @@
+use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -56,6 +57,16 @@ pub(super) fn render_explorer_header(
                     ))
                     .when(live, |this| {
                         this.child(button_tooltip(
+                            Button::new("open-erd")
+                                .ghost()
+                                .compact()
+                                .icon(Icon::new(LucideIconName::Network))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_erd_tab(window, cx);
+                                })),
+                            "Open ERD",
+                        ))
+                        .child(button_tooltip(
                             Button::new("refresh-tables")
                                 .ghost()
                                 .compact()

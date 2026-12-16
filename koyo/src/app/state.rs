@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,12 +9,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::models::{
     ColumnCatalogEntry, ConnectionInfo, ConnectionProfile, Engine, ForeignKeyInfo, GridRow,
-    MetadataGroup, QueryOutput, SchemaObject, TableFilter, TableIndexInfo, TablePage, TableSort,
-    TableSummary,
+    MetadataGroup, QueryOutput, SchemaObject, SchemaObjectKind, TableFilter, TableIndexInfo,
+    TablePage, TableSort, TableSummary,
 };
 use koyo_core::{ProfileStore, SessionManager};
 
-use super::ai::{AiProvider, AiThread};
+use super::ai::{AiModel, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
@@ -78,6 +78,48 @@ pub(crate) enum StagedChange {
 pub(crate) enum TabBody {
     Query(QueryTab),
     Table(TableTab),
+    Erd(ErdTab),
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ErdGraph {
+    pub(crate) tables: Vec<(String, String)>,
+    pub(crate) foreign_keys: Vec<ForeignKeyInfo>,
+}
+
+/// Connection-wide, read-only entity relationship canvas. It belongs to one
+/// profile/session, not to a single table tab.
+pub(crate) struct ErdTab {
+    pub(crate) graph: Option<ErdGraph>,
+    pub(crate) loading: bool,
+    pub(crate) error: String,
+    pub(crate) generation: u64,
+    pub(crate) zoom: f32,
+    pub(crate) pan: (f32, f32),
+    pub(crate) pan_last: Option<(f32, f32)>,
+    pub(crate) viewport: Rc<Cell<Option<(f32, f32, f32, f32)>>>,
+}
+
+impl ErdTab {
+    pub(crate) fn new() -> Self {
+        Self {
+            graph: None,
+            loading: false,
+            error: String::new(),
+            generation: 0,
+            zoom: 1.0,
+            pan: (super::ERD_MARGIN, super::ERD_MARGIN),
+            pan_last: None,
+            viewport: Rc::new(Cell::new(None)),
+        }
+    }
+
+    pub(crate) fn clear_graph(&mut self) {
+        self.graph = None;
+        self.loading = false;
+        self.error.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +233,22 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) schema_objects: Vec<SchemaObject>,
     pub(crate) metadata_groups: Vec<MetadataGroup>,
     pub(crate) columns: Vec<ColumnCatalogEntry>,
+}
+
+impl CatalogSnapshot {
+    pub(crate) fn has_table(&self, schema: &str, table: &str) -> bool {
+        self.tables
+            .iter()
+            .any(|candidate| candidate.schema == schema && candidate.name == table)
+            || self.schema_objects.iter().any(|object| {
+                object.schema == schema
+                    && object.name == table
+                    && matches!(
+                        object.kind,
+                        SchemaObjectKind::Table | SchemaObjectKind::View
+                    )
+            })
+    }
 }
 
 pub(crate) struct Tab {
@@ -340,6 +398,11 @@ pub(crate) struct AiState {
     pub(crate) model: String,
     pub(crate) config_error: String,
     pub(crate) settings_provider: AiProvider,
+    pub(crate) settings_reasoning: Option<AiReasoning>,
+    pub(crate) models: Vec<AiModel>,
+    pub(crate) models_loading: bool,
+    pub(crate) models_error: String,
+    pub(crate) models_generation: u64,
     pub(crate) api_key_input: Entity<InputState>,
     pub(crate) model_input: Entity<InputState>,
     pub(crate) base_url_input: Entity<InputState>,
