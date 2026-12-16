@@ -14,7 +14,7 @@ use koyo_core::models::{
 };
 use koyo_core::{ProfileStore, SessionManager};
 
-use super::ai::{AiProvider, AiThread};
+use super::ai::{AiModel, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
@@ -356,6 +356,11 @@ pub(crate) struct AiState {
     pub(crate) model: String,
     pub(crate) config_error: String,
     pub(crate) settings_provider: AiProvider,
+    pub(crate) settings_reasoning: Option<AiReasoning>,
+    pub(crate) models: Vec<AiModel>,
+    pub(crate) models_loading: bool,
+    pub(crate) models_error: String,
+    pub(crate) models_generation: u64,
     pub(crate) api_key_input: Entity<InputState>,
     pub(crate) model_input: Entity<InputState>,
     pub(crate) base_url_input: Entity<InputState>,
