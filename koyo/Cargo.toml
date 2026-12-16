@@ -3,6 +3,7 @@ name = "koyo"
 version = "0.3.32"
 description = "Native database client built with GPUI"
 edition = "2024"
+rust-version = "1.100"
 
 [dependencies]
 gpui-kit = { version = "~1.0", features = ["syntect"] }

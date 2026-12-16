@@ -96,7 +96,7 @@ Download the latest build from [Releases](https://github.com/Daffadon/koyo/relea
 
 ## Build from source
 
-You need [Rust](https://www.rust-lang.org/tools/install) 1.92 or newer.
+You need [Rust](https://www.rust-lang.org/tools/install) 1.100 or newer.
 
 ```sh
 git clone https://github.com/Daffadon/koyo.git
