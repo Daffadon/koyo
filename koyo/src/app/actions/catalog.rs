@@ -95,6 +95,38 @@ impl KoyoApp {
                                     &snapshot.columns,
                                 );
                             }
+                            if let TabBody::Erd(erd) = &mut this.workspace.tabs[index].body {
+                                erd.clear_graph();
+                            }
+                            let mut removed = None;
+                            if let TabBody::Table(table) = &mut this.workspace.tabs[index].body {
+                                if !snapshot.has_table(&table.schema, &table.table) {
+                                    let had_content = table.page.is_some()
+                                        || !table.staged.is_empty()
+                                        || table.diagram_metadata_loaded
+                                        || !table.foreign_keys.is_empty();
+                                    table.page = None;
+                                    table.staged.clear();
+                                    table.selected_keys.clear();
+                                    table.total_rows_cache = None;
+                                    table.foreign_keys.clear();
+                                    table.indexes.clear();
+                                    table.diagram_metadata_loaded = false;
+                                    table.loading = false;
+                                    table.cancelling = false;
+                                    table.operation_id = None;
+                                    table.load_sequence = table.load_sequence.wrapping_add(1);
+                                    if had_content {
+                                        removed = Some(format!(
+                                            "{}.{} no longer exists in the database.",
+                                            table.schema, table.table
+                                        ));
+                                    }
+                                }
+                            }
+                            if let Some(message) = removed {
+                                this.workspace.tabs[index].notice = message;
+                            }
                         }
                         this.workspace.status = format!("{object_count} objects.");
                     }
@@ -120,8 +152,10 @@ impl KoyoApp {
                 // this task releases it; every other tab loads on activation.
                 if let Some(active) = this.pane_active_id(this.workspace.focus) {
                     this.ensure_table_page(active, cx);
+                    this.ensure_erd_metadata(active, cx);
                 } else {
                     this.ensure_table_page(tab_id, cx);
+                    this.ensure_erd_metadata(tab_id, cx);
                 }
                 cx.notify();
             },
@@ -131,6 +165,37 @@ impl KoyoApp {
     pub(crate) fn refresh_tables(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         self.load_tables(tab_id, cx);
         cx.notify();
+    }
+
+    /// Reload catalogs for live sessions that are idle. Called when the window
+    /// regains focus because another process may have migrated the database
+    /// without going through a Koyo query.
+    pub(crate) fn refresh_idle_catalogs(&mut self, cx: &mut Context<Self>) {
+        let mut sessions = Vec::new();
+        for tab in &self.workspace.tabs {
+            let Some(connection) = &tab.connection else {
+                continue;
+            };
+            let session_id = connection.session_id;
+            if sessions.contains(&session_id)
+                || self.session_is_busy(session_id)
+                || self.session_transaction_open(session_id)
+            {
+                continue;
+            }
+            sessions.push(session_id);
+        }
+        for session_id in sessions {
+            let Some(tab_id) = self.workspace.tabs.iter().find_map(|tab| {
+                tab.connection
+                    .as_ref()
+                    .filter(|connection| connection.session_id == session_id)
+                    .map(|_| tab.id)
+            }) else {
+                continue;
+            };
+            self.load_tables(tab_id, cx);
+        }
     }
 
     pub(crate) fn set_expanded(

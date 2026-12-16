@@ -19,6 +19,18 @@ pub(crate) fn query_tab_title(profile: Option<&ConnectionProfile>) -> SharedStri
     }
 }
 
+pub(crate) fn erd_tab_title(profile: Option<&ConnectionProfile>) -> SharedString {
+    let Some(profile) = profile else {
+        return "ERD".into();
+    };
+    let name = profile.name.trim();
+    if name.is_empty() {
+        "ERD".into()
+    } else {
+        format!("ERD · {name}").into()
+    }
+}
+
 pub(crate) fn table_tab_title(
     profile: &ConnectionProfile,
     schema: &str,

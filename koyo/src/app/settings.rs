@@ -208,14 +208,17 @@ pub(crate) enum TabSnapshot {
         schema: String,
         table: String,
     },
+    Erd {
+        profile_id: Option<String>,
+    },
 }
 
 impl TabSnapshot {
     pub(crate) fn profile_id(&self) -> Option<&str> {
         match self {
-            TabSnapshot::Query { profile_id, .. } | TabSnapshot::Table { profile_id, .. } => {
-                profile_id.as_deref()
-            }
+            TabSnapshot::Query { profile_id, .. }
+            | TabSnapshot::Table { profile_id, .. }
+            | TabSnapshot::Erd { profile_id } => profile_id.as_deref(),
         }
     }
 }

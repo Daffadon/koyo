@@ -12,7 +12,7 @@ impl KoyoApp {
                 .get(index)
                 .and_then(|tab| match &tab.body {
                     TabBody::Query(query) => Some(query.editor.clone()),
-                    TabBody::Table(_) => None,
+                    TabBody::Table(_) | TabBody::Erd(_) => None,
                 })
         }) else {
             return;

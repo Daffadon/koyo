@@ -63,6 +63,13 @@ impl KoyoApp {
                         let id = self.add_tab(tab, pane);
                         ids.push(id);
                     }
+                    TabSnapshot::Erd { .. } => {
+                        let mut tab = self.make_erd_tab(profile);
+                        tab.connecting = false;
+                        tab.notice = "Restored tab. Reconnect to load relationships.".into();
+                        let id = self.add_tab(tab, pane);
+                        ids.push(id);
+                    }
                 }
             }
         }
@@ -150,6 +157,7 @@ impl KoyoApp {
                     schema: table.schema.clone(),
                     table: table.table.clone(),
                 }),
+                TabBody::Erd(_) => Some(TabSnapshot::Erd { profile_id }),
             }
         };
         let primary = self
@@ -200,6 +208,7 @@ impl KoyoApp {
             || self.workspace.tabs.iter().any(|tab| match &tab.body {
                 TabBody::Query(query) => query.running || query_has_unsaved_sql(query, cx),
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
+                TabBody::Erd(_) => false,
             })
     }
 

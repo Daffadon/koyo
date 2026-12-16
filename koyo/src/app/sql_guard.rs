@@ -58,6 +58,58 @@ pub(crate) fn transaction_state_after(current: bool, sql: &str, engine: Engine) 
     open
 }
 
+/// Returns true when a statement may change the database schema.
+///
+/// Deliberately conservative: a false positive costs a catalog reload, while
+/// a false negative leaves the explorer stale.
+pub(crate) fn sql_may_change_schema(sql: &str, engine: Engine) -> bool {
+    let cleaned = strip_comments_and_literals(sql, engine);
+    let mut depth = 0usize;
+    let mut word = String::new();
+    let mut first_word = true;
+    for ch in cleaned.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word.push(ch);
+            continue;
+        }
+        if !word.is_empty() {
+            if depth == 0 {
+                let structural = matches!(
+                    word.as_str(),
+                    "create" | "alter" | "drop" | "rename" | "truncate" | "attach" | "detach"
+                );
+                let statement_level = first_word
+                    && matches!(
+                        word.as_str(),
+                        "comment"
+                            | "grant"
+                            | "revoke"
+                            | "refresh"
+                            | "call"
+                            | "do"
+                            | "exec"
+                            | "execute"
+                    );
+                if structural || statement_level {
+                    return true;
+                }
+            }
+            first_word = false;
+            word.clear();
+        }
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ';' => {
+                depth = 0;
+                first_word = true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Returns the first destructive statement that needs confirmation.
 pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
     let cleaned = strip_comments_and_literals(sql, engine);
@@ -437,8 +489,54 @@ fn dollar_quote_tag(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SqlRisk, sql_risk, transaction_state_after};
+    use super::{SqlRisk, sql_may_change_schema, sql_risk, transaction_state_after};
     use koyo_core::models::Engine;
+
+    #[test]
+    fn detects_schema_changing_statements() {
+        assert!(sql_may_change_schema(
+            "CREATE TABLE t (id int)",
+            Engine::Postgres
+        ));
+        assert!(sql_may_change_schema(
+            "select 1; ALTER TABLE t ADD COLUMN x int;",
+            Engine::Postgres
+        ));
+        assert!(sql_may_change_schema(
+            "/* note */ DROP VIEW v",
+            Engine::Mysql
+        ));
+        assert!(sql_may_change_schema(
+            "SET NOCOUNT ON\nCREATE TABLE t (id int)",
+            Engine::SqlServer
+        ));
+        assert!(sql_may_change_schema(
+            "GRANT SELECT ON t TO u",
+            Engine::Postgres
+        ));
+        assert!(sql_may_change_schema("CALL rotate_schema()", Engine::Mysql));
+        assert!(sql_may_change_schema(
+            "RENAME TABLE a TO b",
+            Engine::Mariadb
+        ));
+        assert!(sql_may_change_schema(
+            "ATTACH DATABASE 'x.db' AS x",
+            Engine::Sqlite
+        ));
+        assert!(!sql_may_change_schema("SELECT 1", Engine::Postgres));
+        assert!(!sql_may_change_schema(
+            "INSERT INTO t VALUES (1)",
+            Engine::Postgres
+        ));
+        assert!(!sql_may_change_schema(
+            "SELECT 'DROP TABLE t' AS note",
+            Engine::Postgres
+        ));
+        assert!(!sql_may_change_schema(
+            "SELECT comment FROM posts",
+            Engine::Postgres
+        ));
+    }
 
     #[test]
     fn detects_plain_delete() {
