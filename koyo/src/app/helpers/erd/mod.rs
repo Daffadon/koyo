@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use koyo_core::models::ForeignKeyInfo;
+
 use crate::app::ErdGraph;
 
 pub(crate) const ERD_CARD_WIDTH: f32 = 276.0;
@@ -86,6 +88,25 @@ pub(crate) struct ErdLayout {
     pub(crate) groups: Vec<ErdSchemaGroup>,
     pub(crate) width: f32,
     pub(crate) height: f32,
+}
+
+/// Build a small graph containing one table and every table referenced by, or
+/// referencing, it.
+pub(crate) fn table_erd_graph(
+    schema: &str,
+    table: &str,
+    foreign_keys: &[ForeignKeyInfo],
+) -> ErdGraph {
+    let mut tables = BTreeSet::new();
+    tables.insert((schema.to_string(), table.to_string()));
+    for fk in foreign_keys {
+        tables.insert((fk.schema.clone(), fk.table.clone()));
+        tables.insert((fk.referenced_schema.clone(), fk.referenced_table.clone()));
+    }
+    ErdGraph {
+        tables: tables.into_iter().collect(),
+        foreign_keys: foreign_keys.to_vec(),
+    }
 }
 
 /// Narrow a graph to one table and its directly related tables and

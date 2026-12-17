@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -5,9 +8,12 @@ use gpui_kit::component::{Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
-use koyo_core::models::{ColumnInfo, Engine, ForeignKeyInfo, TablePage};
+use gpui_kit::{CursorStyle, InteractiveElement, StatefulInteractiveElement};
+use koyo_core::models::{ColumnCatalogEntry, ColumnInfo, Engine, ForeignKeyInfo, TablePage};
 
+use super::super::erd::{
+    NodeEmphasis, paint_edges, paint_grid, paint_groups, render_node_card, render_schema_label,
+};
 use crate::app::*;
 
 fn column_row(
@@ -266,6 +272,7 @@ fn relation_ref(
             }
             menu
         })
+        .occlude(true)
         .child(
             v_flex()
                 .min_w(px(0.0))
@@ -703,10 +710,241 @@ fn ddl_panel(
         .into_any_element()
 }
 
+fn record_diagram_viewport(
+    viewport: Rc<Cell<Option<(f32, f32, f32, f32)>>>,
+    bounds: Bounds<Pixels>,
+) {
+    viewport.set(Some((
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    )));
+}
+
+fn relationship_canvas(
+    tab_id: u64,
+    table: &TableTab,
+    columns: &[ColumnCatalogEntry],
+    palette: &Palette,
+    mono: &SharedString,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    let graph = table_erd_graph(&table.schema, &table.table, &table.foreign_keys);
+    let layout = build_erd_layout(&graph, columns);
+    let zoom = table.diagram_zoom.clamp(0.25, 2.5);
+    let pan = table.diagram_pan;
+    let edges = layout.edges.clone();
+    let groups = layout.groups.clone();
+    let viewport = table.diagram_viewport.clone();
+    let focus_index = layout
+        .nodes
+        .iter()
+        .position(|node| node.schema == table.schema && node.table == table.table);
+    let canvas_palette = *palette;
+    let subtitle = if table.foreign_keys_loading {
+        "Loading relationships...".to_string()
+    } else {
+        format!(
+            "{} relationships · drag to pan · Ctrl+scroll to zoom",
+            table.foreign_keys.len()
+        )
+    };
+    let canvas_layer = div()
+        .id(("table-diagram-background", tab_id))
+        .absolute()
+        .inset_0()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.begin_table_diagram_pan(tab_id, event.position, cx);
+            }),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| record_diagram_viewport(viewport.clone(), bounds),
+                move |bounds, _, window, _| {
+                    paint_grid(window, bounds, pan, zoom, &canvas_palette);
+                    paint_groups(window, bounds, pan, zoom, &groups, &canvas_palette);
+                    paint_edges(
+                        window,
+                        bounds,
+                        pan,
+                        zoom,
+                        &edges,
+                        focus_index,
+                        &canvas_palette,
+                    );
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+
+    let mut container = div()
+        .id(("table-diagram-canvas", tab_id))
+        .relative()
+        .w_full()
+        .h(px(380.0))
+        .overflow_hidden()
+        .rounded_md()
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.canvas)
+        .cursor(if table.diagram_pan_last.is_some() {
+            CursorStyle::ClosedHand
+        } else {
+            CursorStyle::OpenHand
+        })
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            if event.dragging() {
+                this.drag_table_diagram_pan(tab_id, event.position, cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.end_table_diagram_pan(tab_id, cx);
+            }),
+        )
+        .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+            let delta = event.delta.pixel_delta(px(20.0));
+            if event.modifiers.control || event.modifiers.platform {
+                let anchor = this.tab_index(tab_id).and_then(|index| {
+                    let TabBody::Table(table) = &this.workspace.tabs[index].body else {
+                        return None;
+                    };
+                    table
+                        .diagram_viewport
+                        .get()
+                        .map(|(origin_x, origin_y, _, _)| {
+                            (
+                                f32::from(event.position.x) - origin_x,
+                                f32::from(event.position.y) - origin_y,
+                            )
+                        })
+                });
+                let factor = (f32::from(delta.y) * 0.005).exp();
+                this.zoom_table_diagram(tab_id, factor, anchor, cx);
+            } else {
+                this.pan_table_diagram(tab_id, f32::from(delta.x), f32::from(delta.y), cx);
+            }
+            cx.stop_propagation();
+        }))
+        .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
+            let anchor = this.tab_index(tab_id).and_then(|index| {
+                let TabBody::Table(table) = &this.workspace.tabs[index].body else {
+                    return None;
+                };
+                table
+                    .diagram_viewport
+                    .get()
+                    .map(|(origin_x, origin_y, _, _)| {
+                        (
+                            f32::from(event.position.x) - origin_x,
+                            f32::from(event.position.y) - origin_y,
+                        )
+                    })
+            });
+            this.zoom_table_diagram(tab_id, (1.0 + event.delta).max(0.25), anchor, cx);
+            cx.stop_propagation();
+        }))
+        .child(canvas_layer);
+
+    for group in &layout.groups {
+        container = container.child(render_schema_label(group, zoom, pan, palette));
+    }
+    for node in &layout.nodes {
+        let emphasis = if node.schema == table.schema && node.table == table.table {
+            NodeEmphasis::Focused
+        } else {
+            NodeEmphasis::Related
+        };
+        container = container.child(render_node_card(
+            tab_id, node, emphasis, zoom, pan, palette, mono, cx,
+        ));
+    }
+
+    container = container
+        .child(
+            div()
+                .absolute()
+                .top(px(10.0))
+                .left(px(10.0))
+                .occlude()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(palette.panel.opacity(0.92))
+                .border_1()
+                .border_color(palette.border)
+                .text_xs()
+                .text_color(palette.muted)
+                .child(format!("Relationship diagram · {subtitle}")),
+        )
+        .child(
+            h_flex()
+                .absolute()
+                .bottom(px(10.0))
+                .right(px(10.0))
+                .occlude()
+                .items_center()
+                .gap_1()
+                .rounded_lg()
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.panel)
+                .px_2()
+                .py_1()
+                .child(
+                    Button::new(("table-diagram-zoom-out", tab_id))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Minus)
+                        .tooltip("Zoom out")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.zoom_table_diagram(tab_id, 1.0 / 1.2, None, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .min_w(px(46.0))
+                        .text_center()
+                        .text_xs()
+                        .text_color(palette.muted)
+                        .child(format!("{:.0}%", zoom * 100.0)),
+                )
+                .child(
+                    Button::new(("table-diagram-zoom-in", tab_id))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Plus)
+                        .tooltip("Zoom in")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.zoom_table_diagram(tab_id, 1.2, None, cx);
+                        })),
+                )
+                .child(
+                    Button::new(("table-diagram-fit", tab_id))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Frame)
+                        .tooltip("Fit to view")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.fit_table_diagram(tab_id, cx);
+                        })),
+                ),
+        );
+    container.into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_diagram(
     tab_id: u64,
     table: &TableTab,
     page: Option<&TablePage>,
+    columns: &[ColumnCatalogEntry],
     engine: Engine,
     palette: &Palette,
     mono: &SharedString,
@@ -719,6 +957,9 @@ pub(super) fn render_diagram(
         .overflow_y_scroll()
         .p_5()
         .gap_4()
+        .child(relationship_canvas(
+            tab_id, table, columns, palette, mono, cx,
+        ))
         .child(
             h_flex()
                 .items_start()

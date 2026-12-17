@@ -132,6 +132,8 @@ impl KoyoApp {
                 foreign_keys: Vec<koyo_core::models::ForeignKeyInfo>,
                 indexes: Vec<koyo_core::models::TableIndexInfo>,
                 diagram_metadata_loaded: bool,
+                diagram_zoom: f32,
+                diagram_pan: (f32, f32),
                 page: Option<koyo_core::models::TablePage>,
                 total_rows_cache: Option<u64>,
                 filters: Vec<koyo_core::models::TableFilter>,
@@ -169,6 +171,8 @@ impl KoyoApp {
                 foreign_keys: table.foreign_keys.clone(),
                 indexes: table.indexes.clone(),
                 diagram_metadata_loaded: table.diagram_metadata_loaded,
+                diagram_zoom: table.diagram_zoom,
+                diagram_pan: table.diagram_pan,
                 page: table.page.clone(),
                 total_rows_cache: table.total_rows_cache,
                 filters: table.filters.clone(),
@@ -212,6 +216,8 @@ impl KoyoApp {
                 foreign_keys,
                 indexes,
                 diagram_metadata_loaded,
+                diagram_zoom,
+                diagram_pan,
                 page,
                 total_rows_cache,
                 filters,
@@ -230,6 +236,8 @@ impl KoyoApp {
                     table.foreign_keys_loading = false;
                     table.indexes = indexes;
                     table.diagram_metadata_loaded = diagram_metadata_loaded;
+                    table.diagram_zoom = diagram_zoom;
+                    table.diagram_pan = diagram_pan;
                     table.page = page;
                     table.total_rows_cache = total_rows_cache;
                     table.filters = filters;

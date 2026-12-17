@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::notifications::ToastCategory;
 use crate::app::*;
 
+mod diagram;
 mod editing;
 mod export;
 mod open;

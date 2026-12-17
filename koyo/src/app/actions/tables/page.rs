@@ -1,3 +1,4 @@
+use super::diagram::fit_table_diagram_state;
 use super::*;
 
 impl KoyoApp {
@@ -256,6 +257,7 @@ impl KoyoApp {
                 {
                     return;
                 }
+                let catalog = std::sync::Arc::clone(&this.workspace.tabs[index].catalog);
                 let error = if let TabBody::Table(table) = &mut this.workspace.tabs[index].body {
                     if table.diagram_generation != generation {
                         return;
@@ -265,6 +267,7 @@ impl KoyoApp {
                         Ok((foreign_keys, indexes)) => {
                             table.foreign_keys = foreign_keys;
                             table.indexes = indexes;
+                            fit_table_diagram_state(table, &catalog.columns);
                             None
                         }
                         Err(error) => {
