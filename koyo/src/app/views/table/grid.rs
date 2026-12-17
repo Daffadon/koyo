@@ -455,37 +455,40 @@ fn render_data_row(
             cell
         };
         let menu_app = app.clone();
-        row_view = row_view.child(cell.context_menu(move |menu, _, _| {
-            let value_app = menu_app.clone();
-            let row_app = menu_app.clone();
-            let menu_app = menu_app.clone();
-            let mut menu = menu
-                .item(PopupMenuItem::new("Copy value").on_click(move |_, _, cx| {
-                    let _ = value_app.update(cx, |this, cx| {
-                        this.copy_table_cell(tab_id, row_index, column_index, cx);
-                    });
-                }))
-                .item(PopupMenuItem::new("Copy row").on_click(move |_, _, cx| {
-                    let _ = row_app.update(cx, |this, cx| {
-                        this.copy_table_row(tab_id, row_index, cx);
-                    });
-                }));
-            if editable && connected {
-                let delete_row =
-                    PopupMenuItem::new(if deleted { "Restore row" } else { "Delete row" });
-                let delete_row = if deleted {
-                    delete_row
-                } else {
-                    delete_row.danger()
-                };
-                menu = menu.separator().item(delete_row.on_click(move |_, _, cx| {
-                    menu_app.update(cx, |this, cx| {
-                        this.toggle_row_delete(tab_id, row_index, cx);
-                    });
-                }));
-            }
-            menu
-        }));
+        row_view = row_view.child(
+            cell.context_menu(move |menu, _, _| {
+                let value_app = menu_app.clone();
+                let row_app = menu_app.clone();
+                let menu_app = menu_app.clone();
+                let mut menu = menu
+                    .item(PopupMenuItem::new("Copy value").on_click(move |_, _, cx| {
+                        let _ = value_app.update(cx, |this, cx| {
+                            this.copy_table_cell(tab_id, row_index, column_index, cx);
+                        });
+                    }))
+                    .item(PopupMenuItem::new("Copy row").on_click(move |_, _, cx| {
+                        let _ = row_app.update(cx, |this, cx| {
+                            this.copy_table_row(tab_id, row_index, cx);
+                        });
+                    }));
+                if editable && connected {
+                    let delete_row =
+                        PopupMenuItem::new(if deleted { "Restore row" } else { "Delete row" });
+                    let delete_row = if deleted {
+                        delete_row
+                    } else {
+                        delete_row.danger()
+                    };
+                    menu = menu.separator().item(delete_row.on_click(move |_, _, cx| {
+                        menu_app.update(cx, |this, cx| {
+                            this.toggle_row_delete(tab_id, row_index, cx);
+                        });
+                    }));
+                }
+                menu
+            })
+            .occlude(true),
+        );
     }
 
     let selectable = editable && connected && !loading && !deleted && !key_truncated;

@@ -366,6 +366,7 @@ pub(super) fn render_schema_tree(
                                 },
                             ))
                     })
+                    .occlude(true)
                     .into_any_element()
                 } else {
                     node.into_any_element()

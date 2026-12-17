@@ -597,6 +597,7 @@ pub(super) fn render_dialog(
         .id("connection-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
@@ -610,6 +611,7 @@ pub(super) fn render_dialog(
                 .id("connection-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_connection_dialog(window, cx);
