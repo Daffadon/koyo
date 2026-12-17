@@ -8,12 +8,13 @@ use std::sync::OnceLock;
 
 use gpui_kit::Window;
 use gpui_kit::prelude::*;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::app::{KoyoApp, VERSION};
 
-const RELEASES_URL: &str = "https://api.github.com/repos/Daffadon/koyo/releases/latest";
+const RELEASES_URL: &str = "https://github.com/Daffadon/koyo/releases/latest";
+const LATEST_DOWNLOAD_URL: &str = "https://github.com/Daffadon/koyo/releases/latest/download";
+const WINDOWS_INSTALLER: &str = "koyo-windows-x64-setup.exe";
 const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
 
 static USER_AGENT: OnceLock<String> = OnceLock::new();
@@ -60,20 +61,6 @@ pub(crate) struct UpdateAsset {
     pub(crate) url: String,
 }
 
-#[derive(Deserialize)]
-struct ReleaseResponse {
-    tag_name: String,
-    html_url: String,
-    #[serde(default)]
-    assets: Vec<ReleaseAsset>,
-}
-
-#[derive(Deserialize)]
-struct ReleaseAsset {
-    name: String,
-    browser_download_url: String,
-}
-
 /// Compare dot-separated versions, accepting a leading `v` and ignoring any
 /// pre-release suffix. Bad segments compare as zero.
 pub(crate) fn is_newer(current: &str, latest: &str) -> bool {
@@ -100,27 +87,21 @@ pub(crate) fn is_newer(current: &str, latest: &str) -> bool {
     false
 }
 
-fn select_download(assets: &[ReleaseAsset], os: &str) -> Option<UpdateAsset> {
-    if os != "windows" {
-        return None;
-    }
-    assets
-        .iter()
-        .find(|asset| {
-            let name = asset.name.to_ascii_lowercase();
-            name.contains("windows") && name.ends_with("setup.exe")
-        })
-        .map(|asset| UpdateAsset {
-            name: asset.name.clone(),
-            url: asset.browser_download_url.clone(),
-        })
+fn select_download(os: &str) -> Option<UpdateAsset> {
+    (os == "windows").then(|| UpdateAsset {
+        name: WINDOWS_INSTALLER.into(),
+        url: format!("{LATEST_DOWNLOAD_URL}/{WINDOWS_INSTALLER}"),
+    })
 }
 
-fn checksum_url(assets: &[ReleaseAsset]) -> Option<String> {
-    assets
-        .iter()
-        .find(|asset| asset.name == "SHA256SUMS")
-        .map(|asset| asset.browser_download_url.clone())
+/// Extract the release tag from the final URL of the `releases/latest`
+/// redirect, for example `.../releases/tag/v0.3.33`.
+fn tag_from_release_url(url: &str) -> Option<&str> {
+    let path = url.split(['?', '#']).next()?;
+    let tag = path.rsplit('/').next()?;
+    let version = tag.strip_prefix(['v', 'V'])?;
+    version.split('.').next()?.parse::<u64>().ok()?;
+    Some(tag)
 }
 
 fn checksum_for(sums: &str, name: &str) -> Option<String> {
@@ -164,7 +145,6 @@ async fn fetch_latest() -> Result<UpdateInfo, String> {
     let response = client
         .get(RELEASES_URL)
         .header("User-Agent", user_agent())
-        .header("Accept", "application/vnd.github+json")
         .send()
         .await
         .map_err(|error| format!("Could not reach GitHub releases: {error}"))?;
@@ -174,15 +154,15 @@ async fn fetch_latest() -> Result<UpdateInfo, String> {
             response.status().as_u16()
         ));
     }
-    let release: ReleaseResponse = response
-        .json()
-        .await
-        .map_err(|error| format!("Could not read the release feed: {error}"))?;
+    let page_url = response.url().to_string();
+    let tag = tag_from_release_url(&page_url)
+        .ok_or_else(|| "Could not read the latest release tag.".to_string())?
+        .to_string();
     Ok(UpdateInfo {
-        version: release.tag_name.clone(),
-        page_url: release.html_url,
-        download: select_download(&release.assets, std::env::consts::OS),
-        checksums: checksum_url(&release.assets),
+        version: tag,
+        page_url,
+        download: select_download(std::env::consts::OS),
+        checksums: Some(format!("{LATEST_DOWNLOAD_URL}/SHA256SUMS")),
     })
 }
 
@@ -379,14 +359,7 @@ impl KoyoApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReleaseAsset, checksum_for, is_newer, select_download};
-
-    fn asset(name: &str) -> ReleaseAsset {
-        ReleaseAsset {
-            name: name.into(),
-            browser_download_url: format!("https://example.test/{name}"),
-        }
-    }
+    use super::{checksum_for, is_newer, select_download, tag_from_release_url};
 
     #[test]
     fn compares_numeric_versions() {
@@ -400,14 +373,22 @@ mod tests {
 
     #[test]
     fn picks_only_the_windows_installer() {
-        let assets = vec![
-            asset("koyo-windows-x64.zip"),
-            asset("koyo-windows-x64-setup.exe"),
-            asset("koyo-linux-x64.tar.gz"),
-        ];
-        let selected = select_download(&assets, "windows").expect("installer");
+        let selected = select_download("windows").expect("installer");
         assert_eq!(selected.name, "koyo-windows-x64-setup.exe");
-        assert!(select_download(&assets, "linux").is_none());
+        assert!(selected.url.ends_with("/koyo-windows-x64-setup.exe"));
+        assert!(select_download("linux").is_none());
+    }
+
+    #[test]
+    fn reads_tag_from_latest_release_redirect() {
+        assert_eq!(
+            tag_from_release_url("https://github.com/Daffadon/koyo/releases/tag/v0.3.33"),
+            Some("v0.3.33")
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/Daffadon/koyo/releases"),
+            None
+        );
     }
 
     #[test]
