@@ -2,11 +2,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::database;
 use koyo_core::models::{ConnectionProfile, SchemaObjectKind};
 
+use super::notifications::ToastCategory;
 use crate::app::*;
 
 const ERD_IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -127,7 +129,7 @@ impl KoyoApp {
             let TabBody::Erd(erd) = &self.workspace.tabs[index].body else {
                 return;
             };
-            if erd.graph.is_some() || erd.loading {
+            if erd.loading || (erd.graph.is_some() && !erd.stale) {
                 return;
             }
             self.workspace.tabs[index].catalog.tables.is_empty()
@@ -230,9 +232,19 @@ impl KoyoApp {
                     erd.loading = false;
                     match result {
                         Ok(graph) => {
+                            let first_load = erd.graph.is_none();
+                            erd.hovered = None;
+                            if erd
+                                .selected
+                                .as_ref()
+                                .is_some_and(|focus| !graph.tables.contains(focus))
+                            {
+                                erd.selected = None;
+                            }
                             erd.graph = Some(graph.clone());
+                            erd.stale = false;
                             erd.error.clear();
-                            if let Some((_, _, width, height)) = erd.viewport.get() {
+                            if first_load && let Some((_, _, width, height)) = erd.viewport.get() {
                                 let layout = build_erd_layout(&graph, &catalog_columns);
                                 if let Some((zoom, pan_x, pan_y)) =
                                     fit_erd_transform(&layout, width, height)
@@ -282,7 +294,6 @@ impl KoyoApp {
         if erd.loading {
             return;
         }
-        erd.clear_graph();
         self.load_tables(tab_id, cx);
     }
 
@@ -405,6 +416,158 @@ impl KoyoApp {
             erd.zoom = zoom;
             erd.pan = (pan_x, pan_y);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn export_erd_drawio(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let catalog = Arc::clone(&self.workspace.tabs[index].catalog);
+        let (graph, selected) = {
+            let TabBody::Erd(erd) = &self.workspace.tabs[index].body else {
+                return;
+            };
+            let Some(graph) = erd.graph.as_ref() else {
+                return;
+            };
+            (graph.clone(), erd.selected.clone())
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("draw.io diagram", &["drawio"])
+            .set_file_name("erd.drawio")
+            .save_file()
+        else {
+            return;
+        };
+        let path = if path.extension().is_none() {
+            path.with_extension("drawio")
+        } else {
+            path
+        };
+        let effective = match selected.as_ref() {
+            Some(focus) => focus_erd_graph(&graph, focus),
+            None => graph,
+        };
+        let layout = build_erd_layout(&effective, &catalog.columns);
+        let title = match selected.as_ref() {
+            Some((schema, table)) if !schema.is_empty() => format!("{schema}.{table}"),
+            Some((_, table)) => table.clone(),
+            None => "ERD".to_string(),
+        };
+        let xml = erd_drawio_xml(&layout, &title);
+        match write_private_export(&path, xml.as_bytes()) {
+            Ok(()) => {
+                let message = format!("Exported diagram to {}.", path.display());
+                self.workspace.tabs[index].notice = message;
+                let file_name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("draw.io");
+                self.push_toast(
+                    ToastCategory::Exports,
+                    tab_id.to_string(),
+                    Notification::success(format!("Saved {file_name}.")).title("draw.io ready"),
+                    cx,
+                );
+            }
+            Err(error) => {
+                log::error!("draw.io export failed: {error}");
+                let message = format!("draw.io export failed: {error}");
+                self.workspace.tabs[index].notice = message;
+                self.push_toast(
+                    ToastCategory::Exports,
+                    tab_id.to_string(),
+                    Notification::error("Export failed. See the tab for details.")
+                        .title("draw.io failed")
+                        .autohide(false),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn select_erd_table(
+        &mut self,
+        tab_id: u64,
+        table: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let catalog = Arc::clone(&self.workspace.tabs[index].catalog);
+        let TabBody::Erd(erd) = &mut self.workspace.tabs[index].body else {
+            return;
+        };
+        if erd.selected == table {
+            return;
+        }
+        erd.selected = table;
+        if let Some(graph) = erd.graph.as_ref() {
+            let layout = if let Some(focus) = erd.selected.as_ref() {
+                let focused = focus_erd_graph(graph, focus);
+                build_erd_layout(&focused, &catalog.columns)
+            } else {
+                build_erd_layout(graph, &catalog.columns)
+            };
+            if let Some((_, _, width, height)) = erd.viewport.get()
+                && let Some((zoom, pan_x, pan_y)) = fit_erd_transform(&layout, width, height)
+            {
+                erd.zoom = zoom;
+                erd.pan = (pan_x, pan_y);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_erd_table_selection(
+        &mut self,
+        tab_id: u64,
+        table: (String, String),
+        cx: &mut Context<Self>,
+    ) {
+        let next = {
+            let Some(index) = self.tab_index(tab_id) else {
+                return;
+            };
+            let TabBody::Erd(erd) = &self.workspace.tabs[index].body else {
+                return;
+            };
+            if erd.selected.as_ref() == Some(&table) {
+                None
+            } else {
+                Some(table)
+            }
+        };
+        self.select_erd_table(tab_id, next, cx);
+    }
+
+    pub(crate) fn set_erd_hover(
+        &mut self,
+        tab_id: u64,
+        table: (String, String),
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let TabBody::Erd(erd) = &mut self.workspace.tabs[index].body else {
+            return;
+        };
+        let next = if hovered {
+            Some(table)
+        } else if erd.hovered.as_ref() == Some(&table) {
+            None
+        } else {
+            erd.hovered.clone()
+        };
+        if erd.hovered == next {
+            return;
+        }
+        erd.hovered = next;
         cx.notify();
     }
 }

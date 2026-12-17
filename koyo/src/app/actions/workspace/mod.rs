@@ -118,16 +118,7 @@ impl KoyoApp {
                 .placeholder(ai_seed.provider.default_base_url())
                 .default_value(ai_seed.base_url.clone())
         });
-        let ai_temperature_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("0.2")
-                .default_value(
-                    ai_seed
-                        .temperature
-                        .map(|value| value.to_string())
-                        .unwrap_or_default(),
-                )
-        });
+
         let ai_max_tokens_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("2048")
@@ -231,7 +222,6 @@ impl KoyoApp {
                 api_key_input: ai_api_key_input,
                 model_input: ai_model_input,
                 base_url_input: ai_base_url_input,
-                temperature_input: ai_temperature_input,
                 max_tokens_input: ai_max_tokens_input,
                 threads: ai_threads,
                 active_thread: ai_active_thread,
@@ -315,7 +305,7 @@ impl KoyoApp {
         app
     }
 
-    pub(crate) fn workspace_shortcuts_blocked(&self) -> bool {
+    pub(crate) fn modal_shortcuts_blocked(&self) -> bool {
         self.workspace.dialog.is_some()
             || self.settings.open
             || self.workspace.cell_edit.is_some()
@@ -323,7 +313,10 @@ impl KoyoApp {
             || self.workspace.parameters.is_some()
             || self.workspace.export.is_some()
             || self.workspace.quick_open.is_some()
-            || self.ai.settings_open
+    }
+
+    pub(crate) fn workspace_shortcuts_blocked(&self) -> bool {
+        self.modal_shortcuts_blocked() || self.ai.settings_open
     }
 
     pub(crate) fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {

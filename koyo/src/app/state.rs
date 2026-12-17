@@ -92,11 +92,14 @@ pub(crate) struct ErdGraph {
 pub(crate) struct ErdTab {
     pub(crate) graph: Option<ErdGraph>,
     pub(crate) loading: bool,
+    pub(crate) stale: bool,
     pub(crate) error: String,
     pub(crate) generation: u64,
     pub(crate) zoom: f32,
     pub(crate) pan: (f32, f32),
     pub(crate) pan_last: Option<(f32, f32)>,
+    pub(crate) selected: Option<(String, String)>,
+    pub(crate) hovered: Option<(String, String)>,
     pub(crate) viewport: Rc<Cell<Option<(f32, f32, f32, f32)>>>,
 }
 
@@ -105,11 +108,14 @@ impl ErdTab {
         Self {
             graph: None,
             loading: false,
+            stale: false,
             error: String::new(),
             generation: 0,
             zoom: 1.0,
             pan: (super::ERD_MARGIN, super::ERD_MARGIN),
             pan_last: None,
+            selected: None,
+            hovered: None,
             viewport: Rc::new(Cell::new(None)),
         }
     }
@@ -117,7 +123,10 @@ impl ErdTab {
     pub(crate) fn clear_graph(&mut self) {
         self.graph = None;
         self.loading = false;
+        self.stale = false;
         self.error.clear();
+        self.selected = None;
+        self.hovered = None;
         self.generation = self.generation.wrapping_add(1);
     }
 }
@@ -163,6 +172,7 @@ pub(crate) struct QueryTab {
     pub(crate) cancelling: bool,
     pub(crate) operation_id: Option<Uuid>,
     pub(crate) duration_ms: Option<u128>,
+    pub(crate) memory_bytes: Option<u64>,
     pub(crate) results_collapsed: bool,
     pub(crate) pending_run: bool,
     pub(crate) definition_kind: Option<koyo_core::models::SchemaObjectKind>,
@@ -406,7 +416,6 @@ pub(crate) struct AiState {
     pub(crate) api_key_input: Entity<InputState>,
     pub(crate) model_input: Entity<InputState>,
     pub(crate) base_url_input: Entity<InputState>,
-    pub(crate) temperature_input: Entity<InputState>,
     pub(crate) max_tokens_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,

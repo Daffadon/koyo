@@ -1,11 +1,47 @@
 use std::ops::Range;
 
 use gpui_kit::*;
-use koyo_core::models::{ConnectionProfile, Engine, SchemaObjectKind};
+use koyo_core::models::{ConnectionProfile, Engine, QueryOutput, QueryResultSet, SchemaObjectKind};
 use sqlformat::{Dialect as SqlDialect, FormatOptions, QueryParams};
 
 use super::quote_sql_identifier;
 use crate::app::{QueryTab, dollar_quoted_end, skip_block_comment, skip_line, skip_quoted};
+
+pub(crate) fn result_memory_bytes(output: &QueryOutput) -> u64 {
+    let mut bytes = output.result_sets.capacity() * std::mem::size_of::<QueryResultSet>();
+    for result in &output.result_sets {
+        bytes += result.columns.capacity() * std::mem::size_of::<String>();
+        for column in &result.columns {
+            bytes += column.capacity();
+        }
+        bytes += result.rows.capacity() * std::mem::size_of::<Vec<Option<String>>>();
+        for row in &result.rows {
+            bytes += row.capacity() * std::mem::size_of::<Option<String>>();
+            for cell in row {
+                if let Some(value) = cell {
+                    bytes += value.capacity();
+                }
+            }
+        }
+    }
+    bytes as u64
+}
+
+pub(crate) fn format_byte_count(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let bytes_f = bytes as f64;
+    if bytes_f < KB {
+        format!("{bytes} B")
+    } else if bytes_f < MB {
+        format!("{:.1} KB", bytes_f / KB)
+    } else if bytes_f < GB {
+        format!("{:.1} MB", bytes_f / MB)
+    } else {
+        format!("{:.1} GB", bytes_f / GB)
+    }
+}
 
 pub(crate) fn query_tab_title(profile: Option<&ConnectionProfile>) -> SharedString {
     let Some(profile) = profile else {

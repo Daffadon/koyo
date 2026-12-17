@@ -68,13 +68,13 @@ pub(crate) const SHORTCUTS: &[ShortcutSpec] = &[
         id: "toggle_sidebar",
         label: "Toggle sidebar",
         default_keys: "secondary-b",
-        contexts: &["Koyo"],
+        contexts: &["Input", "Koyo"],
     },
     ShortcutSpec {
         id: "toggle_ai",
         label: "Toggle AI panel",
         default_keys: "secondary-alt-b",
-        contexts: &["Koyo"],
+        contexts: &["Input", "Koyo"],
     },
     ShortcutSpec {
         id: "run_query",

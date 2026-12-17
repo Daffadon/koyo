@@ -96,7 +96,9 @@ impl KoyoApp {
                                 );
                             }
                             if let TabBody::Erd(erd) = &mut this.workspace.tabs[index].body {
-                                erd.clear_graph();
+                                // Keep the current diagram and viewport visible while
+                                // relationships reload after a catalog refresh.
+                                erd.stale = true;
                             }
                             let mut removed = None;
                             if let TabBody::Table(table) = &mut this.workspace.tabs[index].body {

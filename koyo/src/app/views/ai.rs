@@ -1,8 +1,5 @@
-use std::sync::Arc;
-
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::assets::IconName as LucideIconName;
-use gpui_kit::base::text::TextView;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -11,9 +8,13 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{
-    AiMessage, AiModel, AiProvider, AiReasoning, AiRole, KoyoApp, Palette, model_details,
-};
+use crate::app::{AiProvider, AiReasoning, KoyoApp, Palette, model_details};
+
+mod message;
+mod widgets;
+
+use message::render_message;
+use widgets::*;
 
 pub(super) fn render(
     app: &KoyoApp,
@@ -257,6 +258,7 @@ pub(super) fn render(
         .icon(Icon::new(LucideIconName::List))
         .label("Choose model")
         .disabled(app.ai.models.is_empty())
+        .w_full()
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu;
             if model_menu_models.is_empty() {
@@ -283,6 +285,19 @@ pub(super) fn render(
             }
             menu
         });
+    let fetch_models_button = Button::new("ai-fetch-models")
+        .secondary()
+        .compact()
+        .icon(IconName::RefreshCw)
+        .label(if app.ai.models_loading {
+            "Fetching..."
+        } else {
+            "Fetch models"
+        })
+        .disabled(app.ai.models_loading)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.fetch_ai_models(cx);
+        }));
     let weak_reasoning = cx.entity().downgrade();
     let current_reasoning = app.ai.settings_reasoning;
     let reasoning_label = current_reasoning
@@ -380,56 +395,6 @@ pub(super) fn render(
         .child(
             v_flex()
                 .gap_1()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(label_text("Model", palette))
-                        .child(
-                            Button::new("ai-fetch-models")
-                                .secondary()
-                                .compact()
-                                .icon(IconName::RefreshCw)
-                                .label(if app.ai.models_loading {
-                                    "Fetching..."
-                                } else {
-                                    "Fetch models"
-                                })
-                                .disabled(app.ai.models_loading)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.fetch_ai_models(cx);
-                                })),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div().flex_1().min_w(px(0.0)).child(
-                                Input::new(&app.ai.model_input)
-                                    .aria_label("AI model")
-                                    .w_full()
-                                    .with_size(Size::Small),
-                            ),
-                        )
-                        .child(model_picker),
-                )
-                .child(hint_text(model_limits, palette))
-                .when(!app.ai.models_error.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.danger)
-                            .whitespace_normal()
-                            .child(app.ai.models_error.clone()),
-                    )
-                }),
-        )
-        .child(
-            v_flex()
-                .gap_1()
                 .child(label_text("API key", palette))
                 .child(
                     Input::new(&app.ai.api_key_input)
@@ -455,6 +420,41 @@ pub(super) fn render(
         .child(
             v_flex()
                 .gap_1()
+                .child(label_text("Model", palette))
+                .child(
+                    div().min_w(px(0.0)).child(
+                        Input::new(&app.ai.model_input)
+                            .aria_label("AI model")
+                            .w_full()
+                            .with_size(Size::Small),
+                    ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(fetch_models_button.w_full()),
+                        )
+                        .child(div().flex_1().min_w(px(0.0)).child(model_picker)),
+                )
+                .child(hint_text(model_limits, palette))
+                .when(!app.ai.models_error.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.danger)
+                            .whitespace_normal()
+                            .child(app.ai.models_error.clone()),
+                    )
+                }),
+        )
+        .child(
+            v_flex()
+                .gap_1()
                 .child(label_text("System prompt (optional)", palette))
                 .child(
                     div()
@@ -473,38 +473,16 @@ pub(super) fn render(
                 ),
         )
         .child(
-            h_flex()
-                .items_start()
-                .gap_3()
+            v_flex()
+                .gap_1()
+                .child(label_text("Max output tokens", palette))
                 .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(label_text("Temperature", palette))
-                        .child(
-                            Input::new(&app.ai.temperature_input)
-                                .aria_label("AI temperature")
-                                .w_full()
-                                .with_size(Size::Small),
-                        )
-                        .child(hint_text(
-                            "Controls randomness from 0 to 2. Lower is more focused; higher is more varied. Blank uses the provider default.",
-                            palette,
-                        )),
+                    Input::new(&app.ai.max_tokens_input)
+                        .aria_label("AI max output tokens")
+                        .w_full()
+                        .with_size(Size::Small),
                 )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(label_text("Max output tokens", palette))
-                        .child(
-                            Input::new(&app.ai.max_tokens_input)
-                                .aria_label("AI max output tokens")
-                                .w_full()
-                                .with_size(Size::Small),
-                        )
-                        .child(hint_text(max_tokens_hint, palette)),
-                ),
+                .child(hint_text(max_tokens_hint, palette)),
         )
         .child(
             v_flex()
@@ -671,7 +649,7 @@ pub(super) fn render(
             div()
                 .text_xs()
                 .text_color(palette.muted)
-                .child("Live schema metadata attached · AI cannot execute SQL"),
+                .child("Schema tools on demand · AI cannot execute SQL"),
         )
         .when_some(app.ai.selection.clone(), |this, selection| {
             let chars = selection.chars().count();
@@ -803,220 +781,4 @@ pub(super) fn render(
             this.child(thread_bar).child(chat).child(composer)
         })
         .into_any_element()
-}
-
-fn label_text(text: &'static str, palette: &Palette) -> impl IntoElement {
-    div().text_xs().text_color(palette.muted).child(text)
-}
-
-fn hint_text(text: impl Into<SharedString>, palette: &Palette) -> impl IntoElement {
-    div()
-        .text_xs()
-        .text_color(palette.muted)
-        .whitespace_normal()
-        .child(text.into())
-}
-
-const ICON_OPENAI: &[u8] = include_bytes!("../../../assets/ai-icons/openai.svg");
-const ICON_ANTHROPIC: &[u8] = include_bytes!("../../../assets/ai-icons/anthropic.svg");
-const ICON_GEMINI: &[u8] = include_bytes!("../../../assets/ai-icons/gemini.svg");
-const ICON_OPENCODE: &[u8] = include_bytes!("../../../assets/ai-icons/opencode.svg");
-const ICON_OLLAMA: &[u8] = include_bytes!("../../../assets/ai-icons/ollama.svg");
-
-fn provider_icon(provider: AiProvider) -> Icon {
-    let svg = match provider {
-        AiProvider::OpenAi => ICON_OPENAI,
-        AiProvider::Anthropic => ICON_ANTHROPIC,
-        AiProvider::Gemini => ICON_GEMINI,
-        AiProvider::OpenCode | AiProvider::OpenCodeGo => ICON_OPENCODE,
-        AiProvider::Ollama => ICON_OLLAMA,
-    };
-    Icon::default().data(svg)
-}
-
-fn format_token_count(value: u32) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn set_ai_model(
-    app: &mut KoyoApp,
-    model: &AiModel,
-    window: &mut Window,
-    cx: &mut Context<KoyoApp>,
-) {
-    let model_id = model.id.clone();
-    app.ai.model_input.update(cx, |input, cx| {
-        input.set_value(model_id, window, cx);
-    });
-    if let Some(limit) = model.max_output_tokens {
-        let limit = limit.to_string();
-        app.ai.max_tokens_input.update(cx, |input, cx| {
-            input.set_value(limit, window, cx);
-        });
-    }
-    if model.supports_reasoning == Some(false) {
-        app.ai.settings_reasoning = None;
-    }
-    app.ai.models_error.clear();
-    cx.notify();
-}
-
-fn block_images(_: &SharedUri) -> ImageSource {
-    ImageSource::Custom(Arc::new(|_, _| {
-        Some(Err(ImageCacheError::Asset(
-            "AI message images are disabled.".into(),
-        )))
-    }))
-}
-
-fn render_message(
-    message: &AiMessage,
-    provider: AiProvider,
-    thread_id: u64,
-    index: usize,
-    palette: &Palette,
-    weak_app: WeakEntity<KoyoApp>,
-) -> AnyElement {
-    match message.role {
-        AiRole::User => h_flex()
-            .justify_end()
-            .child(
-                div()
-                    .max_w(px(300.0))
-                    .rounded_lg()
-                    .bg(palette.accent_soft)
-                    .px_3()
-                    .py_2()
-                    .text_sm()
-                    .whitespace_normal()
-                    .child(message.content.clone()),
-            )
-            .into_any_element(),
-        AiRole::Summary => v_flex()
-            .gap_2()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.panel)
-            .p_2()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .child(Icon::new(IconName::Minimize).with_size(Size::Small))
-                    .child("Context summary"),
-            )
-            .child(
-                TextView::markdown(
-                    SharedString::from(format!("ai-message-{thread_id}-{index}")),
-                    message.content.clone(),
-                )
-                .image_source(block_images)
-                .on_link_click(|url, _, _, cx| {
-                    if url.starts_with("https://") || url.starts_with("http://") {
-                        cx.open_url(url);
-                    } else {
-                        log::info!("blocked non-http(s) AI Markdown link");
-                    }
-                })
-                .on_selection_change({
-                    let weak_app = weak_app.clone();
-                    move |selection, _, cx| {
-                        let text = selection
-                            .map(|selection| selection.text.trim().to_string())
-                            .filter(|text| !text.is_empty());
-                        let _ = weak_app.update(cx, |this, cx| {
-                            if let Some(text) = text {
-                                if this.ai.selection.as_deref() != Some(text.as_str())
-                                    || this.ai.selection_source != Some(index)
-                                {
-                                    this.ai.selection = Some(text);
-                                    this.ai.selection_source = Some(index);
-                                    cx.notify();
-                                }
-                            } else if this.ai.selection_source == Some(index) {
-                                this.ai.selection = None;
-                                this.ai.selection_source = None;
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .w_full()
-                .text_sm()
-                .selectable(true),
-            )
-            .into_any_element(),
-        AiRole::Assistant => h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .size(px(22.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(palette.accent_soft)
-                    .child(
-                        Icon::new(provider_icon(provider))
-                            .with_size(Size::Small)
-                            .text_color(palette.accent),
-                    ),
-            )
-            .child(
-                div().flex_1().min_w(px(0.0)).child(
-                    TextView::markdown(
-                        SharedString::from(format!("ai-message-{thread_id}-{index}")),
-                        message.content.clone(),
-                    )
-                    .image_source(block_images)
-                    .on_link_click(|url, _, _, cx| {
-                        if url.starts_with("https://") || url.starts_with("http://") {
-                            cx.open_url(url);
-                        } else {
-                            log::info!("blocked non-http(s) AI Markdown link");
-                        }
-                    })
-                    .on_selection_change({
-                        let weak_app = weak_app.clone();
-                        move |selection, _, cx| {
-                            let text = selection
-                                .map(|selection| selection.text.trim().to_string())
-                                .filter(|text| !text.is_empty());
-                            let _ = weak_app.update(cx, |this, cx| {
-                                if let Some(text) = text {
-                                    if this.ai.selection.as_deref() != Some(text.as_str())
-                                        || this.ai.selection_source != Some(index)
-                                    {
-                                        this.ai.selection = Some(text);
-                                        this.ai.selection_source = Some(index);
-                                        cx.notify();
-                                    }
-                                } else if this.ai.selection_source == Some(index) {
-                                    this.ai.selection = None;
-                                    this.ai.selection_source = None;
-                                    cx.notify();
-                                }
-                            });
-                        }
-                    })
-                    .w_full()
-                    .text_sm()
-                    .selectable(true),
-                ),
-            )
-            .into_any_element(),
-    }
 }
