@@ -99,12 +99,12 @@ pub(crate) struct ErdTab {
     pub(crate) pan: (f32, f32),
     pub(crate) pan_last: Option<(f32, f32)>,
     pub(crate) selected: Option<(String, String)>,
-    pub(crate) hovered: Option<(String, String)>,
+    pub(crate) search_input: Entity<InputState>,
     pub(crate) viewport: Rc<Cell<Option<(f32, f32, f32, f32)>>>,
 }
 
 impl ErdTab {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(search_input: Entity<InputState>) -> Self {
         Self {
             graph: None,
             loading: false,
@@ -115,7 +115,7 @@ impl ErdTab {
             pan: (super::ERD_MARGIN, super::ERD_MARGIN),
             pan_last: None,
             selected: None,
-            hovered: None,
+            search_input,
             viewport: Rc::new(Cell::new(None)),
         }
     }
@@ -126,7 +126,6 @@ impl ErdTab {
         self.stale = false;
         self.error.clear();
         self.selected = None;
-        self.hovered = None;
         self.generation = self.generation.wrapping_add(1);
     }
 }

@@ -225,6 +225,22 @@ fn layout_packs_disconnected_tables_into_rows() {
 }
 
 #[test]
+fn search_matches_tables_case_insensitively() {
+    let tables = vec![
+        ("main".into(), "users".into()),
+        ("main".into(), "orders".into()),
+        ("auth".into(), "sessions".into()),
+    ];
+    assert!(erd_search_matches(&tables, "").is_empty());
+    let orders = erd_search_matches(&tables, "ORD");
+    assert_eq!(orders, vec![("main".into(), "orders".into())]);
+    let sessions = erd_search_matches(&tables, "auth.sess");
+    assert_eq!(sessions, vec![("auth".into(), "sessions".into())]);
+    let main_tables = erd_search_matches(&tables, "main.");
+    assert_eq!(main_tables.len(), 2);
+}
+
+#[test]
 fn layout_groups_tables_by_schema_and_keeps_cross_schema_edges() {
     let graph = ErdGraph {
         tables: vec![

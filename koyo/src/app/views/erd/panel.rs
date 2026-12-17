@@ -78,6 +78,96 @@ fn render_relation_section(
     section.into_any_element()
 }
 
+pub(super) fn render_search_results(
+    tab_id: u64,
+    matches: &[(String, String)],
+    query: &str,
+    palette: &Palette,
+    mono: &SharedString,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    let mut panel = v_flex()
+        .absolute()
+        .top(px(12.0))
+        .right(px(12.0))
+        .w(px(296.0))
+        .occlude()
+        .gap_1()
+        .rounded_lg()
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.panel.opacity(0.96))
+        .p_2()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.muted)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(format!(
+                    "Tables matching \"{}\" ({})",
+                    query.trim(),
+                    matches.len()
+                )),
+        );
+    if matches.is_empty() {
+        return panel
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("No matching tables"),
+            )
+            .into_any_element();
+    }
+    for (index, (schema, table)) in matches.iter().take(8).enumerate() {
+        let label = if schema.is_empty() {
+            table.clone()
+        } else {
+            format!("{schema}.{table}")
+        };
+        let target = (schema.clone(), table.clone());
+        panel = panel.child(
+            h_flex()
+                .id(SharedString::from(format!("erd-search-{tab_id}-{index}")))
+                .w_full()
+                .min_w(px(0.0))
+                .items_center()
+                .rounded_sm()
+                .px_1()
+                .py_0p5()
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.accent_soft))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.choose_erd_search_result(tab_id, target.clone(), cx);
+                }))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .text_xs()
+                        .font_family(mono.clone())
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label),
+                ),
+        );
+    }
+    if matches.len() > 8 {
+        panel = panel.child(
+            div()
+                .px_1()
+                .text_xs()
+                .text_color(palette.muted)
+                .child(format!("+{} more", matches.len() - 8)),
+        );
+    }
+    panel.into_any_element()
+}
+
 pub(super) fn render_relationship_panel(
     tab_id: u64,
     graph: &ErdGraph,

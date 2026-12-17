@@ -243,7 +243,7 @@ impl KoyoApp {
                 tab
             }
             DuplicateBody::Erd { graph, zoom, pan } => {
-                let mut tab = self.make_erd_tab(profile);
+                let mut tab = self.make_erd_tab(profile, window, cx);
                 if let TabBody::Erd(erd) = &mut tab.body {
                     erd.graph = graph;
                     erd.zoom = zoom;

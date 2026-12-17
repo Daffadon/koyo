@@ -8,11 +8,10 @@ use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
 use crate::app::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NodeEmphasis {
+pub(crate) enum NodeEmphasis {
     Focused,
     Related,
     Normal,
-    Dimmed,
 }
 
 pub(super) fn render_column_row(
@@ -84,7 +83,7 @@ pub(super) fn render_column_row(
         .into_any_element()
 }
 
-pub(super) fn render_node_card(
+pub(crate) fn render_node_card(
     tab_id: u64,
     node: &ErdNode,
     emphasis: NodeEmphasis,
@@ -106,7 +105,7 @@ pub(super) fn render_node_card(
     let border_color = match emphasis {
         NodeEmphasis::Focused => palette.accent.opacity(0.9),
         NodeEmphasis::Related => palette.accent.opacity(0.45),
-        NodeEmphasis::Normal | NodeEmphasis::Dimmed => palette.border,
+        NodeEmphasis::Normal => palette.border,
     };
 
     let mut card = v_flex()
@@ -124,14 +123,6 @@ pub(super) fn render_node_card(
         .border_color(border_color)
         .bg(palette.panel)
         .overflow_hidden()
-        .when(emphasis == NodeEmphasis::Dimmed, |this| this.opacity(0.28))
-        .on_hover(cx.listener({
-            let schema = node.schema.clone();
-            let table = node.table.clone();
-            move |this, hovered: &bool, _, cx| {
-                this.set_erd_hover(tab_id, (schema.clone(), table.clone()), *hovered, cx);
-            }
-        }))
         .on_click(cx.listener({
             let schema = node.schema.clone();
             let table = node.table.clone();
@@ -231,7 +222,7 @@ pub(super) fn render_node_card(
     card.into_any_element()
 }
 
-pub(super) fn render_schema_label(
+pub(crate) fn render_schema_label(
     group: &ErdSchemaGroup,
     zoom: f32,
     pan: (f32, f32),

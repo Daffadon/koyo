@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::CursorStyle;
@@ -17,12 +16,12 @@ mod card;
 mod chrome;
 mod panel;
 
-use canvas::{paint_edges, paint_grid, paint_groups};
-use card::{NodeEmphasis, render_node_card, render_schema_label};
+pub(crate) use canvas::{paint_edges, paint_grid, paint_groups};
+pub(crate) use card::{NodeEmphasis, render_node_card, render_schema_label};
 use chrome::{
     render_header, render_hint, render_placeholder, render_reconnect, render_zoom_controls,
 };
-use panel::render_relationship_panel;
+use panel::{render_relationship_panel, render_search_results};
 
 type ViewportProbe = Rc<Cell<Option<(f32, f32, f32, f32)>>>;
 
@@ -119,25 +118,14 @@ pub(super) fn render(
     let pan = erd.pan;
     let edges = layout.edges.clone();
     let groups = layout.groups.clone();
-    let focus = selected.clone().or_else(|| erd.hovered.clone());
-    let focus_index = focus.as_ref().and_then(|(schema, table)| {
+    let search_query = erd.search_input.read(cx).value().to_string();
+    let search_matches = erd_search_matches(&graph.tables, &search_query);
+    let focus_index = selected.as_ref().and_then(|(schema, table)| {
         layout
             .nodes
             .iter()
             .position(|node| node.schema == *schema && node.table == *table)
     });
-    let mut related = BTreeSet::new();
-    if let Some((schema, table)) = focus.as_ref() {
-        let focus_schema = schema.as_str();
-        let focus_table = table.as_str();
-        for fk in &graph.foreign_keys {
-            if fk.schema == focus_schema && fk.table == focus_table {
-                related.insert((fk.referenced_schema.as_str(), fk.referenced_table.as_str()));
-            } else if fk.referenced_schema == focus_schema && fk.referenced_table == focus_table {
-                related.insert((fk.schema.as_str(), fk.table.as_str()));
-            }
-        }
-    }
 
     let canvas_layer = div()
         .id(("erd-background", tab_id))
@@ -257,15 +245,12 @@ pub(super) fn render(
             container = container.child(render_schema_label(group, zoom, pan, &palette));
         }
         for node in &layout.nodes {
-            let emphasis = match focus.as_ref() {
+            let emphasis = match selected.as_ref() {
                 None => NodeEmphasis::Normal,
                 Some((schema, table)) if node.schema == *schema && node.table == *table => {
                     NodeEmphasis::Focused
                 }
-                Some(_) if related.contains(&(node.schema.as_str(), node.table.as_str())) => {
-                    NodeEmphasis::Related
-                }
-                Some(_) => NodeEmphasis::Dimmed,
+                Some(_) => NodeEmphasis::Related,
             };
             container = container.child(render_node_card(
                 tab_id, node, emphasis, zoom, pan, &palette, &mono, cx,
@@ -278,6 +263,17 @@ pub(super) fn render(
         }
     }
 
+    if !search_query.trim().is_empty() {
+        container = container.child(render_search_results(
+            tab_id,
+            &search_matches,
+            &search_query,
+            &palette,
+            &mono,
+            cx,
+        ));
+    }
+
     let hint = match selected.as_ref() {
         Some((schema, table)) => {
             let name = if schema.is_empty() {
@@ -287,8 +283,7 @@ pub(super) fn render(
             };
             format!("Focused on {name} · Click another table to refocus · Click canvas to show all")
         }
-        None => "Hover a table to trace · Click to focus · Drag to pan · Ctrl+scroll to zoom"
-            .to_string(),
+        None => "Search or click a table to focus · Drag to pan · Ctrl+scroll to zoom".to_string(),
     };
 
     container = container

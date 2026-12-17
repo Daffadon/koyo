@@ -1,6 +1,7 @@
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
@@ -52,6 +53,17 @@ pub(super) fn render_header(
     } else {
         format!("{profile_name} · read-only")
     };
+    let search = Input::new(&erd.search_input)
+        .aria_label("Search tables to focus")
+        .w(px(240.0))
+        .cleanable(true)
+        .disabled(erd.graph.is_none())
+        .with_size(Size::Small)
+        .prefix(
+            Icon::new(IconName::Search)
+                .with_size(Size::Small)
+                .text_color(palette.muted),
+        );
     h_flex()
         .w_full()
         .items_center()
@@ -97,6 +109,7 @@ pub(super) fn render_header(
                 h_flex()
                     .items_center()
                     .gap_1()
+                    .child(search)
                     .child(button_tooltip(
                         Button::new(("erd-export", tab_id))
                             .ghost()

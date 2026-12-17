@@ -121,6 +121,30 @@ pub(crate) fn focus_erd_graph(graph: &ErdGraph, focus: &(String, String)) -> Erd
     }
 }
 
+/// Case-insensitive table search across table names and `schema.table`.
+pub(crate) fn erd_search_matches(
+    tables: &[(String, String)],
+    query: &str,
+) -> Vec<(String, String)> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut matches = tables
+        .iter()
+        .filter(|(schema, table)| {
+            let table = table.to_lowercase();
+            let schema = schema.to_lowercase();
+            table.contains(&needle)
+                || schema.contains(&needle)
+                || format!("{schema}.{table}").contains(&needle)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    matches.sort_by_cached_key(|(schema, table)| (table.to_lowercase(), schema.to_lowercase()));
+    matches
+}
+
 pub(crate) fn fit_erd_transform(
     layout: &ErdLayout,
     viewport_width: f32,
