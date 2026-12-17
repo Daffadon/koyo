@@ -12,7 +12,7 @@ use koyo_core::models::Engine;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::widgets::{button_tooltip, empty_state};
+use super::widgets::empty_state;
 use crate::app::{KoyoApp, Palette, ResultView, TabBody, format_byte_count};
 
 mod grid;
@@ -341,32 +341,11 @@ pub(super) fn render(
                 .when(
                     output.is_some_and(|output| !output.result_sets.is_empty()),
                     |this| {
-                        this.child(button_tooltip(
-                            Button::new(("download-result-csv", tab_id))
-                                .ghost()
-                                .compact()
-                                .icon(IconName::ArrowDown)
-                                .label("CSV")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.download_active_result(tab_id, window, cx);
-                                })),
-                            "Download active result as CSV",
-                        ))
-                        .child(button_tooltip(
-                            Button::new(("copy-result-csv", tab_id))
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Copy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.copy_active_result(tab_id, cx);
-                                })),
-                            "Copy active result as CSV",
-                        ))
-                        .child({
-                            let csv_app = weak_app.clone();
-                            let json_app = weak_app.clone();
-                            let download_app = weak_app.clone();
-                            let collapse_app = weak_app.clone();
+                        let csv_app = weak_app.clone();
+                        let json_app = weak_app.clone();
+                        let download_app = weak_app.clone();
+                        let collapse_app = weak_app.clone();
+                        this.child(
                             Button::new(("result-options", tab_id))
                                 .ghost()
                                 .compact()
@@ -414,8 +393,8 @@ pub(super) fn render(
                                             });
                                         }),
                                     )
-                                })
-                        })
+                                }),
+                        )
                     },
                 )
                 .when(output.is_some_and(|output| output.truncated), |this| {
