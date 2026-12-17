@@ -257,6 +257,7 @@ pub(super) fn render(
         .icon(Icon::new(LucideIconName::List))
         .label("Choose model")
         .disabled(app.ai.models.is_empty())
+        .w_full()
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu;
             if model_menu_models.is_empty() {
@@ -283,6 +284,19 @@ pub(super) fn render(
             }
             menu
         });
+    let fetch_models_button = Button::new("ai-fetch-models")
+        .secondary()
+        .compact()
+        .icon(IconName::RefreshCw)
+        .label(if app.ai.models_loading {
+            "Fetching..."
+        } else {
+            "Fetch models"
+        })
+        .disabled(app.ai.models_loading)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.fetch_ai_models(cx);
+        }));
     let weak_reasoning = cx.entity().downgrade();
     let current_reasoning = app.ai.settings_reasoning;
     let reasoning_label = current_reasoning
@@ -380,56 +394,6 @@ pub(super) fn render(
         .child(
             v_flex()
                 .gap_1()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(label_text("Model", palette))
-                        .child(
-                            Button::new("ai-fetch-models")
-                                .secondary()
-                                .compact()
-                                .icon(IconName::RefreshCw)
-                                .label(if app.ai.models_loading {
-                                    "Fetching..."
-                                } else {
-                                    "Fetch models"
-                                })
-                                .disabled(app.ai.models_loading)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.fetch_ai_models(cx);
-                                })),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div().flex_1().min_w(px(0.0)).child(
-                                Input::new(&app.ai.model_input)
-                                    .aria_label("AI model")
-                                    .w_full()
-                                    .with_size(Size::Small),
-                            ),
-                        )
-                        .child(model_picker),
-                )
-                .child(hint_text(model_limits, palette))
-                .when(!app.ai.models_error.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.danger)
-                            .whitespace_normal()
-                            .child(app.ai.models_error.clone()),
-                    )
-                }),
-        )
-        .child(
-            v_flex()
-                .gap_1()
                 .child(label_text("API key", palette))
                 .child(
                     Input::new(&app.ai.api_key_input)
@@ -455,6 +419,41 @@ pub(super) fn render(
         .child(
             v_flex()
                 .gap_1()
+                .child(label_text("Model", palette))
+                .child(
+                    div().min_w(px(0.0)).child(
+                        Input::new(&app.ai.model_input)
+                            .aria_label("AI model")
+                            .w_full()
+                            .with_size(Size::Small),
+                    ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(fetch_models_button.w_full()),
+                        )
+                        .child(div().flex_1().min_w(px(0.0)).child(model_picker)),
+                )
+                .child(hint_text(model_limits, palette))
+                .when(!app.ai.models_error.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.danger)
+                            .whitespace_normal()
+                            .child(app.ai.models_error.clone()),
+                    )
+                }),
+        )
+        .child(
+            v_flex()
+                .gap_1()
                 .child(label_text("System prompt (optional)", palette))
                 .child(
                     div()
@@ -473,38 +472,16 @@ pub(super) fn render(
                 ),
         )
         .child(
-            h_flex()
-                .items_start()
-                .gap_3()
+            v_flex()
+                .gap_1()
+                .child(label_text("Max output tokens", palette))
                 .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(label_text("Temperature", palette))
-                        .child(
-                            Input::new(&app.ai.temperature_input)
-                                .aria_label("AI temperature")
-                                .w_full()
-                                .with_size(Size::Small),
-                        )
-                        .child(hint_text(
-                            "Controls randomness from 0 to 2. Lower is more focused; higher is more varied. Blank uses the provider default.",
-                            palette,
-                        )),
+                    Input::new(&app.ai.max_tokens_input)
+                        .aria_label("AI max output tokens")
+                        .w_full()
+                        .with_size(Size::Small),
                 )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(label_text("Max output tokens", palette))
-                        .child(
-                            Input::new(&app.ai.max_tokens_input)
-                                .aria_label("AI max output tokens")
-                                .w_full()
-                                .with_size(Size::Small),
-                        )
-                        .child(hint_text(max_tokens_hint, palette)),
-                ),
+                .child(hint_text(max_tokens_hint, palette)),
         )
         .child(
             v_flex()

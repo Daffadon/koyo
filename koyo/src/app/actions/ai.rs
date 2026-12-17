@@ -319,32 +319,8 @@ impl KoyoApp {
         let api_key = self.ai.api_key_input.read(cx).value().trim().to_string();
         let model = self.ai.model_input.read(cx).value().trim().to_string();
         let system_prompt = self.ai.config_input.read(cx).value().trim().to_string();
-        let temperature_text = self
-            .ai
-            .temperature_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
         let max_tokens_text = self.ai.max_tokens_input.read(cx).value().trim().to_string();
         let model_info = ai::model_details(self.ai.settings_provider, &model, &self.ai.models);
-        let temperature = if temperature_text.is_empty() {
-            None
-        } else {
-            match temperature_text.parse::<f32>() {
-                Ok(value) if (0.0..=2.0).contains(&value) => Some(value),
-                Ok(_) => {
-                    self.ai.config_error = "Temperature must be between 0 and 2.".into();
-                    cx.notify();
-                    return;
-                }
-                Err(_) => {
-                    self.ai.config_error = "Temperature must be a number.".into();
-                    cx.notify();
-                    return;
-                }
-            }
-        };
         let mut max_tokens = if max_tokens_text.is_empty() {
             model_info.max_output_tokens.unwrap_or(2048)
         } else {
@@ -397,7 +373,7 @@ impl KoyoApp {
             "api_key": api_key,
             "model": model,
             "system_prompt": system_prompt,
-            "temperature": temperature,
+            "temperature": seed.temperature,
             "max_tokens": max_tokens,
             "reasoning_effort": reasoning_json,
             "supports_reasoning": model_info.supports_reasoning,
@@ -805,11 +781,6 @@ impl KoyoApp {
         set_input(&self.ai.api_key_input, &config.api_key, window, cx);
         set_input(&self.ai.model_input, &config.model, window, cx);
         set_input(&self.ai.base_url_input, &config.base_url, window, cx);
-        let temperature = config
-            .temperature
-            .map(|value| value.to_string())
-            .unwrap_or_default();
-        set_input(&self.ai.temperature_input, &temperature, window, cx);
         set_input(
             &self.ai.max_tokens_input,
             &config.max_tokens.to_string(),

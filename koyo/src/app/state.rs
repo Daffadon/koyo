@@ -406,7 +406,6 @@ pub(crate) struct AiState {
     pub(crate) api_key_input: Entity<InputState>,
     pub(crate) model_input: Entity<InputState>,
     pub(crate) base_url_input: Entity<InputState>,
-    pub(crate) temperature_input: Entity<InputState>,
     pub(crate) max_tokens_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,

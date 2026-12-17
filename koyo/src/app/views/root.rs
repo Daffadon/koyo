@@ -383,7 +383,7 @@ impl Render for KoyoApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                if this.workspace_shortcuts_blocked() {
+                if this.modal_shortcuts_blocked() {
                     return;
                 }
                 this.toggle_sidebar(cx);
@@ -395,7 +395,7 @@ impl Render for KoyoApp {
                 this.open_quick_open(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleAi, window, cx| {
-                if this.workspace_shortcuts_blocked() {
+                if this.modal_shortcuts_blocked() {
                     return;
                 }
                 this.toggle_ai(window, cx);
