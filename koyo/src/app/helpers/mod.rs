@@ -1,5 +1,6 @@
 mod connection_url;
 mod erd;
+mod erd_drawio;
 mod export;
 mod filter;
 mod sql;
@@ -7,6 +8,7 @@ mod ui;
 
 pub(crate) use connection_url::*;
 pub(crate) use erd::*;
+pub(crate) use erd_drawio::*;
 pub(crate) use export::*;
 pub(crate) use filter::*;
 pub(crate) use sql::*;
