@@ -603,6 +603,7 @@ pub(super) fn render_dialog(
         .justify_center()
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
+                cx.stop_propagation();
                 this.close_connection_dialog(window, cx);
             }
         }))

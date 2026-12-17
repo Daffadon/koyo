@@ -290,6 +290,14 @@ impl Render for KoyoApp {
                         }),
                     )
             })
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && !this.workspace_shortcuts_blocked()
+                    && this.clear_focused_erd_table(cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
                 if this.workspace_shortcuts_blocked() {
                     return;

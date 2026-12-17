@@ -560,6 +560,24 @@ impl KoyoApp {
         self.select_erd_table(tab_id, next, cx);
     }
 
+    pub(crate) fn clear_focused_erd_table(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.pane_active_id(self.workspace.focus) else {
+            return false;
+        };
+        let Some(index) = self.tab_index(tab_id) else {
+            return false;
+        };
+        let has_selection = matches!(
+            &self.workspace.tabs[index].body,
+            TabBody::Erd(erd) if erd.selected.is_some()
+        );
+        if !has_selection {
+            return false;
+        }
+        self.select_erd_table(tab_id, None, cx);
+        true
+    }
+
     pub(crate) fn focus_first_erd_search_match(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(index) = self.tab_index(tab_id) else {
             return;

@@ -281,7 +281,9 @@ pub(super) fn render(
             } else {
                 format!("{schema}.{table}")
             };
-            format!("Focused on {name} · Click another table to refocus · Click canvas to show all")
+            format!(
+                "Focused on {name} · Click another table to refocus · Esc or click canvas to show all"
+            )
         }
         None => "Search or click a table to focus · Drag to pan · Ctrl+scroll to zoom".to_string(),
     };
