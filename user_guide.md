@@ -476,7 +476,7 @@ The settings form has these fields:
 
 Provider names are case-insensitive. Cloud providers use their fixed endpoints by default; only `ollama` exposes a configurable `base_url` for new configurations.
 
-Each request carries schema context only: engine, database, tables, columns, and keys. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read data. Generated SQL must still be run through the normal editor and confirmation flow.
+Schema metadata is not attached by default. The assistant gets it on demand through read-only tools: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`, scoped to the active connection. Only the tool results requested for the current question are sent back to the provider. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read row data. Generated SQL must still be run through the normal editor and confirmation flow.
 
 ---
 
@@ -517,7 +517,7 @@ All bindings can be changed in Settings → Shortcuts.
 - Profiles and workspace state are encrypted at rest with XChaCha20-Poly1305.
 - TLS uses rustls with certificate verification.
 - If the credential store is unavailable, Koyo disables persistence instead of writing plaintext.
-- The AI provider receives schema metadata only.
+- The AI provider receives only the schema metadata returned by tools called for the current question.
 - The AI provider URL must use HTTPS except for loopback addresses.
 
 ---

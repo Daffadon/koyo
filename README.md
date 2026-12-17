@@ -48,7 +48,7 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 ### Ask for help without handing over your data
 
 - Optional assistant panel for OpenAI, Anthropic, Gemini, OpenCode, OpenCode Go, and Ollama.
-- Each request carries schema context only: engine, database, tables, columns, and keys. No rows, credentials, hosts, or file paths.
+- Schema metadata is read on demand through tools scoped to the active connection; no rows, credentials, hosts, or file paths are sent.
 - The assistant is advisory. It cannot run SQL or read data; generated SQL runs through the normal confirmation flow.
 
 ## Engines

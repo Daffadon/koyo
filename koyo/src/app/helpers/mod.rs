@@ -14,12 +14,13 @@ pub(crate) use ui::*;
 
 #[cfg(test)]
 mod tests {
-    use koyo_core::models::{ColumnInfo, FilterKind, FilterOperator, QueryResultSet};
+    use koyo_core::models::{ColumnInfo, FilterKind, FilterOperator, QueryOutput, QueryResultSet};
 
     use super::{
-        default_export_path, filter_suggestions, format_sql, insert_filter_suggestion,
-        object_definition_sql, parse_filter_input, resolve_export_pages, results_as_csv,
-        results_as_json, table_csv_file_name, table_ddl, table_page_as_csv, table_preview_sql,
+        default_export_path, filter_suggestions, format_byte_count, format_sql,
+        insert_filter_suggestion, object_definition_sql, parse_filter_input, resolve_export_pages,
+        result_memory_bytes, results_as_csv, results_as_json, table_csv_file_name, table_ddl,
+        table_page_as_csv, table_preview_sql,
     };
     use crate::app::ExportScope;
     use koyo_core::models::{Engine, ForeignKeyInfo, SchemaObjectKind};
@@ -36,6 +37,23 @@ mod tests {
             generated: false,
             identity: false,
         }
+    }
+
+    #[test]
+    fn result_memory_counts_result_data_and_formats_units() {
+        let output = QueryOutput {
+            result_sets: vec![QueryResultSet {
+                columns: vec!["name".into()],
+                rows: vec![vec![Some("Ada".into())], vec![None]],
+            }],
+            affected_rows: Vec::new(),
+            truncated: false,
+        };
+        let bytes = result_memory_bytes(&output);
+        assert!(bytes >= "name".len() as u64 + "Ada".len() as u64);
+        assert_eq!(format_byte_count(0), "0 B");
+        assert_eq!(format_byte_count(1024), "1.0 KB");
+        assert_eq!(format_byte_count(1024 * 1024), "1.0 MB");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::widgets::{button_tooltip, empty_state};
-use crate::app::{KoyoApp, Palette, ResultView, TabBody};
+use crate::app::{KoyoApp, Palette, ResultView, TabBody, format_byte_count};
 
 mod grid;
 mod json;
@@ -80,6 +80,7 @@ pub(super) fn render(
     let cancel_supported = !matches!(engine, Some(Engine::Oracle) | Some(Engine::D1));
     let error = query.error.clone();
     let duration = query.duration_ms;
+    let memory = query.memory_bytes;
     let transaction_open = tab
         .connection
         .as_ref()
@@ -330,7 +331,12 @@ pub(super) fn render(
                         }),
                 )
                 .when_some(duration, |this, duration| {
-                    this.child(format!("{duration} ms"))
+                    this.child(match memory {
+                        Some(memory) => {
+                            format!("{duration} ms · {}", format_byte_count(memory))
+                        }
+                        None => format!("{duration} ms"),
+                    })
                 })
                 .when(
                     output.is_some_and(|output| !output.result_sets.is_empty()),

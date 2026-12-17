@@ -350,6 +350,7 @@ impl KoyoApp {
                                 query.output = None;
                                 query.error.clear();
                                 query.duration_ms = None;
+                                query.memory_bytes = None;
                                 query.active_result = 0;
                                 query.running = false;
                                 query.cancelling = false;

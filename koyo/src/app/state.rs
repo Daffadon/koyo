@@ -163,6 +163,7 @@ pub(crate) struct QueryTab {
     pub(crate) cancelling: bool,
     pub(crate) operation_id: Option<Uuid>,
     pub(crate) duration_ms: Option<u128>,
+    pub(crate) memory_bytes: Option<u64>,
     pub(crate) results_collapsed: bool,
     pub(crate) pending_run: bool,
     pub(crate) definition_kind: Option<koyo_core::models::SchemaObjectKind>,
