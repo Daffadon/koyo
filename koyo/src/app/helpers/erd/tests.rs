@@ -172,6 +172,50 @@ fn layout_splits_tall_levels_into_multiple_columns() {
 }
 
 #[test]
+fn table_diagram_layout_compacts_tall_related_tables() {
+    let mut tables = vec![("main".into(), "hub".into())];
+    let mut foreign_keys = Vec::new();
+    let mut columns = vec![column("hub", "id", "integer", true)];
+    for index in 0..3 {
+        let table = format!("parent_{index}");
+        tables.push(("main".into(), table.clone()));
+        foreign_keys.push(fk("hub", &format!("parent_{index}_id"), &table, "id"));
+        columns.push(column(
+            "hub",
+            &format!("parent_{index}_id"),
+            "integer",
+            false,
+        ));
+        columns.push(column(&table, "id", "integer", true));
+        for column_index in 0..11 {
+            columns.push(column(
+                &table,
+                &format!("col_{column_index}"),
+                "text",
+                false,
+            ));
+        }
+    }
+    let graph = ErdGraph {
+        tables,
+        foreign_keys,
+    };
+
+    let full = build_erd_layout(&graph, &columns);
+    let compact = build_table_diagram_layout(&graph, &columns);
+    assert!(compact.height < full.height / 2.0);
+    let mut parent_columns = compact
+        .nodes
+        .iter()
+        .filter(|node| node.table.starts_with("parent_"))
+        .map(|node| node.x)
+        .collect::<Vec<_>>();
+    parent_columns.sort_by(f32::total_cmp);
+    parent_columns.dedup();
+    assert!(parent_columns.len() > 1);
+}
+
+#[test]
 fn focus_graph_keeps_only_direct_relationships() {
     let graph = ErdGraph {
         tables: vec![
@@ -222,6 +266,15 @@ fn layout_packs_disconnected_tables_into_rows() {
     assert_eq!(first.x, ERD_MARGIN + ERD_SCHEMA_PADDING);
     assert!(last.y > first.y);
     assert!(layout.width > ERD_MARGIN * 2.0);
+}
+
+#[test]
+fn viewport_point_rejects_positions_outside_the_canvas() {
+    let viewport = (10.0, 20.0, 100.0, 50.0);
+    assert_eq!(viewport_point(viewport, 35.0, 40.0), Some((25.0, 20.0)));
+    assert_eq!(viewport_point(viewport, 110.0, 70.0), Some((100.0, 50.0)));
+    assert_eq!(viewport_point(viewport, 9.0, 40.0), None);
+    assert_eq!(viewport_point(viewport, 35.0, 71.0), None);
 }
 
 #[test]

@@ -266,6 +266,7 @@ impl KoyoApp {
                     match result {
                         Ok((foreign_keys, indexes)) => {
                             table.foreign_keys = foreign_keys;
+                            table.foreign_keys_revision = table.foreign_keys_revision.wrapping_add(1);
                             table.indexes = indexes;
                             fit_table_diagram_state(table, &catalog.columns);
                             None

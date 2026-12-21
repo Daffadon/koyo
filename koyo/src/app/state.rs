@@ -16,6 +16,9 @@ use koyo_core::{ProfileStore, SessionManager};
 
 use super::ai::{AiModel, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
+use super::helpers::{
+    ErdLayout, build_erd_layout, build_table_diagram_layout, focus_erd_graph, table_erd_graph,
+};
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
     NotificationPreferences, QueryHistoryEntry, SettingsSection, StateSaveQueue,
@@ -87,10 +90,19 @@ pub(crate) struct ErdGraph {
     pub(crate) foreign_keys: Vec<ForeignKeyInfo>,
 }
 
+pub(crate) struct ErdLayoutCache {
+    catalog: usize,
+    graph_revision: u64,
+    selected: Option<(String, String)>,
+    layout: Rc<ErdLayout>,
+}
+
 /// Connection-wide, read-only entity relationship canvas. It belongs to one
 /// profile/session, not to a single table tab.
 pub(crate) struct ErdTab {
     pub(crate) graph: Option<ErdGraph>,
+    pub(crate) graph_revision: u64,
+    pub(crate) layout_cache: RefCell<Option<ErdLayoutCache>>,
     pub(crate) loading: bool,
     pub(crate) stale: bool,
     pub(crate) error: String,
@@ -107,6 +119,8 @@ impl ErdTab {
     pub(crate) fn new(search_input: Entity<InputState>) -> Self {
         Self {
             graph: None,
+            graph_revision: 0,
+            layout_cache: RefCell::new(None),
             loading: false,
             stale: false,
             error: String::new(),
@@ -122,11 +136,42 @@ impl ErdTab {
 
     pub(crate) fn clear_graph(&mut self) {
         self.graph = None;
+        self.graph_revision = self.graph_revision.wrapping_add(1);
+        self.layout_cache.borrow_mut().take();
         self.loading = false;
         self.stale = false;
         self.error.clear();
         self.selected = None;
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(crate) fn cached_layout(
+        &self,
+        graph: &ErdGraph,
+        catalog: &Arc<CatalogSnapshot>,
+    ) -> Rc<ErdLayout> {
+        let catalog_key = Arc::as_ptr(catalog) as usize;
+        if let Some(cache) = self.layout_cache.borrow().as_ref()
+            && cache.catalog == catalog_key
+            && cache.graph_revision == self.graph_revision
+            && cache.selected == self.selected
+        {
+            return Rc::clone(&cache.layout);
+        }
+        let layout = Rc::new(match self.selected.as_ref() {
+            Some(focus) => {
+                let focused = focus_erd_graph(graph, focus);
+                build_erd_layout(&focused, &catalog.columns)
+            }
+            None => build_erd_layout(graph, &catalog.columns),
+        });
+        *self.layout_cache.borrow_mut() = Some(ErdLayoutCache {
+            catalog: catalog_key,
+            graph_revision: self.graph_revision,
+            selected: self.selected.clone(),
+            layout: Rc::clone(&layout),
+        });
+        layout
     }
 }
 
@@ -192,6 +237,12 @@ pub(crate) fn key_is_truncated(page: &TablePage, row: &GridRow) -> bool {
     })
 }
 
+pub(crate) struct TableDiagramLayoutCache {
+    catalog: usize,
+    foreign_keys_revision: u64,
+    layout: Rc<ErdLayout>,
+}
+
 pub(crate) struct TableTab {
     pub(crate) schema: String,
     pub(crate) table: String,
@@ -200,6 +251,8 @@ pub(crate) struct TableTab {
     pub(crate) page_limit: u32,
     pub(crate) mode: TableMode,
     pub(crate) foreign_keys: Vec<ForeignKeyInfo>,
+    pub(crate) foreign_keys_revision: u64,
+    pub(crate) diagram_layout_cache: RefCell<Option<TableDiagramLayoutCache>>,
     pub(crate) foreign_keys_loading: bool,
     pub(crate) indexes: Vec<TableIndexInfo>,
     pub(crate) diagram_metadata_loaded: bool,
@@ -228,6 +281,26 @@ pub(crate) struct TableTab {
     pub(crate) exporting: bool,
     pub(crate) export_generation: u64,
     pub(crate) export_abort: Option<tokio::task::AbortHandle>,
+}
+
+impl TableTab {
+    pub(crate) fn cached_diagram_layout(&self, catalog: &Arc<CatalogSnapshot>) -> Rc<ErdLayout> {
+        let catalog_key = Arc::as_ptr(catalog) as usize;
+        if let Some(cache) = self.diagram_layout_cache.borrow().as_ref()
+            && cache.catalog == catalog_key
+            && cache.foreign_keys_revision == self.foreign_keys_revision
+        {
+            return Rc::clone(&cache.layout);
+        }
+        let graph = table_erd_graph(&self.schema, &self.table, &self.foreign_keys);
+        let layout = Rc::new(build_table_diagram_layout(&graph, &catalog.columns));
+        *self.diagram_layout_cache.borrow_mut() = Some(TableDiagramLayoutCache {
+            catalog: catalog_key,
+            foreign_keys_revision: self.foreign_keys_revision,
+            layout: Rc::clone(&layout),
+        });
+        layout
+    }
 }
 
 /// A connected session kept alive after its last tab closes. Tabs can park

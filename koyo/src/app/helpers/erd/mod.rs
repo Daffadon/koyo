@@ -14,6 +14,7 @@ pub(crate) const ERD_MARGIN: f32 = 36.0;
 pub(crate) const ERD_PACK_WIDTH: f32 = 1800.0;
 pub(crate) const ERD_MAX_VISIBLE_COLUMNS: usize = 12;
 pub(crate) const ERD_MAX_COLUMN_HEIGHT: f32 = 1360.0;
+pub(crate) const TABLE_DIAGRAM_MAX_COLUMN_HEIGHT: f32 = 420.0;
 pub(crate) const ERD_SCHEMA_TITLE_HEIGHT: f32 = 32.0;
 pub(crate) const ERD_SCHEMA_PADDING: f32 = 18.0;
 pub(crate) const ERD_SCHEMA_GAP: f32 = 48.0;
@@ -164,6 +165,16 @@ pub(crate) fn erd_search_matches(
         .collect::<Vec<_>>();
     matches.sort_by_cached_key(|(schema, table)| (table.to_lowercase(), schema.to_lowercase()));
     matches
+}
+
+/// Return the pointer position relative to a recorded canvas viewport when it
+/// is inside that viewport.
+pub(crate) fn viewport_point(viewport: (f32, f32, f32, f32), x: f32, y: f32) -> Option<(f32, f32)> {
+    let (origin_x, origin_y, width, height) = viewport;
+    let local_x = x - origin_x;
+    let local_y = y - origin_y;
+    (local_x >= 0.0 && local_y >= 0.0 && local_x <= width && local_y <= height)
+        .then_some((local_x, local_y))
 }
 
 pub(crate) fn fit_erd_transform(

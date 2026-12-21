@@ -6,7 +6,7 @@ use super::{
     ERD_CARD_WIDTH, ERD_COLUMN_GAP, ERD_COMPONENT_GAP, ERD_HEADER_HEIGHT, ERD_MARGIN,
     ERD_MAX_COLUMN_HEIGHT, ERD_MAX_VISIBLE_COLUMNS, ERD_PACK_WIDTH, ERD_ROW_GAP, ERD_ROW_HEIGHT,
     ERD_SCHEMA_GAP, ERD_SCHEMA_PACK_WIDTH, ERD_SCHEMA_PADDING, ERD_SCHEMA_TITLE_HEIGHT, ErdColumn,
-    ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup,
+    ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup, TABLE_DIAGRAM_MAX_COLUMN_HEIGHT,
 };
 use crate::app::ErdGraph;
 
@@ -147,7 +147,11 @@ fn order_level(
     assign_ranks(level, rank);
 }
 
-fn split_into_columns(nodes: &[ErdNode], level: &[usize]) -> Vec<Vec<usize>> {
+fn split_into_columns(
+    nodes: &[ErdNode],
+    level: &[usize],
+    max_column_height: f32,
+) -> Vec<Vec<usize>> {
     let mut columns = Vec::new();
     let mut current = Vec::new();
     let mut height = 0.0f32;
@@ -158,7 +162,7 @@ fn split_into_columns(nodes: &[ErdNode], level: &[usize]) -> Vec<Vec<usize>> {
         } else {
             height + ERD_ROW_GAP + node_height
         };
-        if !current.is_empty() && candidate > ERD_MAX_COLUMN_HEIGHT {
+        if !current.is_empty() && candidate > max_column_height {
             columns.push(std::mem::take(&mut current));
             height = node_height;
         } else {
@@ -177,6 +181,7 @@ fn lay_out_component(
     parents: &[Vec<usize>],
     children: &[Vec<usize>],
     members: &[usize],
+    max_column_height: f32,
 ) -> Component {
     let mut state = vec![0u8; nodes.len()];
     let mut level_of = vec![0usize; nodes.len()];
@@ -225,7 +230,7 @@ fn lay_out_component(
 
     let columns = levels
         .iter()
-        .flat_map(|level| split_into_columns(nodes, level))
+        .flat_map(|level| split_into_columns(nodes, level, max_column_height))
         .collect::<Vec<_>>();
     let column_heights = columns
         .iter()
@@ -254,6 +259,23 @@ fn lay_out_component(
 }
 
 pub(crate) fn build_erd_layout(graph: &ErdGraph, columns: &[ColumnCatalogEntry]) -> ErdLayout {
+    build_erd_layout_with_column_height(graph, columns, ERD_MAX_COLUMN_HEIGHT)
+}
+
+/// Table relationship diagrams live in a short canvas, so keep columns compact
+/// enough that fitting the graph does not collapse it to an unreadable zoom.
+pub(crate) fn build_table_diagram_layout(
+    graph: &ErdGraph,
+    columns: &[ColumnCatalogEntry],
+) -> ErdLayout {
+    build_erd_layout_with_column_height(graph, columns, TABLE_DIAGRAM_MAX_COLUMN_HEIGHT)
+}
+
+fn build_erd_layout_with_column_height(
+    graph: &ErdGraph,
+    columns: &[ColumnCatalogEntry],
+    max_column_height: f32,
+) -> ErdLayout {
     let mut seen_tables = BTreeSet::new();
     let mut nodes = Vec::new();
     for (schema, table) in &graph.tables {
@@ -361,7 +383,13 @@ pub(crate) fn build_erd_layout(graph: &ErdGraph, columns: &[ColumnCatalogEntry])
                 }
             }
             component_members.sort_unstable();
-            let component = lay_out_component(&nodes, &parents, &children, &component_members);
+            let component = lay_out_component(
+                &nodes,
+                &parents,
+                &children,
+                &component_members,
+                max_column_height,
+            );
             if cursor_x > 0.0 && cursor_x + component.width > ERD_SCHEMA_PACK_WIDTH {
                 cursor_x = 0.0;
                 cursor_y += row_height + ERD_COMPONENT_GAP;

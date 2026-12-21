@@ -232,6 +232,7 @@ impl KoyoApp {
                 if let TabBody::Table(table) = &mut tab.body {
                     table.page_limit = page_limit;
                     table.mode = mode;
+                    table.foreign_keys_revision = table.foreign_keys_revision.wrapping_add(1);
                     table.foreign_keys = foreign_keys;
                     table.foreign_keys_loading = false;
                     table.indexes = indexes;

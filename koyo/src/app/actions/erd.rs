@@ -258,6 +258,7 @@ impl KoyoApp {
                                 erd.selected = None;
                             }
                             erd.graph = Some(graph.clone());
+                            erd.graph_revision = erd.graph_revision.wrapping_add(1);
                             erd.stale = false;
                             erd.error.clear();
                             if first_load && let Some((_, _, width, height)) = erd.viewport.get() {

@@ -12,7 +12,7 @@ pub(super) fn fit_table_diagram_state(table: &mut TableTab, columns: &[ColumnCat
         return;
     };
     let graph = table_erd_graph(&table.schema, &table.table, &table.foreign_keys);
-    let layout = build_erd_layout(&graph, columns);
+    let layout = build_table_diagram_layout(&graph, columns);
     if let Some((zoom, pan_x, pan_y)) = fit_erd_transform(&layout, width, height) {
         table.diagram_zoom = zoom;
         table.diagram_pan = (pan_x, pan_y);

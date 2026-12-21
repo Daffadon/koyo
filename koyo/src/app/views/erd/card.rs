@@ -119,8 +119,8 @@ pub(crate) fn render_node_card(
         .border_color(border_color)
         .bg(palette.panel)
         .overflow_hidden()
-        // Keep card mouse events from reaching the pan/zoom canvas behind.
-        .occlude()
+        // Keep card presses from starting canvas panning without blocking moves/scroll.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             h_flex()
                 .id(SharedString::from(format!(

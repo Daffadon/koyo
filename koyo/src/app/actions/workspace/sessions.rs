@@ -506,6 +506,7 @@ impl KoyoApp {
                 table.cancelling = false;
                 table.operation_id = None;
                 table.foreign_keys.clear();
+                table.foreign_keys_revision = table.foreign_keys_revision.wrapping_add(1);
                 table.foreign_keys_loading = false;
                 table.indexes.clear();
                 table.diagram_metadata_loaded = false;

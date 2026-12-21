@@ -112,6 +112,8 @@ impl KoyoApp {
                                     table.selected_keys.clear();
                                     table.total_rows_cache = None;
                                     table.foreign_keys.clear();
+                                    table.foreign_keys_revision =
+                                        table.foreign_keys_revision.wrapping_add(1);
                                     table.indexes.clear();
                                     table.diagram_metadata_loaded = false;
                                     table.loading = false;

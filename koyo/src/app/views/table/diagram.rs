@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
@@ -9,7 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{CursorStyle, InteractiveElement, StatefulInteractiveElement};
-use koyo_core::models::{ColumnCatalogEntry, ColumnInfo, Engine, ForeignKeyInfo, TablePage};
+use koyo_core::models::{ColumnInfo, Engine, ForeignKeyInfo, TablePage};
 
 use super::super::erd::{
     NodeEmphasis, paint_edges, paint_grid, paint_groups, render_node_card, render_schema_label,
@@ -725,18 +726,18 @@ fn record_diagram_viewport(
 fn relationship_canvas(
     tab_id: u64,
     table: &TableTab,
-    columns: &[ColumnCatalogEntry],
+    catalog: &Arc<CatalogSnapshot>,
     palette: &Palette,
     mono: &SharedString,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
-    let graph = table_erd_graph(&table.schema, &table.table, &table.foreign_keys);
-    let layout = build_erd_layout(&graph, columns);
+    let layout = table.cached_diagram_layout(catalog);
     let zoom = table.diagram_zoom.clamp(0.25, 2.5);
     let pan = table.diagram_pan;
     let edges = layout.edges.clone();
     let groups = layout.groups.clone();
     let viewport = table.diagram_viewport.clone();
+    let pinch_viewport = table.diagram_viewport.clone();
     let focus_index = layout
         .nodes
         .iter()
@@ -797,17 +798,6 @@ fn relationship_canvas(
         } else {
             CursorStyle::OpenHand
         })
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            if event.dragging() {
-                this.drag_table_diagram_pan(tab_id, event.position, cx);
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.end_table_diagram_pan(tab_id, cx);
-            }),
-        )
         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
             let delta = event.delta.pixel_delta(px(20.0));
             if event.modifiers.control || event.modifiers.platform {
@@ -832,22 +822,17 @@ fn relationship_canvas(
             }
             cx.stop_propagation();
         }))
-        .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
-            let anchor = this.tab_index(tab_id).and_then(|index| {
-                let TabBody::Table(table) = &this.workspace.tabs[index].body else {
-                    return None;
-                };
-                table
-                    .diagram_viewport
-                    .get()
-                    .map(|(origin_x, origin_y, _, _)| {
-                        (
-                            f32::from(event.position.x) - origin_x,
-                            f32::from(event.position.y) - origin_y,
-                        )
-                    })
-            });
-            this.zoom_table_diagram(tab_id, (1.0 + event.delta).max(0.25), anchor, cx);
+        .capture_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
+            let Some(anchor) = pinch_viewport.get().and_then(|viewport| {
+                viewport_point(
+                    viewport,
+                    f32::from(event.position.x),
+                    f32::from(event.position.y),
+                )
+            }) else {
+                return;
+            };
+            this.zoom_table_diagram(tab_id, (1.0 + event.delta).max(0.25), Some(anchor), cx);
             cx.stop_propagation();
         }))
         .child(canvas_layer);
@@ -944,7 +929,7 @@ pub(super) fn render_diagram(
     tab_id: u64,
     table: &TableTab,
     page: Option<&TablePage>,
-    columns: &[ColumnCatalogEntry],
+    catalog: &Arc<CatalogSnapshot>,
     engine: Engine,
     palette: &Palette,
     mono: &SharedString,
@@ -957,8 +942,25 @@ pub(super) fn render_diagram(
         .overflow_y_scroll()
         .p_5()
         .gap_4()
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            if event.dragging() {
+                this.drag_table_diagram_pan(tab_id, event.position, cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.end_table_diagram_pan(tab_id, cx);
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.end_table_diagram_pan(tab_id, cx);
+            }),
+        )
         .child(relationship_canvas(
-            tab_id, table, columns, palette, mono, cx,
+            tab_id, table, catalog, palette, mono, cx,
         ))
         .child(
             h_flex()

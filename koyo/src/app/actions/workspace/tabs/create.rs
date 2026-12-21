@@ -111,6 +111,8 @@ impl KoyoApp {
                 page_limit: self.settings.page_limit,
                 mode: TableMode::Data,
                 foreign_keys: Vec::new(),
+                foreign_keys_revision: 0,
+                diagram_layout_cache: std::cell::RefCell::new(None),
                 foreign_keys_loading: false,
                 indexes: Vec::new(),
                 diagram_metadata_loaded: false,

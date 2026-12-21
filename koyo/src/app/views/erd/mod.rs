@@ -58,6 +58,7 @@ pub(super) fn render(
     let tab_id = tab.id;
     let palette = *palette;
     let viewport = erd.viewport.clone();
+    let pinch_viewport = erd.viewport.clone();
     let header = render_header(tab_id, tab, erd, &palette, cx);
 
     if tab.connection.is_none() {
@@ -108,11 +109,7 @@ pub(super) fn render(
     };
 
     let selected = erd.selected.clone();
-    let focused_graph = selected.as_ref().map(|focus| focus_erd_graph(graph, focus));
-    let layout = build_erd_layout(
-        focused_graph.as_ref().unwrap_or(graph),
-        &tab.catalog.columns,
-    );
+    let layout = erd.cached_layout(graph, &tab.catalog);
     let mono = cx.theme().mono_font_family.clone();
     let zoom = erd.zoom.clamp(0.25, 2.5);
     let pan = erd.pan;
@@ -165,17 +162,6 @@ pub(super) fn render(
         } else {
             CursorStyle::OpenHand
         })
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            if event.dragging() {
-                this.drag_erd_pan(tab_id, event.position, cx);
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.end_erd_pan(tab_id, cx);
-            }),
-        )
         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
             let delta = event.delta.pixel_delta(px(20.0));
             if event.modifiers.control || event.modifiers.platform {
@@ -197,19 +183,17 @@ pub(super) fn render(
             }
             cx.stop_propagation();
         }))
-        .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
-            let anchor = this.tab_index(tab_id).and_then(|index| {
-                let TabBody::Erd(erd) = &this.workspace.tabs[index].body else {
-                    return None;
-                };
-                erd.viewport.get().map(|(origin_x, origin_y, _, _)| {
-                    (
-                        f32::from(event.position.x) - origin_x,
-                        f32::from(event.position.y) - origin_y,
-                    )
-                })
-            });
-            this.zoom_erd(tab_id, (1.0 + event.delta).max(0.25), anchor, cx);
+        .capture_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
+            let Some(anchor) = pinch_viewport.get().and_then(|viewport| {
+                viewport_point(
+                    viewport,
+                    f32::from(event.position.x),
+                    f32::from(event.position.y),
+                )
+            }) else {
+                return;
+            };
+            this.zoom_erd(tab_id, (1.0 + event.delta).max(0.25), Some(anchor), cx);
             cx.stop_propagation();
         }))
         .child(canvas_layer);
@@ -299,6 +283,23 @@ pub(super) fn render(
         .min_w(px(0.0))
         .h_full()
         .overflow_hidden()
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            if event.dragging() {
+                this.drag_erd_pan(tab_id, event.position, cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.end_erd_pan(tab_id, cx);
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.end_erd_pan(tab_id, cx);
+            }),
+        )
         .child(header)
         .child(container)
         .into_any_element()
