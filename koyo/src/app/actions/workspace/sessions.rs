@@ -343,6 +343,7 @@ impl KoyoApp {
                     query.cancelling = false;
                     query.operation_id = None;
                     query.pending_run = false;
+                    query.clear_diagnosis();
                 }
                 TabBody::Erd(erd) => {
                     erd.clear_graph();
@@ -485,6 +486,8 @@ impl KoyoApp {
                 );
                 query.error.clear();
                 query.output = None;
+                query.last_sql = None;
+                query.clear_diagnosis();
                 query.cached_json_result.borrow_mut().take();
                 query.duration_ms = None;
                 query.memory_bytes = None;

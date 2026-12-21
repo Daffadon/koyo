@@ -301,6 +301,7 @@ impl KoyoApp {
             return;
         }
         let history_sql = sql.clone();
+        let executed_sql = sql.clone();
         let transaction_sql = sql.clone();
         let transaction_before = self.session_transaction_open(connection.session_id);
         let transaction_after = transaction_state_after(
@@ -317,6 +318,7 @@ impl KoyoApp {
         query.cancelling = false;
         query.operation_id = Some(operation_id);
         query.error.clear();
+        query.clear_diagnosis();
         // Keep the previous result visible while the next statement runs.
         // Replacing it with an empty state made every Run collapse the grid.
         query.duration_ms = None;
@@ -441,6 +443,7 @@ impl KoyoApp {
                         query.cached_json_result.borrow_mut().take();
                         query.memory_bytes = Some(result_memory_bytes(&output));
                         query.output = Some(output);
+                        query.last_sql = Some(executed_sql);
                         query.active_result = 0;
                         query.error.clear();
                         if pending_definition.is_some() {

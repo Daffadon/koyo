@@ -92,6 +92,7 @@ fn sql_risk_copy(risk: SqlRisk) -> (&'static str, &'static str) {
     }
 }
 
+mod diagnosis;
 mod editing;
 mod execution;
 mod history;
