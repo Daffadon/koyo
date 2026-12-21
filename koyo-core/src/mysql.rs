@@ -974,7 +974,7 @@ fn quote_identifier(identifier: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Engine, FilterOperator, GridChange, SchemaObjectKind};
+    use crate::models::{Engine, FilterConnector, FilterOperator, GridChange, SchemaObjectKind};
     use std::collections::BTreeMap;
 
     fn test_profile(engine: Engine, port: u16) -> ConnectionProfile {
@@ -1062,6 +1062,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "email".into(),
                 operator: FilterOperator::Equals,
                 value: Some("ada@example.com".into()),
@@ -1087,6 +1088,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "id".into(),
                 operator: FilterOperator::GreaterThanOrEqual,
                 value: Some("1".into()),
@@ -1105,6 +1107,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "created_at".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2000-01-01 00:00:00".into()),

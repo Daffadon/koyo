@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use crate::common::{QUERY_ROW_LIMIT, QueryBudget, quote_identifier};
 use crate::models::{
-    ColumnCatalogEntry, ColumnInfo, FilterKind, FilterOperator, ForeignKeyInfo, GridChange,
-    GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
+    ColumnCatalogEntry, ColumnInfo, FilterConnector, FilterKind, FilterOperator, ForeignKeyInfo,
+    GridChange, GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
     SchemaObjectKind, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 
@@ -444,11 +444,17 @@ pub(crate) async fn load_page(
     let limit = limit.clamp(1, 500);
     let columns = table_columns(session, table).await?;
     let mut params = Vec::new();
-    let where_clause = filters
-        .iter()
-        .map(|filter| filter_clause(filter, &mut params))
-        .collect::<Vec<_>>()
-        .join(" AND ");
+    let mut where_clause = String::new();
+    for (index, filter) in filters.iter().enumerate() {
+        let clause = filter_clause(filter, &mut params);
+        if index > 0 {
+            where_clause.push_str(match filter.connector {
+                FilterConnector::And => " AND ",
+                FilterConnector::Or => " OR ",
+            });
+        }
+        where_clause.push_str(&clause);
+    }
     let where_sql = if where_clause.is_empty() {
         String::new()
     } else {
@@ -664,7 +670,7 @@ impl D1Session {
 #[cfg(test)]
 mod tests {
     use super::{filter_clause, filter_kind, json_text};
-    use crate::models::{FilterKind, FilterOperator, TableFilter};
+    use crate::models::{FilterConnector, FilterKind, FilterOperator, TableFilter};
     use serde_json::{Value, json};
 
     #[test]
@@ -672,6 +678,7 @@ mod tests {
         let mut params = Vec::new();
         let clause = filter_clause(
             &TableFilter {
+                connector: FilterConnector::And,
                 column: "name".into(),
                 operator: FilterOperator::Contains,
                 value: Some("Ada".into()),
@@ -684,6 +691,7 @@ mod tests {
         let mut params = Vec::new();
         let clause = filter_clause(
             &TableFilter {
+                connector: FilterConnector::And,
                 column: "name".into(),
                 operator: FilterOperator::Contains,
                 value: Some("50%".into()),
@@ -695,6 +703,7 @@ mod tests {
 
         let clause = filter_clause(
             &TableFilter {
+                connector: FilterConnector::And,
                 column: "id".into(),
                 operator: FilterOperator::IsNull,
                 value: None,

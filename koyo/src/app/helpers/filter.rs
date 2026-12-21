@@ -1,5 +1,7 @@
 use koyo_core::common::ensure_filter_operator;
-use koyo_core::models::{ColumnInfo, Engine, FilterKind, FilterOperator, TableFilter};
+use koyo_core::models::{
+    ColumnInfo, Engine, FilterConnector, FilterKind, FilterOperator, TableFilter,
+};
 
 pub(crate) fn engine_label(engine: Engine) -> &'static str {
     match engine {
@@ -28,7 +30,8 @@ pub(crate) fn filter_needs_value(operator: FilterOperator) -> bool {
 
 /// Parse a DBeaver-style filter expression. Supported forms:
 /// `column = value`, `column != value`, comparisons, `contains`, and
-/// `is null` / `is not null` / `is true` / `is false`, joined with `AND`.
+/// `is null` / `is not null` / `is true` / `is false`, joined with `AND` or
+/// `OR`.
 #[derive(Clone)]
 pub(crate) struct FilterSuggestion {
     pub(crate) label: String,
@@ -47,7 +50,7 @@ fn filter_token_start(input: &str, cursor: usize) -> usize {
         .unwrap_or(0)
 }
 
-fn filter_and_positions(input: &str) -> Vec<usize> {
+fn filter_connector_positions(input: &str) -> Vec<(usize, usize, FilterConnector)> {
     let bytes = input.as_bytes();
     let mut positions = Vec::new();
     let mut quote = None;
@@ -70,16 +73,29 @@ fn filter_and_positions(input: &str) -> Vec<usize> {
             index += 1;
             continue;
         }
-        let is_and = index + 3 <= bytes.len()
+        let boundary = index > 0 && bytes[index - 1].is_ascii_whitespace();
+        let matched = if boundary
+            && index + 3 <= bytes.len()
             && bytes[index..index + 3].eq_ignore_ascii_case(b"and")
-            && index > 0
-            && bytes[index - 1].is_ascii_whitespace()
             && bytes
                 .get(index + 3)
-                .is_some_and(|byte| byte.is_ascii_whitespace());
-        if is_and {
-            positions.push(index);
-            index += 3;
+                .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            Some((FilterConnector::And, 3))
+        } else if boundary
+            && index + 2 <= bytes.len()
+            && bytes[index..index + 2].eq_ignore_ascii_case(b"or")
+            && bytes
+                .get(index + 2)
+                .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            Some((FilterConnector::Or, 2))
+        } else {
+            None
+        };
+        if let Some((connector, len)) = matched {
+            positions.push((index, len, connector));
+            index += len;
             continue;
         }
         index += 1;
@@ -89,9 +105,9 @@ fn filter_and_positions(input: &str) -> Vec<usize> {
 
 fn current_filter_condition_start(input: &str, cursor: usize) -> usize {
     let cursor = input.floor_char_boundary(cursor.min(input.len()));
-    filter_and_positions(&input[..cursor])
+    filter_connector_positions(&input[..cursor])
         .last()
-        .map(|index| index + 3)
+        .map(|(index, len, _)| index + len)
         .unwrap_or(0)
 }
 
@@ -255,20 +271,24 @@ pub(crate) fn parse_filter_input(
         return Ok(Vec::new());
     }
     let mut filters = Vec::new();
-    for condition in split_filter_conditions(input) {
-        filters.push(parse_filter_condition(columns, condition)?);
+    for (connector, condition) in split_filter_conditions(input) {
+        let mut filter = parse_filter_condition(columns, condition)?;
+        filter.connector = connector;
+        filters.push(filter);
     }
     Ok(filters)
 }
 
-fn split_filter_conditions(input: &str) -> Vec<&str> {
+fn split_filter_conditions(input: &str) -> Vec<(FilterConnector, &str)> {
     let mut parts = Vec::new();
     let mut start = 0;
-    for index in filter_and_positions(input) {
-        parts.push(input[start..index].trim());
-        start = index + 3;
+    let mut connector = FilterConnector::And;
+    for (index, len, next_connector) in filter_connector_positions(input) {
+        parts.push((connector, input[start..index].trim()));
+        start = index + len;
+        connector = next_connector;
     }
-    parts.push(input[start..].trim());
+    parts.push((connector, input[start..].trim()));
     parts
 }
 
@@ -292,6 +312,7 @@ fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<Tab
     if let Some(operator) = unary {
         ensure_filter_operator(column, operator)?;
         return Ok(TableFilter {
+            connector: FilterConnector::And,
             column: column.name.clone(),
             operator,
             value: None,
@@ -311,6 +332,7 @@ fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<Tab
         }
         ensure_filter_operator(column, FilterOperator::Contains)?;
         return Ok(TableFilter {
+            connector: FilterConnector::And,
             column: column.name.clone(),
             operator: FilterOperator::Contains,
             value: Some(value),
@@ -345,6 +367,7 @@ fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<Tab
     }
     ensure_filter_operator(column, operator)?;
     Ok(TableFilter {
+        connector: FilterConnector::And,
         column: column.name.clone(),
         operator,
         value: filter_needs_value(operator).then_some(value),

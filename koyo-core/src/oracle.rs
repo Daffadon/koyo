@@ -1270,7 +1270,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{FilterOperator, GridChange, SchemaObjectKind};
+    use crate::models::{FilterConnector, FilterOperator, GridChange, SchemaObjectKind};
     use std::collections::BTreeMap;
 
     #[tokio::test]
@@ -1357,6 +1357,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "EMAIL".into(),
                 operator: FilterOperator::Equals,
                 value: Some("ada@example.com".into()),
@@ -1382,6 +1383,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "ID".into(),
                 operator: FilterOperator::GreaterThanOrEqual,
                 value: Some("1".into()),
@@ -1400,6 +1402,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "CREATED_AT".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2000-01-01T00:00:00.000000000".into()),

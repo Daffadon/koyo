@@ -1,8 +1,8 @@
 use super::{CancelState, OperationState, QueryGuard, should_pin, should_release_pinned};
 use crate::common::{TableMeta, quote_identifier};
 use crate::models::{
-    ColumnInfo, ConnectionProfile, Engine, FilterKind, FilterOperator, SslMode, TableFilter,
-    TableSort,
+    ColumnInfo, ConnectionProfile, Engine, FilterConnector, FilterKind, FilterOperator, SslMode,
+    TableFilter, TableSort,
 };
 use crate::postgres::{
     build_delete, build_insert, build_table_page_query, build_update, cast_placeholder,
@@ -158,16 +158,19 @@ fn builds_parameterized_filters_and_sorted_order() {
     );
     let filters = vec![
         TableFilter {
+            connector: FilterConnector::And,
             column: "name".into(),
             operator: FilterOperator::Contains,
             value: Some("a_b%".into()),
         },
         TableFilter {
+            connector: FilterConnector::And,
             column: "id".into(),
             operator: FilterOperator::GreaterThan,
             value: Some("2".into()),
         },
         TableFilter {
+            connector: FilterConnector::And,
             column: "active".into(),
             operator: FilterOperator::IsTrue,
             value: None,
@@ -198,6 +201,7 @@ fn casts_use_type_without_typmod() {
     code.filter_type = "character varying".into();
     let meta = table_meta(vec![code], "r");
     let filter = TableFilter {
+        connector: FilterConnector::And,
         column: "code".into(),
         operator: FilterOperator::Equals,
         value: Some("abcdef".into()),
@@ -270,6 +274,7 @@ fn keyless_tables_use_ctid_for_stable_paging() {
 fn rejects_operator_that_does_not_fit_column_type() {
     let meta = table_meta(vec![column("id", "integer", FilterKind::Number, true)], "r");
     let filter = TableFilter {
+        connector: FilterConnector::And,
         column: "id".into(),
         operator: FilterOperator::Contains,
         value: Some("1".into()),
@@ -281,6 +286,7 @@ fn rejects_operator_that_does_not_fit_column_type() {
 fn rejects_missing_values_and_unknown_columns() {
     let meta = table_meta(vec![column("name", "text", FilterKind::Text, false)], "r");
     let missing_value = TableFilter {
+        connector: FilterConnector::And,
         column: "name".into(),
         operator: FilterOperator::Equals,
         value: Some(String::new()),
@@ -290,6 +296,7 @@ fn rejects_missing_values_and_unknown_columns() {
     );
 
     let unknown_column = TableFilter {
+        connector: FilterConnector::And,
         column: "missing".into(),
         operator: FilterOperator::IsNull,
         value: None,
@@ -314,6 +321,7 @@ fn other_columns_only_accept_null_filters() {
         "r",
     );
     let null_filter = TableFilter {
+        connector: FilterConnector::And,
         column: "payload".into(),
         operator: FilterOperator::IsNull,
         value: None,
@@ -321,6 +329,7 @@ fn other_columns_only_accept_null_filters() {
     assert!(build_table_page_query("public", "items", &meta, 0, 101, &[null_filter], None).is_ok());
 
     let equals_filter = TableFilter {
+        connector: FilterConnector::And,
         column: "payload".into(),
         operator: FilterOperator::Equals,
         value: Some("{}".into()),
@@ -430,6 +439,7 @@ async fn applies_staged_grid_changes_and_rejects_stale_rows() {
     );
 
     let filters = vec![TableFilter {
+        connector: FilterConnector::And,
         column: "name".into(),
         operator: FilterOperator::Contains,
         value: Some("see".into()),
@@ -454,6 +464,7 @@ async fn applies_staged_grid_changes_and_rejects_stale_rows() {
     );
 
     let over_length = TableFilter {
+        connector: FilterConnector::And,
         column: "code".into(),
         operator: FilterOperator::Equals,
         value: Some("abcdef".into()),

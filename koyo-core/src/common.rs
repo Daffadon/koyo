@@ -1,4 +1,6 @@
-use crate::models::{ColumnInfo, FilterKind, FilterOperator, TableFilter, TableSort};
+use crate::models::{
+    ColumnInfo, FilterConnector, FilterKind, FilterOperator, TableFilter, TableSort,
+};
 use std::fmt::Write;
 
 pub const QUERY_ROW_LIMIT: usize = 1_000;
@@ -249,7 +251,8 @@ pub struct FilterDialect<Q, B, C, T, W> {
 }
 
 /// Build the shared `WHERE` predicate for table filters. Returns `None` when
-/// there are no filters, otherwise the predicates joined with `AND`.
+/// there are no filters, otherwise the predicates joined by each condition's
+/// `FilterConnector` (`AND` or `OR`).
 pub fn build_filter_predicate<P, Q, B, C, T, W>(
     columns: &[ColumnInfo],
     filters: &[TableFilter],
@@ -270,8 +273,8 @@ where
         boolean,
         wrap,
     } = dialect;
-    let mut predicates = Vec::with_capacity(filters.len());
-    for filter in filters {
+    let mut predicates = String::new();
+    for (index, filter) in filters.iter().enumerate() {
         let column = find_column(columns, &filter.column)?;
         ensure_filter_operator(column, filter.operator)?;
         let identifier = quote(&column.name);
@@ -300,9 +303,15 @@ where
             FilterOperator::IsTrue => boolean(&identifier, true),
             FilterOperator::IsFalse => boolean(&identifier, false),
         };
-        predicates.push(predicate);
+        if index > 0 {
+            predicates.push_str(match filter.connector {
+                FilterConnector::And => " AND ",
+                FilterConnector::Or => " OR ",
+            });
+        }
+        predicates.push_str(&predicate);
     }
-    Ok((!predicates.is_empty()).then(|| predicates.join(" AND ")))
+    Ok((!predicates.is_empty()).then_some(predicates))
 }
 
 pub fn ensure_writable(column: &ColumnInfo) -> Result<(), String> {
@@ -620,6 +629,7 @@ mod tests {
     fn filter_predicate_reports_missing_columns() {
         let mut params = Vec::new();
         let filters = vec![TableFilter {
+            connector: FilterConnector::And,
             column: "missing".into(),
             operator: FilterOperator::IsNull,
             value: None,
@@ -634,6 +644,7 @@ mod tests {
     fn filter_predicate_rejects_unsupported_operators() {
         let mut params = Vec::new();
         let filters = vec![TableFilter {
+            connector: FilterConnector::And,
             column: "name".into(),
             operator: FilterOperator::GreaterThan,
             value: Some("a".into()),
@@ -648,6 +659,7 @@ mod tests {
     fn filter_predicate_is_null_does_not_bind() {
         let mut params = Vec::new();
         let filters = vec![TableFilter {
+            connector: FilterConnector::And,
             column: "name".into(),
             operator: FilterOperator::IsNull,
             value: None,
@@ -663,6 +675,7 @@ mod tests {
     fn filter_predicate_binds_once_for_contains() {
         let mut params = Vec::new();
         let filters = vec![TableFilter {
+            connector: FilterConnector::And,
             column: "name".into(),
             operator: FilterOperator::Contains,
             value: Some("a_b%".into()),
@@ -682,11 +695,13 @@ mod tests {
         ];
         let filters = vec![
             TableFilter {
+                connector: FilterConnector::And,
                 column: "id".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2".into()),
             },
             TableFilter {
+                connector: FilterConnector::And,
                 column: "active".into(),
                 operator: FilterOperator::IsTrue,
                 value: None,
@@ -697,6 +712,34 @@ mod tests {
             .expect("predicate")
             .expect("some predicate");
         assert_eq!(predicate, "\"id\" > $1 AND \"active\" IS TRUE");
+        assert_eq!(params, vec![Some("2".to_string())]);
+    }
+
+    #[test]
+    fn filter_predicates_join_with_or_connectors() {
+        let columns = vec![
+            typed_column("id", FilterKind::Number),
+            typed_column("active", FilterKind::Boolean),
+        ];
+        let filters = vec![
+            TableFilter {
+                connector: FilterConnector::And,
+                column: "id".into(),
+                operator: FilterOperator::GreaterThan,
+                value: Some("2".into()),
+            },
+            TableFilter {
+                connector: FilterConnector::Or,
+                column: "active".into(),
+                operator: FilterOperator::IsTrue,
+                value: None,
+            },
+        ];
+        let mut params = Vec::new();
+        let predicate = build_test_predicate(&columns, &filters, &mut params)
+            .expect("predicate")
+            .expect("some predicate");
+        assert_eq!(predicate, "\"id\" > $1 OR \"active\" IS TRUE");
         assert_eq!(params, vec![Some("2".to_string())]);
     }
 }

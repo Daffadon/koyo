@@ -16,7 +16,9 @@ pub(crate) use ui::*;
 
 #[cfg(test)]
 mod tests {
-    use koyo_core::models::{ColumnInfo, FilterKind, FilterOperator, QueryOutput, QueryResultSet};
+    use koyo_core::models::{
+        ColumnInfo, FilterConnector, FilterKind, FilterOperator, QueryOutput, QueryResultSet,
+    };
 
     use super::{
         default_export_path, filter_suggestions, format_byte_count, format_sql,
@@ -331,6 +333,13 @@ mod tests {
         let and_names = filter_suggestions(&columns, "age > 1 AND na", 14);
         assert_eq!(and_names[0].label, "name");
 
+        let or_names = filter_suggestions(&columns, "age > 1 OR na", 13);
+        assert_eq!(or_names[0].label, "name");
+
+        let (value, cursor) = insert_filter_suggestion("age > 1 OR na", 13, "name ");
+        assert_eq!(value, "age > 1 OR name ");
+        assert_eq!(cursor, value.len());
+
         let booleans = filter_suggestions(&columns, "active ", 7);
         assert_eq!(booleans[0].label, "is true");
 
@@ -362,6 +371,28 @@ mod tests {
         assert_eq!(filters[0].value.as_deref(), Some("A AND B"));
         assert_eq!(filters[1].operator, FilterOperator::GreaterThanOrEqual);
         assert_eq!(filters[1].value.as_deref(), Some("30"));
+        assert_eq!(filters[0].connector, FilterConnector::And);
+        assert_eq!(filters[1].connector, FilterConnector::And);
+    }
+
+    #[test]
+    fn filter_input_supports_or_and_mixed_connectors() {
+        let columns = vec![
+            filter_column("content", FilterKind::Text),
+            filter_column("age", FilterKind::Number),
+        ];
+        let filters = parse_filter_input(
+            &columns,
+            "content contains 'nodelinx' OR content contains 'con' AND age >= 30",
+        )
+        .expect("OR filter expression");
+        assert_eq!(filters.len(), 3);
+        assert_eq!(filters[0].column, "content");
+        assert_eq!(filters[0].connector, FilterConnector::And);
+        assert_eq!(filters[1].column, "content");
+        assert_eq!(filters[1].connector, FilterConnector::Or);
+        assert_eq!(filters[2].column, "age");
+        assert_eq!(filters[2].connector, FilterConnector::And);
     }
 
     #[test]

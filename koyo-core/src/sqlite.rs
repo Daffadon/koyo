@@ -1059,7 +1059,9 @@ fn cell_text(row: &rusqlite::Row<'_>, index: usize) -> Result<Option<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{FilterOperator, GridChange, SchemaObjectKind, TableFilter, TableSort};
+    use crate::models::{
+        FilterConnector, FilterOperator, GridChange, SchemaObjectKind, TableFilter, TableSort,
+    };
     use std::collections::BTreeMap;
 
     fn memory_session() -> SqliteSession {
@@ -1369,6 +1371,7 @@ mod tests {
             0,
             100,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "name".into(),
                 operator: FilterOperator::Contains,
                 value: Some("li".into()),
@@ -1601,7 +1604,7 @@ mod tests {
 #[cfg(test)]
 mod truncation_predicate_tests {
     use super::*;
-    use crate::models::{FilterKind, FilterOperator};
+    use crate::models::{FilterConnector, FilterKind, FilterOperator};
 
     fn column(name: &str, primary_key: bool) -> ColumnInfo {
         ColumnInfo {
@@ -1681,6 +1684,7 @@ mod truncation_predicate_tests {
             0,
             10,
             &[TableFilter {
+                connector: FilterConnector::And,
                 column: "note".into(),
                 operator: FilterOperator::NotEquals,
                 value: Some("one".into()),

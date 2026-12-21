@@ -155,11 +155,20 @@ pub enum FilterKind {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilterConnector {
+    #[default]
+    And,
+    Or,
+}
+
 #[derive(Clone, Debug)]
 pub struct TableFilter {
     pub column: String,
     pub operator: FilterOperator,
     pub value: Option<String>,
+    /// How this condition joins to the previous condition in the filter list.
+    pub connector: FilterConnector,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
