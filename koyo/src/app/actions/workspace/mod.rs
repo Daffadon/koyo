@@ -239,8 +239,6 @@ impl KoyoApp {
                 compacting: false,
                 input: ai_input,
                 config_input: ai_config_input,
-                selection: None,
-                selection_source: None,
                 pending: false,
                 error: String::new(),
                 scroll: ScrollHandle::new(),

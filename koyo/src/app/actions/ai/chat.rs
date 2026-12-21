@@ -114,8 +114,6 @@ impl KoyoApp {
         self.ai.compacting = false;
         self.ai.config_error.clear();
         self.ai.error.clear();
-        self.ai.selection = None;
-        self.ai.selection_source = None;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();

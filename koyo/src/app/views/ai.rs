@@ -649,66 +649,6 @@ pub(super) fn render(
                 .text_color(palette.muted)
                 .child("Schema tools on demand · AI cannot execute SQL"),
         )
-        .when_some(app.ai.selection.clone(), |this, selection| {
-            let chars = selection.chars().count();
-            this.child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.border)
-                    .bg(palette.panel)
-                    .px_2()
-                    .py_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_xs()
-                            .text_color(palette.muted)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("{chars} chars selected")),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("ai-selection-ask")
-                                    .secondary()
-                                    .compact()
-                                    .label("Ask about selection")
-                                    .disabled(app.ai.pending)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.ask_ai_about_selection(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("ai-selection-insert")
-                                    .outline()
-                                    .compact()
-                                    .label("Insert into editor")
-                                    .disabled(app.ai.pending)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.insert_ai_selection_into_editor(window, cx);
-                                    })),
-                            )
-                            .child(super::widgets::button_tooltip(
-                                Button::new("ai-selection-dismiss")
-                                    .ghost()
-                                    .compact()
-                                    .icon(IconName::Close)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.dismiss_ai_selection(cx);
-                                    })),
-                                "Dismiss selection",
-                            )),
-                    ),
-            )
-        })
         .child(
             div()
                 .rounded_md()

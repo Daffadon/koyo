@@ -66,8 +66,8 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
 
 mod chat;
 mod context;
-mod selection;
 mod settings;
+mod sql;
 mod threads;
 
 #[cfg(test)]

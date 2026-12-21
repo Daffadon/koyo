@@ -522,8 +522,6 @@ pub(crate) struct AiState {
     pub(crate) compacting: bool,
     pub(crate) input: Entity<TextareaState>,
     pub(crate) config_input: Entity<TextareaState>,
-    pub(crate) selection: Option<String>,
-    pub(crate) selection_source: Option<usize>,
     pub(crate) pending: bool,
     pub(crate) error: String,
     pub(crate) scroll: ScrollHandle,
