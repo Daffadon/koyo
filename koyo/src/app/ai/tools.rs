@@ -356,10 +356,3 @@ pub(crate) async fn execute_tool_result(
         other => Err(format!("Unknown tool `{other}`.")),
     }
 }
-
-pub(crate) async fn execute_tool(call: &AiToolCall, context: &AiToolContext) -> String {
-    match execute_tool_result(call, context).await {
-        Ok(value) => value.to_string(),
-        Err(error) => tool_error_json(error),
-    }
-}

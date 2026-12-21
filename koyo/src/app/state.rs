@@ -525,6 +525,7 @@ pub(crate) struct AiState {
     pub(crate) pending: bool,
     pub(crate) error: String,
     pub(crate) scroll: ScrollHandle,
+    pub(crate) expanded_ai_tools: BTreeSet<(u64, usize)>,
 }
 
 pub(crate) struct SettingsState {

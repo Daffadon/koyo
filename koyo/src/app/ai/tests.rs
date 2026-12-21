@@ -189,6 +189,125 @@ fn response_text_ignores_media_parts() {
 }
 
 #[test]
+fn thinking_deltas_parse_per_provider() {
+    let openai = serde_json::json!({
+        "choices": [{"delta": {"reasoning_content": "look"}}]
+    });
+    assert_eq!(
+        stream_thinking_delta(&openai, AiProvider::OpenAi).as_deref(),
+        Some("look")
+    );
+
+    let anthropic = serde_json::json!({
+        "type": "content_block_delta",
+        "delta": { "type": "thinking_delta", "thinking": "plan" }
+    });
+    assert_eq!(
+        stream_thinking_delta(&anthropic, AiProvider::Anthropic).as_deref(),
+        Some("plan")
+    );
+
+    let gemini = serde_json::json!({
+        "candidates": [{ "content": { "parts": [
+            { "text": "weigh options", "thought": true }
+        ] } }]
+    });
+    assert_eq!(
+        stream_thinking_delta(&gemini, AiProvider::Gemini).as_deref(),
+        Some("weigh options")
+    );
+
+    let answer = serde_json::json!({ "candidates": [{ "content": { "parts": [
+        { "text": "answer" }
+    ] } }] });
+    assert_eq!(stream_thinking_delta(&answer, AiProvider::Gemini), None);
+}
+
+#[test]
+fn model_transcript_skips_activity_and_merges_assistant_rounds() {
+    let messages = vec![
+        AiMessage::user("check"),
+        AiMessage::thinking("plan"),
+        AiMessage::assistant("checking"),
+        AiMessage {
+            role: AiRole::Tool,
+            content: r#"{"ok":true}"#.into(),
+            tool: Some(AiToolTrace {
+                name: "list_tables".into(),
+                arguments: "{}".into(),
+                done: true,
+                error: false,
+            }),
+        },
+        AiMessage::assistant("done"),
+    ];
+    let transcript = model_transcript_snapshot(&messages);
+    assert_eq!(transcript.len(), 2);
+    assert_eq!(transcript[0].role, AiRole::User);
+    assert_eq!(transcript[1].role, AiRole::Assistant);
+    assert_eq!(transcript[1].content, "checking\n\ndone");
+}
+
+#[test]
+fn transcript_keeps_thinking_and_tool_bubbles() {
+    let mut messages = vec![AiMessage::user("check"), AiMessage::assistant("")];
+    append_ai_thinking(&mut messages, "first ");
+    append_ai_thinking(&mut messages, "second");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].role, AiRole::Thinking);
+    assert_eq!(messages[1].content, "first second");
+
+    append_ai_tool_call(&mut messages, "list_tables", "{}");
+    assert_eq!(messages[2].role, AiRole::Tool);
+    let tool = messages[2].tool.as_ref().expect("tool trace");
+    assert_eq!(tool.name, "list_tables");
+    assert_eq!(tool.arguments, "{}");
+    assert!(!tool.done);
+
+    finish_ai_tool_call(
+        &mut messages,
+        "list_tables",
+        r#"{"relations":[]}"#.into(),
+        false,
+    );
+    let tool = messages[2].tool.as_ref().expect("tool trace");
+    assert!(tool.done);
+    assert!(!tool.error);
+    assert_eq!(messages[2].content, r#"{"relations":[]}"#);
+
+    append_ai_delta(&mut messages, "Done");
+    assert_eq!(messages[3].role, AiRole::Assistant);
+    assert_eq!(messages[3].content, "Done");
+}
+
+#[test]
+fn tool_only_rounds_keep_their_bubbles() {
+    let mut messages = vec![AiMessage::user("check"), AiMessage::assistant("")];
+    append_ai_tool_call(&mut messages, "list_columns", r#"{"table":"users"}"#);
+    finish_ai_tool_call(
+        &mut messages,
+        "list_columns",
+        r#"{"columns":[]}"#.into(),
+        false,
+    );
+    assert_eq!(
+        finish_reply(&mut messages, None),
+        "AI returned an empty response."
+    );
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].role, AiRole::Tool);
+    assert!(!messages[1].content.is_empty());
+
+    let mut stopped = vec![AiMessage::user("check"), AiMessage::assistant("")];
+    append_ai_tool_call(&mut stopped, "list_indexes", r#"{"table":"users"}"#);
+    settle_pending_tools(&mut stopped);
+    let tool = stopped[1].tool.as_ref().expect("tool trace");
+    assert!(tool.done);
+    assert!(tool.error);
+    assert!(stopped[1].content.contains("Stopped"));
+}
+
+#[test]
 fn stream_deltas_parse_per_provider() {
     let anthropic = serde_json::json!({
         "type": "content_block_delta",
@@ -586,15 +705,31 @@ fn stream_with_tools_executes_a_tool_and_continues() {
 
     let mut reply = String::new();
     let mut done = false;
+    let mut tool_calls = Vec::new();
+    let mut tool_results = Vec::new();
     while let Ok(event) = receiver.try_recv() {
         match event {
             AiStreamEvent::Delta(text) => reply.push_str(&text),
+            AiStreamEvent::Thinking(text) => reply.push_str(&text),
+            AiStreamEvent::ToolCall { name, arguments } => {
+                tool_calls.push((name, arguments));
+            }
+            AiStreamEvent::ToolResult {
+                name,
+                output,
+                error,
+            } => tool_results.push((name, output, error)),
             AiStreamEvent::Done => done = true,
             AiStreamEvent::Error(error) => panic!("stream error: {error}"),
         }
     }
     assert_eq!(reply, "done");
     assert!(done);
+    assert_eq!(tool_calls, vec![("list_tables".into(), "{}".into())]);
+    assert_eq!(tool_results.len(), 1);
+    assert_eq!(tool_results[0].0, "list_tables");
+    assert!(!tool_results[0].2);
+    assert!(tool_results[0].1.contains("users"));
     assert_eq!(requests.len(), 2);
     assert!(requests[0].contains("\"tools\""), "{}", requests[0]);
     assert!(requests[1].contains("\"role\":\"tool\""), "{}", requests[1]);
@@ -773,6 +908,9 @@ fn chat_stream_uses_bearer_auth_and_forwards_deltas() {
             AiStreamEvent::Delta(text) => reply.push_str(&text),
             AiStreamEvent::Done => done = true,
             AiStreamEvent::Error(error) => panic!("stream error: {error}"),
+            AiStreamEvent::Thinking(_)
+            | AiStreamEvent::ToolCall { .. }
+            | AiStreamEvent::ToolResult { .. } => {}
         }
     }
     assert_eq!(reply, "hello world");

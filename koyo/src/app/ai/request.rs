@@ -49,13 +49,14 @@ pub(crate) fn request_body(
 ) -> serde_json::Value {
     let turns = messages
         .iter()
-        .map(|message| match message.role {
-            AiRole::Summary => ChatTurn::System(message.content.clone()),
-            AiRole::User => ChatTurn::User(message.content.clone()),
-            AiRole::Assistant => ChatTurn::Assistant {
+        .filter_map(|message| match message.role {
+            AiRole::Summary => Some(ChatTurn::System(message.content.clone())),
+            AiRole::User => Some(ChatTurn::User(message.content.clone())),
+            AiRole::Assistant => Some(ChatTurn::Assistant {
                 content: message.content.clone(),
                 tool_calls: Vec::new(),
-            },
+            }),
+            AiRole::Thinking | AiRole::Tool => None,
         })
         .collect::<Vec<_>>();
     request_body_turns(config, system_prompt, &turns, &[])
@@ -341,7 +342,10 @@ pub(crate) fn request_body_turns(
             if let Some(reasoning) = reasoning {
                 generation.insert(
                     "thinkingConfig".into(),
-                    serde_json::json!({"thinkingBudget": reasoning.gemini_budget()}),
+                    serde_json::json!({
+                        "thinkingBudget": reasoning.gemini_budget(),
+                        "includeThoughts": true,
+                    }),
                 );
             }
             body.insert("generationConfig".into(), generation.into());

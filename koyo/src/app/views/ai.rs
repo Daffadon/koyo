@@ -4,7 +4,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -578,7 +578,9 @@ pub(super) fn render(
     }
     let thread_id = app.ai.active_thread;
     let selection_app = cx.entity().downgrade();
+    let mono = cx.theme().mono_font_family.clone();
     for (index, message) in app.ai_messages().iter().enumerate() {
+        let tool_expanded = app.ai.expanded_ai_tools.contains(&(thread_id, index));
         transcript = transcript.child(render_message(
             message,
             provider,
@@ -586,6 +588,8 @@ pub(super) fn render(
             index,
             palette,
             selection_app.clone(),
+            tool_expanded,
+            &mono,
         ));
     }
     if app.ai.pending {

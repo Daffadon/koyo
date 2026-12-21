@@ -242,6 +242,7 @@ impl KoyoApp {
                 pending: false,
                 error: String::new(),
                 scroll: ScrollHandle::new(),
+                expanded_ai_tools: Default::default(),
             },
             agent_bridge,
         };
