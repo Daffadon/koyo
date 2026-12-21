@@ -321,6 +321,7 @@ pub(super) fn render_dialog(
                                         "Connect to this saved profile."
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
                                         this.connect_from_dialog(connect_id, window, cx);
                                     })),
                             ),
@@ -597,11 +598,13 @@ pub(super) fn render_dialog(
         .id("connection-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
+                cx.stop_propagation();
                 this.close_connection_dialog(window, cx);
             }
         }))
@@ -610,6 +613,7 @@ pub(super) fn render_dialog(
                 .id("connection-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_connection_dialog(window, cx);

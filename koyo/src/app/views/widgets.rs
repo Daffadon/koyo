@@ -165,11 +165,13 @@ pub(super) fn render_cell_editor(
         .id("cell-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
+                cx.stop_propagation();
                 this.close_cell_editor(window, cx);
             }
         }))
@@ -178,6 +180,7 @@ pub(super) fn render_cell_editor(
                 .id("cell-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_cell_editor(window, cx);
@@ -515,6 +518,7 @@ pub(super) fn render_quick_open(
         }))
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_start()
         .justify_center()
@@ -524,6 +528,7 @@ pub(super) fn render_quick_open(
                 .id("quick-open-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_quick_open(window, cx);
@@ -588,6 +593,7 @@ pub(super) fn render_parameters(
         .id("parameters-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
@@ -606,6 +612,7 @@ pub(super) fn render_parameters(
                 .id("parameters-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.cancel_query_parameters(window, cx);
@@ -727,6 +734,7 @@ pub(super) fn render_confirm(
         .id("confirm-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
@@ -742,6 +750,7 @@ pub(super) fn render_confirm(
                 .id("confirm-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.resolve_confirm(false, window, cx);

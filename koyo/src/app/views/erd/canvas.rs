@@ -2,7 +2,7 @@ use gpui_kit::*;
 
 use crate::app::*;
 
-pub(super) fn paint_grid(
+pub(crate) fn paint_grid(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     pan: (f32, f32),
@@ -38,7 +38,7 @@ pub(super) fn paint_grid(
     }
 }
 
-pub(super) fn paint_groups(
+pub(crate) fn paint_groups(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     pan: (f32, f32),
@@ -86,7 +86,7 @@ pub(super) fn paint_groups(
     }
 }
 
-pub(super) fn paint_edges(
+pub(crate) fn paint_edges(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     pan: (f32, f32),

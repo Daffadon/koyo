@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -16,9 +17,25 @@ const MIN_ERD_ZOOM: f32 = 0.25;
 const MAX_ERD_ZOOM: f32 = 2.5;
 
 impl KoyoApp {
-    pub(crate) fn make_erd_tab(&mut self, profile: Option<ConnectionProfile>) -> Tab {
+    pub(crate) fn make_erd_tab(
+        &mut self,
+        profile: Option<ConnectionProfile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Tab {
         let id = self.workspace.next_tab_id;
         self.workspace.next_tab_id += 1;
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search tables to focus..."));
+        cx.subscribe(
+            &search,
+            move |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.focus_first_erd_search_match(id, cx),
+                _ => {}
+            },
+        )
+        .detach();
         Tab {
             id,
             title: erd_tab_title(profile.as_ref()),
@@ -31,7 +48,7 @@ impl KoyoApp {
             connection_attempt: None,
             catalog_loading: false,
             pending_starter: None,
-            body: TabBody::Erd(ErdTab::new()),
+            body: TabBody::Erd(ErdTab::new(search)),
         }
     }
 
@@ -100,7 +117,7 @@ impl KoyoApp {
             return;
         }
 
-        let mut tab = self.make_erd_tab(Some(profile.clone()));
+        let mut tab = self.make_erd_tab(Some(profile.clone()), window, cx);
         tab.connection = connection;
         tab.connecting = false;
         tab.catalog = catalog;
@@ -233,7 +250,6 @@ impl KoyoApp {
                     match result {
                         Ok(graph) => {
                             let first_load = erd.graph.is_none();
-                            erd.hovered = None;
                             if erd
                                 .selected
                                 .as_ref()
@@ -544,30 +560,73 @@ impl KoyoApp {
         self.select_erd_table(tab_id, next, cx);
     }
 
-    pub(crate) fn set_erd_hover(
-        &mut self,
-        tab_id: u64,
-        table: (String, String),
-        hovered: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn clear_focused_erd_table(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.pane_active_id(self.workspace.focus) else {
+            return false;
+        };
+        let Some(index) = self.tab_index(tab_id) else {
+            return false;
+        };
+        let has_selection = matches!(
+            &self.workspace.tabs[index].body,
+            TabBody::Erd(erd) if erd.selected.is_some()
+        );
+        if !has_selection {
+            return false;
+        }
+        self.select_erd_table(tab_id, None, cx);
+        true
+    }
+
+    pub(crate) fn focus_active_erd_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.focused_index() else {
+            return;
+        };
+        let search = match &self.workspace.tabs[index].body {
+            TabBody::Erd(erd) if erd.graph.is_some() => erd.search_input.clone(),
+            _ => return,
+        };
+        search.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    pub(crate) fn focus_first_erd_search_match(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let TabBody::Erd(erd) = &mut self.workspace.tabs[index].body else {
+        let first = {
+            let TabBody::Erd(erd) = &self.workspace.tabs[index].body else {
+                return;
+            };
+            let Some(graph) = erd.graph.as_ref() else {
+                return;
+            };
+            let query = erd.search_input.read(cx).value().to_string();
+            erd_search_matches(&graph.tables, &query).into_iter().next()
+        };
+        let Some(table) = first else {
             return;
         };
-        let next = if hovered {
-            Some(table)
-        } else if erd.hovered.as_ref() == Some(&table) {
-            None
-        } else {
-            erd.hovered.clone()
-        };
-        if erd.hovered == next {
-            return;
+        self.choose_erd_search_result(tab_id, table, cx);
+    }
+
+    pub(crate) fn choose_erd_search_result(
+        &mut self,
+        tab_id: u64,
+        table: (String, String),
+        cx: &mut Context<Self>,
+    ) {
+        self.select_erd_table(tab_id, Some(table), cx);
+        let search =
+            self.tab_index(tab_id)
+                .and_then(|index| match &self.workspace.tabs[index].body {
+                    TabBody::Erd(erd) => Some(erd.search_input.clone()),
+                    _ => None,
+                });
+        if let Some(search) = search {
+            let _ = cx.update_window(self.window_handle, move |_, window, cx| {
+                set_input(&search, "", window, cx);
+            });
         }
-        erd.hovered = next;
         cx.notify();
     }
 }

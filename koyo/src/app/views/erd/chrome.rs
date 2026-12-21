@@ -1,6 +1,7 @@
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
@@ -52,6 +53,17 @@ pub(super) fn render_header(
     } else {
         format!("{profile_name} · read-only")
     };
+    let search = Input::new(&erd.search_input)
+        .aria_label("Search tables to focus")
+        .w(px(240.0))
+        .cleanable(true)
+        .disabled(erd.graph.is_none())
+        .with_size(Size::Small)
+        .prefix(
+            Icon::new(IconName::Search)
+                .with_size(Size::Small)
+                .text_color(palette.muted),
+        );
     h_flex()
         .w_full()
         .items_center()
@@ -97,6 +109,7 @@ pub(super) fn render_header(
                 h_flex()
                     .items_center()
                     .gap_1()
+                    .child(search)
                     .child(button_tooltip(
                         Button::new(("erd-export", tab_id))
                             .ghost()
@@ -118,7 +131,7 @@ pub(super) fn render_header(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.refresh_erd_tab(tab_id, cx);
                             })),
-                        "Refresh relationships",
+                        "Refresh relationships (F5)",
                     )),
             )
         })
@@ -286,7 +299,7 @@ pub(super) fn render_zoom_controls(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.zoom_erd(tab_id, 1.0 / 1.2, None, cx);
                 })),
-            "Zoom out",
+            "Zoom out (Ctrl/⌘ + -)",
         ))
         .child(
             div()
@@ -304,7 +317,7 @@ pub(super) fn render_zoom_controls(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.zoom_erd(tab_id, 1.2, None, cx);
                 })),
-            "Zoom in",
+            "Zoom in (Ctrl/⌘ + =)",
         ))
         .child(button_tooltip(
             Button::new(("erd-fit", tab_id))
@@ -314,7 +327,7 @@ pub(super) fn render_zoom_controls(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.fit_erd(tab_id, cx);
                 })),
-            "Fit to view",
+            "Fit to view (Ctrl/⌘ + 0)",
         ))
         .into_any_element()
 }

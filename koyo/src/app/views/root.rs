@@ -8,9 +8,10 @@ use gpui_kit::{CursorStyle, InteractiveElement};
 use super::{connection, query, table, widgets};
 use crate::app::*;
 use crate::{
-    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FormatQuery, MoveLineDown, MoveLineUp,
-    MoveTabLeft, MoveTabRight, NewTab, NextTab, PreviousTab, QuickOpen, RefreshTable, RunQuery,
-    ToggleAi, ToggleComment, ToggleSidebar,
+    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram, FocusErdSearch, FormatQuery,
+    MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight, NewConnection, NewTab, NextTab,
+    OpenSettings, PreviousTab, QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment,
+    ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
 };
 
 const AI_DIVIDER_WIDTH: f32 = 6.0;
@@ -148,7 +149,7 @@ impl Render for KoyoApp {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.open_connection_dialog(None, window, cx);
                                         })),
-                                    "New connection",
+                                    "New connection (Ctrl/⌘ + N)",
                                 )),
                             )
                             .child(
@@ -161,7 +162,7 @@ impl Render for KoyoApp {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.open_settings(window, cx);
                                         })),
-                                    "Settings",
+                                    "Settings (Ctrl/⌘ + ,)",
                                 )),
                             )
                             .when(main_view == MainView::Workspace, |this| {
@@ -290,6 +291,14 @@ impl Render for KoyoApp {
                         }),
                     )
             })
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && !this.workspace_shortcuts_blocked()
+                    && this.clear_focused_erd_table(cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
                 if this.workspace_shortcuts_blocked() {
                     return;
@@ -399,6 +408,43 @@ impl Render for KoyoApp {
                     return;
                 }
                 this.toggle_ai(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewConnection, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.open_connection_dialog(None, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                if this.settings.open {
+                    this.close_settings(window, cx);
+                } else if !this.workspace_shortcuts_blocked() {
+                    this.open_settings(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FocusErdSearch, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.focus_active_erd_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomDiagramIn, _, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.zoom_active_diagram(1.2, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomDiagramOut, _, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.zoom_active_diagram(1.0 / 1.2, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FitDiagram, _, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.fit_active_diagram(cx);
             }))
             .when_some(dialog, |this, dialog| this.child(dialog))
             .when_some(cell_edit, |this, editor| this.child(editor))

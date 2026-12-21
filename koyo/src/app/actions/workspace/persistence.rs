@@ -64,7 +64,7 @@ impl KoyoApp {
                         ids.push(id);
                     }
                     TabSnapshot::Erd { .. } => {
-                        let mut tab = self.make_erd_tab(profile);
+                        let mut tab = self.make_erd_tab(profile, window, cx);
                         tab.connecting = false;
                         tab.notice = "Restored tab. Reconnect to load relationships.".into();
                         let id = self.add_tab(tab, pane);

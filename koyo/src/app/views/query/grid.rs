@@ -245,6 +245,7 @@ fn render_result_row(
                     });
                 }))
             })
+            .occlude(true)
         }))
         .child(keyboard_row(
             div()

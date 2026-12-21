@@ -777,6 +777,7 @@ pub(super) fn render_settings(
                 }
                 cx.stop_propagation();
             } else if event.keystroke.key == "escape" {
+                cx.stop_propagation();
                 this.close_settings(window, cx);
             }
         }))

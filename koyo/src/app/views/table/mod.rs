@@ -491,6 +491,7 @@ pub(super) fn render(
                 tab_id,
                 table,
                 page,
+                &tab.catalog.columns,
                 engine.unwrap_or(koyo_core::models::Engine::Postgres),
                 palette,
                 &mono,

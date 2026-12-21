@@ -280,7 +280,7 @@ Open a table from the sidebar schema tree. Table tabs are titled with the connec
 The table view has two modes:
 
 - **Data** — the paged row grid.
-- **Diagram** — relationships, indexes and constraints, and a **Create table** DDL panel. Copy the generated DDL with the copy icon.
+- **Diagram** — a relationship canvas with pan, zoom (`Ctrl/Cmd + =` and `Ctrl/Cmd + -`), and fit (`Ctrl/Cmd + 0`), plus indexes, constraints, and a **Create table** DDL panel. Copy the generated DDL with the copy icon.
 
 The table toolbar provides:
 
@@ -489,15 +489,21 @@ Schema metadata is not attached by default. The assistant gets it on demand thro
 | Action | Default |
 | --- | --- |
 | Quick open table | `Ctrl/Cmd + P` |
+| New connection | `Ctrl/Cmd + N` |
+| Open settings | `Ctrl/Cmd + ,` |
 | New tab | `Ctrl/Cmd + T` |
 | Close tab | `Ctrl/Cmd + W` |
 | Next tab | `Ctrl + Tab` |
 | Previous tab | `Ctrl + Shift + Tab` |
 | Move tab left | `Ctrl/Cmd + Shift + PageUp` |
 | Move tab right | `Ctrl/Cmd + Shift + PageDown` |
-| Refresh table | `F5` |
+| Refresh table or diagram | `F5` |
 | Toggle sidebar | `Ctrl/Cmd + B` |
 | Toggle AI panel | `Ctrl/Cmd + Alt + B` |
+| Focus ERD search | `Ctrl/Cmd + F` |
+| Zoom diagram in | `Ctrl/Cmd + =` |
+| Zoom diagram out | `Ctrl/Cmd + -` |
+| Fit diagram to view | `Ctrl/Cmd + 0` |
 | Run query | `Ctrl/Cmd + Enter` |
 | Format SQL | `Ctrl/Cmd + Shift + F` |
 | Toggle SQL comment | `Ctrl/Cmd + /` |

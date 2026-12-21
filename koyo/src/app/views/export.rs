@@ -81,11 +81,13 @@ pub(super) fn render_export(
         .id("export-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
+                cx.stop_propagation();
                 this.close_table_export(window, cx);
             }
         }))
@@ -94,6 +96,7 @@ pub(super) fn render_export(
                 .id("export-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_table_export(window, cx);
