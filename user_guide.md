@@ -81,7 +81,7 @@ Run the installer in Windows PowerShell:
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Daffadon/koyo/main/install.ps1 | iex"
 ```
 
-It verifies the release checksum and installs per-user under `%LOCALAPPDATA%\Programs\Koyo`. No administrator rights are needed.
+It verifies the release checksum, installs per-user under `%LOCALAPPDATA%\Programs\Koyo`, creates a Desktop shortcut, and launches Koyo. No administrator rights are needed.
 
 ### Manual installation
 
@@ -297,7 +297,7 @@ The filter bar shows the active condition count. Staged edits lock filtering unt
 
 ## Chapter 8. Filtering and Sorting
 
-The filter syntax is compact and server-side. Separate conditions with `AND`.
+The filter syntax is compact and server-side. Separate conditions with `AND` or `OR`.
 
 General examples:
 
@@ -316,10 +316,10 @@ Supported forms:
 - `column is null`, `is not null`
 - Boolean columns use `= true` / `= false`, or `is true` / `is false`
 
-Quote values containing spaces or `AND`:
+Quote values containing spaces, `AND`, or `OR`:
 
 ```text
-name contains 'A AND B' AND quantity >= 30
+name contains 'A OR B' OR quantity >= 30
 ```
 
 Press `Enter` in the filter field or click **Apply**. **Clear** resets the filter.

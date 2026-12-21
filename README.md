@@ -81,7 +81,7 @@ Koyo needs the `libxkbcommon`, Wayland or X11, and fontconfig runtime libraries.
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Daffadon/koyo/main/install.ps1 | iex"
 ```
 
-Installs per-user under `%LOCALAPPDATA%\Programs\Koyo`; no administrator rights are needed. Windows PowerShell 5.1 is enough.
+Installs per-user under `%LOCALAPPDATA%\Programs\Koyo`, creates a Desktop shortcut, and launches Koyo; no administrator rights are needed. Windows PowerShell 5.1 is enough.
 
 ### Other downloads
 
