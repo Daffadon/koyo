@@ -237,14 +237,7 @@ pub(super) fn render(
             format!("Model limits: {}", parts.join(" · "))
         }
     };
-    let max_tokens_hint = if let Some(limit) = model_info.max_output_tokens {
-        format!(
-            "Caps the length of each response. This model allows up to {} tokens.",
-            format_token_count(limit)
-        )
-    } else {
-        "Caps the length of each response. Leave blank to use the model default.".to_string()
-    };
+
     let reasoning_hint = if model_info.supports_reasoning == Some(false) {
         "This model does not support a reasoning effort setting."
     } else {
@@ -352,26 +345,9 @@ pub(super) fn render(
                 if selected {
                     item = item.checked(true);
                 }
-                menu = menu.item(item.on_click(move |_, window, cx| {
+                menu = menu.item(item.on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.ai.settings_reasoning = Some(option);
-                        if this.ai.settings_provider == AiProvider::Anthropic {
-                            let minimum = option.anthropic_budget() + 1024;
-                            let current = this
-                                .ai
-                                .max_tokens_input
-                                .read(cx)
-                                .value()
-                                .trim()
-                                .parse::<u32>()
-                                .unwrap_or(0);
-                            if current < minimum {
-                                let value = minimum.to_string();
-                                this.ai.max_tokens_input.update(cx, |input, cx| {
-                                    input.set_value(value, window, cx);
-                                });
-                            }
-                        }
                         cx.notify();
                     });
                 }));
@@ -469,18 +445,6 @@ pub(super) fn render(
                                 .bordered(false),
                         ),
                 ),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(label_text("Max output tokens", palette))
-                .child(
-                    Input::new(&app.ai.max_tokens_input)
-                        .aria_label("AI max output tokens")
-                        .w_full()
-                        .with_size(Size::Small),
-                )
-                .child(hint_text(max_tokens_hint, palette)),
         )
         .child(
             v_flex()

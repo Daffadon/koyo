@@ -513,7 +513,6 @@ pub(crate) struct AiState {
     pub(crate) model_picker: Entity<AiModelPicker>,
     pub(crate) _model_picker_subscription: gpui_kit::Subscription,
     pub(crate) base_url_input: Entity<InputState>,
-    pub(crate) max_tokens_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,
     pub(crate) next_thread_id: u64,

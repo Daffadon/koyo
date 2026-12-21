@@ -472,8 +472,9 @@ The settings form has these fields:
 - **Model**: use the searchable combobox to pick a fetched model, or open it, type a model id, and select **Use custom model: …** to enter one manually. **Fetch models** queries the provider for the list. Fetched models fill in known context and output-token limits when the provider reports them.
 - **System prompt**: appended after Koyo's built-in policy; it cannot replace it.
 
-- **Max output tokens**: caps the length of each response. Koyo fills it from the selected model's limit when known and rejects values above that limit.
 - **Reasoning effort**: Default, Low, Medium, or High. Higher levels let reasoning-capable models think longer before replying; Default leaves the setting out of the request. For Anthropic this enables extended thinking, and Koyo raises the minimum output-token cap to leave room for it.
+
+The output-token cap is not a user setting. Koyo derives it from the selected model's reported limit when available, or from its built-in model limits, and falls back to a safe default. For Anthropic reasoning, it ensures the cap leaves room for the thinking budget.
 
 `base_url` must use HTTPS unless it points at localhost. Provider defaults:
 

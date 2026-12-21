@@ -62,7 +62,9 @@ pub(crate) fn is_o_series(model: &str) -> bool {
 }
 
 pub(crate) fn openai_limits(model: &str) -> (Option<u32>, Option<u32>, Option<bool>) {
-    if model.contains("gpt-5") {
+    if model.contains("gpt-oss") {
+        (Some(131_072), Some(32_768), Some(true))
+    } else if model.contains("gpt-5") {
         (Some(400_000), Some(128_000), Some(true))
     } else if model.contains("gpt-4.1") {
         (Some(1_047_576), Some(32_768), Some(false))
@@ -124,6 +126,43 @@ pub(crate) fn gemini_limits(model: &str) -> (Option<u32>, Option<u32>, Option<bo
     }
 }
 
+pub(crate) fn open_model_limits(model: &str) -> (Option<u32>, Option<u32>, Option<bool>) {
+    if model.contains("claude") {
+        anthropic_limits(model)
+    } else if model.contains("gemini") {
+        gemini_limits(model)
+    } else if model.contains("gpt-") || is_o_series(model) {
+        openai_limits(model)
+    } else if model.contains("deepseek") {
+        let reasoning =
+            model.contains("r1") || model.contains("reasoner") || model.contains("thinking");
+        (Some(64_000), Some(8_192), Some(reasoning))
+    } else if model.contains("qwen3") || model.contains("qwen") {
+        (Some(131_072), Some(8_192), Some(model.contains("qwen3")))
+    } else if model.contains("kimi") {
+        (
+            Some(262_144),
+            Some(16_384),
+            Some(model.contains("thinking")),
+        )
+    } else if model.contains("glm") {
+        (Some(131_072), Some(8_192), Some(true))
+    } else if model.contains("minimax") {
+        (Some(204_800), Some(16_384), Some(true))
+    } else if model.contains("llama") {
+        (Some(131_072), Some(8_192), Some(false))
+    } else if model.contains("mistral") || model.contains("mixtral") || model.contains("codestral")
+    {
+        (Some(131_072), Some(8_192), Some(false))
+    } else if model.contains("gemma") || model.contains("grok") || model.contains("phi-") {
+        (Some(131_072), Some(8_192), Some(false))
+    } else if model.contains("thinking") || model.contains("reasoner") {
+        (None, Some(8_192), Some(true))
+    } else {
+        (None, None, None)
+    }
+}
+
 pub(crate) fn known_model_limits(
     provider: AiProvider,
     id: &str,
@@ -135,23 +174,7 @@ pub(crate) fn known_model_limits(
         AiProvider::Anthropic => anthropic_limits(model),
         AiProvider::Gemini => gemini_limits(model),
         AiProvider::OpenCode | AiProvider::OpenCodeGo | AiProvider::Ollama => {
-            if model.contains("claude") {
-                anthropic_limits(model)
-            } else if model.contains("gemini") {
-                gemini_limits(model)
-            } else if model.contains("gpt-") || is_o_series(model) {
-                openai_limits(model)
-            } else if (model.contains("deepseek") && model.contains("r1"))
-                || model.contains("qwen3")
-                || model.contains("gpt-oss")
-                || model.contains("thinking")
-                || model.contains("reasoner")
-                || model.contains("kimi-k2")
-            {
-                (None, None, Some(true))
-            } else {
-                (None, None, None)
-            }
+            open_model_limits(model)
         }
     }
 }

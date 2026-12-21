@@ -1183,6 +1183,27 @@ fn model_details_use_fetched_limits_with_known_fallbacks() {
 }
 
 #[test]
+fn open_model_families_have_known_limits() {
+    let deepseek = model_details(AiProvider::OpenCodeGo, "deepseek-r1", &[]);
+    assert_eq!(deepseek.context_window, Some(64_000));
+    assert_eq!(deepseek.max_output_tokens, Some(8_192));
+    assert_eq!(deepseek.supports_reasoning, Some(true));
+
+    let qwen = model_details(AiProvider::Ollama, "qwen3:8b", &[]);
+    assert_eq!(qwen.context_window, Some(131_072));
+    assert_eq!(qwen.max_output_tokens, Some(8_192));
+    assert_eq!(qwen.supports_reasoning, Some(true));
+
+    let llava = model_details(AiProvider::Ollama, "llama3.3:70b", &[]);
+    assert_eq!(llava.max_output_tokens, Some(8_192));
+    assert_eq!(llava.supports_reasoning, Some(false));
+
+    let kimi = model_details(AiProvider::OpenCode, "kimi-k2", &[]);
+    assert_eq!(kimi.context_window, Some(262_144));
+    assert_eq!(kimi.max_output_tokens, Some(16_384));
+}
+
+#[test]
 fn model_list_urls_follow_provider_apis() {
     assert_eq!(
         models_url(AiProvider::OpenAi, "https://api.openai.com/v1"),
