@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::combobox::ComboboxState;
 use gpui_kit::component::input::{
     DeleteToPreviousWordStart, Enter, IndentInline, InputState, TextareaState,
 };
@@ -113,11 +114,11 @@ impl KoyoApp {
                 .placeholder("API key")
                 .default_value(ai_seed.api_key.clone())
         });
-        let ai_model_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("gpt-4o-mini")
-                .default_value(ai_seed.model.clone())
+        let ai_model_picker = cx.new(|cx| {
+            ComboboxState::new(ModelListDelegate::new(Vec::new()), Vec::new(), window, cx)
+                .searchable(true)
         });
+        let ai_model_subscription = subscribe_model_picker(&ai_model_picker, cx);
         let ai_base_url_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(ai_seed.provider.default_base_url())
@@ -225,7 +226,9 @@ impl KoyoApp {
                 models_error: String::new(),
                 models_generation: 0,
                 api_key_input: ai_api_key_input,
-                model_input: ai_model_input,
+                model_draft: ai_seed.model.clone(),
+                model_picker: ai_model_picker,
+                _model_picker_subscription: ai_model_subscription,
                 base_url_input: ai_base_url_input,
                 max_tokens_input: ai_max_tokens_input,
                 threads: ai_threads,

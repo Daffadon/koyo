@@ -2,7 +2,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{AiModel, AiProvider, KoyoApp, Palette};
+use crate::app::{AiProvider, Palette};
 
 pub(super) fn label_text(text: &'static str, palette: &Palette) -> impl IntoElement {
     div().text_xs().text_color(palette.muted).child(text)
@@ -43,27 +43,4 @@ pub(super) fn format_token_count(value: u32) -> String {
         out.push(ch);
     }
     out
-}
-
-pub(super) fn set_ai_model(
-    app: &mut KoyoApp,
-    model: &AiModel,
-    window: &mut Window,
-    cx: &mut Context<KoyoApp>,
-) {
-    let model_id = model.id.clone();
-    app.ai.model_input.update(cx, |input, cx| {
-        input.set_value(model_id, window, cx);
-    });
-    if let Some(limit) = model.max_output_tokens {
-        let limit = limit.to_string();
-        app.ai.max_tokens_input.update(cx, |input, cx| {
-            input.set_value(limit, window, cx);
-        });
-    }
-    if model.supports_reasoning == Some(false) {
-        app.ai.settings_reasoning = None;
-    }
-    app.ai.models_error.clear();
-    cx.notify();
 }

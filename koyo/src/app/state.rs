@@ -15,7 +15,7 @@ use koyo_core::models::{
 use koyo_core::{ProfileStore, SessionManager};
 
 use super::agent_bridge::AgentBridgeState;
-use super::ai::{AiModel, AiProvider, AiReasoning, AiThread};
+use super::ai::{AiModel, AiModelPicker, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
 use super::helpers::{
     ErdLayout, QueryDiagnosis, build_erd_layout, build_table_diagram_layout, focus_erd_graph,
@@ -509,7 +509,9 @@ pub(crate) struct AiState {
     pub(crate) models_error: String,
     pub(crate) models_generation: u64,
     pub(crate) api_key_input: Entity<InputState>,
-    pub(crate) model_input: Entity<InputState>,
+    pub(crate) model_draft: String,
+    pub(crate) model_picker: Entity<AiModelPicker>,
+    pub(crate) _model_picker_subscription: gpui_kit::Subscription,
     pub(crate) base_url_input: Entity<InputState>,
     pub(crate) max_tokens_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,

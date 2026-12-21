@@ -30,6 +30,7 @@ impl KoyoApp {
         self.ai.models_error.clear();
         self.ai.models_loading = false;
         self.ai.models_generation = self.ai.models_generation.wrapping_add(1);
+        self.sync_ai_model_picker(window, cx);
         let placeholder = provider.default_base_url();
         if provider.allows_custom_base_url() {
             let current = self.ai.base_url_input.read(cx).value().trim().to_string();
@@ -117,7 +118,7 @@ impl KoyoApp {
             Ok(models) if !models.is_empty() => {
                 self.ai.models = models;
                 self.ai.models_error.clear();
-                let model_id = self.ai.model_input.read(cx).value().trim().to_string();
+                let model_id = self.ai.model_draft.trim().to_string();
                 let current_model = self
                     .ai
                     .models
@@ -151,7 +152,39 @@ impl KoyoApp {
                 self.ai.models_error = error;
             }
         }
+        let picker = self.ai.model_picker.clone();
+        let models = self.ai.models.clone();
+        let selected = self.ai.model_draft.clone();
+        let _ = cx.update_window(self.window_handle, move |_, window, cx| {
+            sync_model_picker(&picker, &models, &selected, window, cx);
+        });
         cx.notify();
+    }
+
+    pub(crate) fn choose_ai_model(&mut self, model_id: String, cx: &mut Context<Self>) {
+        let model_id = model_id.trim().to_string();
+        if model_id.is_empty() {
+            return;
+        }
+        self.ai.model_draft = model_id.clone();
+        self.ai.models_error.clear();
+        if let Some(model) = self
+            .ai
+            .models
+            .iter()
+            .find(|model| model.id.eq_ignore_ascii_case(&model_id))
+            && model.supports_reasoning == Some(false)
+        {
+            self.ai.settings_reasoning = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sync_ai_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picker = self.ai.model_picker.clone();
+        let models = self.ai.models.clone();
+        let selected = self.ai.model_draft.clone();
+        sync_model_picker(&picker, &models, &selected, window, cx);
     }
 
     pub(crate) fn cancel_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,7 +212,7 @@ impl KoyoApp {
             base_url
         };
         let api_key = self.ai.api_key_input.read(cx).value().trim().to_string();
-        let model = self.ai.model_input.read(cx).value().trim().to_string();
+        let model = self.ai.model_draft.trim().to_string();
         let system_prompt = self.ai.config_input.read(cx).value().trim().to_string();
         let max_tokens_text = self.ai.max_tokens_input.read(cx).value().trim().to_string();
         let model_info = ai::model_details(self.ai.settings_provider, &model, &self.ai.models);
@@ -283,7 +316,7 @@ impl KoyoApp {
         self.ai.settings_provider = config.provider;
         self.ai.settings_reasoning = config.reasoning_effort;
         set_input(&self.ai.api_key_input, &config.api_key, window, cx);
-        set_input(&self.ai.model_input, &config.model, window, cx);
+        self.ai.model_draft = config.model.clone();
         set_input(&self.ai.base_url_input, &config.base_url, window, cx);
         set_input(
             &self.ai.max_tokens_input,
@@ -294,5 +327,6 @@ impl KoyoApp {
         self.ai.config_input.update(cx, |input, cx| {
             input.set_value(config.system_prompt, window, cx);
         });
+        self.sync_ai_model_picker(window, cx);
     }
 }

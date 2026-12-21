@@ -1,6 +1,7 @@
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
@@ -220,7 +221,7 @@ pub(super) fn render(
     } else {
         "Custom endpoint kept from your config. Clear it to use the provider default."
     };
-    let model_text = app.ai.model_input.read(cx).value().trim().to_string();
+    let model_text = app.ai.model_draft.trim().to_string();
     let model_info = model_details(app.ai.settings_provider, &model_text, &app.ai.models);
     let model_limits = {
         let mut parts = Vec::new();
@@ -249,42 +250,6 @@ pub(super) fn render(
     } else {
         "Higher effort lets reasoning models think longer before responding. Default leaves it to the provider."
     };
-    let weak_models = cx.entity().downgrade();
-    let model_menu_models = app.ai.models.clone();
-    let selected_model = model_text.clone();
-    let model_picker = Button::new("ai-model-picker")
-        .secondary()
-        .compact()
-        .icon(Icon::new(LucideIconName::List))
-        .label("Choose model")
-        .disabled(app.ai.models.is_empty())
-        .w_full()
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu;
-            if model_menu_models.is_empty() {
-                menu = menu.item(PopupMenuItem::new("Fetch models first").disabled(true));
-            }
-            for model in &model_menu_models {
-                let model = model.clone();
-                let weak_models = weak_models.clone();
-                let mut item = PopupMenuItem::new(model.label()).icon(Icon::new(
-                    if model.id.eq_ignore_ascii_case(&selected_model) {
-                        IconName::Check
-                    } else {
-                        IconName::ChevronRight
-                    },
-                ));
-                if model.id.eq_ignore_ascii_case(&selected_model) {
-                    item = item.checked(true);
-                }
-                menu = menu.item(item.on_click(move |_, window, cx| {
-                    let _ = weak_models.update(cx, |this, cx| {
-                        set_ai_model(this, &model, window, cx);
-                    });
-                }));
-            }
-            menu
-        });
     let fetch_models_button = Button::new("ai-fetch-models")
         .secondary()
         .compact()
@@ -298,6 +263,52 @@ pub(super) fn render(
         .on_click(cx.listener(|this, _, _, cx| {
             this.fetch_ai_models(cx);
         }));
+    let trigger_text = model_text.clone();
+    let trigger_palette = *palette;
+    let empty_palette = *palette;
+    let model_combobox = Combobox::new(&app.ai.model_picker)
+        .placeholder("Select or type a model")
+        .search_placeholder("Search models, or type a custom model id...")
+        .with_size(Size::Small)
+        .w_full()
+        .empty(move |_, _| {
+            div()
+                .px_2()
+                .py_3()
+                .text_xs()
+                .text_color(empty_palette.muted)
+                .whitespace_normal()
+                .child("No fetched models. Type a model id to use it, or click Fetch models.")
+                .into_any_element()
+        })
+        .render_trigger(move |_trigger, _, _| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(trigger_text.is_empty(), |this| {
+                            this.text_color(trigger_palette.muted)
+                                .child("Select or type a model")
+                        })
+                        .when(!trigger_text.is_empty(), |this| {
+                            this.child(trigger_text.clone())
+                        }),
+                )
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .with_size(Size::Small)
+                        .text_color(trigger_palette.muted),
+                )
+                .into_any_element()
+        });
     let weak_reasoning = cx.entity().downgrade();
     let current_reasoning = app.ai.settings_reasoning;
     let reasoning_label = current_reasoning
@@ -422,24 +433,11 @@ pub(super) fn render(
                 .gap_1()
                 .child(label_text("Model", palette))
                 .child(
-                    div().min_w(px(0.0)).child(
-                        Input::new(&app.ai.model_input)
-                            .aria_label("AI model")
-                            .w_full()
-                            .with_size(Size::Small),
-                    ),
-                )
-                .child(
                     h_flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .child(fetch_models_button.w_full()),
-                        )
-                        .child(div().flex_1().min_w(px(0.0)).child(model_picker)),
+                        .child(div().flex_1().min_w(px(0.0)).child(model_combobox))
+                        .child(fetch_models_button),
                 )
                 .child(hint_text(model_limits, palette))
                 .when(!app.ai.models_error.is_empty(), |this| {

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 mod config;
 mod messages;
+mod model_picker;
 mod models;
 mod request;
 mod stream;
@@ -13,6 +14,7 @@ mod tests;
 
 pub(crate) use config::*;
 pub(crate) use messages::*;
+pub(crate) use model_picker::*;
 pub(crate) use models::*;
 #[cfg(test)]
 pub(crate) use request::*;

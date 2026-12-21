@@ -469,7 +469,7 @@ The settings form has these fields:
 - **Provider**: the service that handles requests, shown with its provider icon.
 - **API key**: stored encrypted in `state.enc`. `ollama` usually needs none.
 - **Base URL**: shown for `ollama`, where it sets the local or custom endpoint. Cloud providers use their fixed endpoint; if an existing config already has a custom endpoint for one, the field is shown so it can be kept or cleared to the default.
-- **Model**: choose **Fetch models** to query the provider and pick from the returned list, or type a model id manually. Fetched models fill in known context and output-token limits when the provider reports them.
+- **Model**: use the searchable combobox to pick a fetched model, or open it, type a model id, and select **Use custom model: …** to enter one manually. **Fetch models** queries the provider for the list. Fetched models fill in known context and output-token limits when the provider reports them.
 - **System prompt**: appended after Koyo's built-in policy; it cannot replace it.
 
 - **Max output tokens**: caps the length of each response. Koyo fills it from the selected model's limit when known and rejects values above that limit.
