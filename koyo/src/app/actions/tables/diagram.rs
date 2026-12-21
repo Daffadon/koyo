@@ -20,6 +20,40 @@ pub(super) fn fit_table_diagram_state(table: &mut TableTab, columns: &[ColumnCat
 }
 
 impl KoyoApp {
+    pub(crate) fn zoom_active_diagram(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let Some(index) = self.focused_index() else {
+            return;
+        };
+        let tab_id = self.workspace.tabs[index].id;
+        let target = match &self.workspace.tabs[index].body {
+            TabBody::Erd(_) => 1,
+            TabBody::Table(table) if matches!(table.mode, TableMode::Diagram) => 2,
+            _ => 0,
+        };
+        match target {
+            1 => self.zoom_erd(tab_id, factor, None, cx),
+            2 => self.zoom_table_diagram(tab_id, factor, None, cx),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn fit_active_diagram(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.focused_index() else {
+            return;
+        };
+        let tab_id = self.workspace.tabs[index].id;
+        let target = match &self.workspace.tabs[index].body {
+            TabBody::Erd(_) => 1,
+            TabBody::Table(table) if matches!(table.mode, TableMode::Diagram) => 2,
+            _ => 0,
+        };
+        match target {
+            1 => self.fit_erd(tab_id, cx),
+            2 => self.fit_table_diagram(tab_id, cx),
+            _ => {}
+        }
+    }
+
     pub(crate) fn begin_table_diagram_pan(
         &mut self,
         tab_id: u64,

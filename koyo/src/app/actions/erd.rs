@@ -578,6 +578,17 @@ impl KoyoApp {
         true
     }
 
+    pub(crate) fn focus_active_erd_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.focused_index() else {
+            return;
+        };
+        let search = match &self.workspace.tabs[index].body {
+            TabBody::Erd(erd) if erd.graph.is_some() => erd.search_input.clone(),
+            _ => return,
+        };
+        search.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     pub(crate) fn focus_first_erd_search_match(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(index) = self.tab_index(tab_id) else {
             return;

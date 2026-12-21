@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, HashMap};
 use gpui_kit::*;
 
 use crate::{
-    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FormatQuery, MoveLineDown, MoveLineUp,
-    MoveTabLeft, MoveTabRight, NewTab, NextTab, PreviousTab, QuickOpen, RefreshTable, RunQuery,
-    ToggleAi, ToggleComment, ToggleSidebar,
+    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram, FocusErdSearch, FormatQuery,
+    MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight, NewConnection, NewTab, NextTab,
+    OpenSettings, PreviousTab, QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment,
+    ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
 };
 
 pub(crate) struct ShortcutSpec {
@@ -60,8 +61,44 @@ pub(crate) const SHORTCUTS: &[ShortcutSpec] = &[
     },
     ShortcutSpec {
         id: "refresh_table",
-        label: "Refresh table",
+        label: "Refresh table or diagram",
         default_keys: "f5",
+        contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "new_connection",
+        label: "New connection",
+        default_keys: "secondary-n",
+        contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "open_settings",
+        label: "Open settings",
+        default_keys: "secondary-,",
+        contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "focus_erd_search",
+        label: "Focus ERD search",
+        default_keys: "secondary-f",
+        contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "zoom_diagram_in",
+        label: "Zoom diagram in",
+        default_keys: "secondary-=",
+        contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "zoom_diagram_out",
+        label: "Zoom diagram out",
+        default_keys: "secondary--",
+        contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "fit_diagram",
+        label: "Fit diagram to view",
+        default_keys: "secondary-0",
         contexts: &["Koyo"],
     },
     ShortcutSpec {
@@ -136,6 +173,12 @@ fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "move_tab_left" => Box::new(MoveTabLeft),
         "move_tab_right" => Box::new(MoveTabRight),
         "refresh_table" => Box::new(RefreshTable),
+        "new_connection" => Box::new(NewConnection),
+        "open_settings" => Box::new(OpenSettings),
+        "focus_erd_search" => Box::new(FocusErdSearch),
+        "zoom_diagram_in" => Box::new(ZoomDiagramIn),
+        "zoom_diagram_out" => Box::new(ZoomDiagramOut),
+        "fit_diagram" => Box::new(FitDiagram),
         "toggle_sidebar" => Box::new(ToggleSidebar),
         "toggle_ai" => Box::new(ToggleAi),
         "run_query" => Box::new(RunQuery),

@@ -285,7 +285,8 @@ pub(super) fn render(
                 "Focused on {name} · Click another table to refocus · Esc or click canvas to show all"
             )
         }
-        None => "Search or click a table to focus · Drag to pan · Ctrl+scroll to zoom".to_string(),
+        None => "Ctrl/⌘+F to search · Click a table to focus · Drag to pan · Ctrl+scroll to zoom"
+            .to_string(),
     };
 
     container = container

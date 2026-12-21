@@ -902,7 +902,7 @@ fn relationship_canvas(
                         .ghost()
                         .compact()
                         .icon(IconName::Minus)
-                        .tooltip("Zoom out")
+                        .tooltip("Zoom out (Ctrl/⌘ + -)")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.zoom_table_diagram(tab_id, 1.0 / 1.2, None, cx);
                         })),
@@ -920,7 +920,7 @@ fn relationship_canvas(
                         .ghost()
                         .compact()
                         .icon(IconName::Plus)
-                        .tooltip("Zoom in")
+                        .tooltip("Zoom in (Ctrl/⌘ + =)")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.zoom_table_diagram(tab_id, 1.2, None, cx);
                         })),
@@ -930,7 +930,7 @@ fn relationship_canvas(
                         .ghost()
                         .compact()
                         .icon(IconName::Frame)
-                        .tooltip("Fit to view")
+                        .tooltip("Fit to view (Ctrl/⌘ + 0)")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.fit_table_diagram(tab_id, cx);
                         })),

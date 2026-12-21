@@ -131,7 +131,7 @@ pub(super) fn render_header(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.refresh_erd_tab(tab_id, cx);
                             })),
-                        "Refresh relationships",
+                        "Refresh relationships (F5)",
                     )),
             )
         })
@@ -299,7 +299,7 @@ pub(super) fn render_zoom_controls(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.zoom_erd(tab_id, 1.0 / 1.2, None, cx);
                 })),
-            "Zoom out",
+            "Zoom out (Ctrl/⌘ + -)",
         ))
         .child(
             div()
@@ -317,7 +317,7 @@ pub(super) fn render_zoom_controls(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.zoom_erd(tab_id, 1.2, None, cx);
                 })),
-            "Zoom in",
+            "Zoom in (Ctrl/⌘ + =)",
         ))
         .child(button_tooltip(
             Button::new(("erd-fit", tab_id))
@@ -327,7 +327,7 @@ pub(super) fn render_zoom_controls(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.fit_erd(tab_id, cx);
                 })),
-            "Fit to view",
+            "Fit to view (Ctrl/⌘ + 0)",
         ))
         .into_any_element()
 }

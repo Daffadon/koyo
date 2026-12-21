@@ -552,17 +552,17 @@ impl KoyoApp {
     }
 
     pub(crate) fn refresh_active_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self
-            .focused_index()
-            .and_then(|index| self.workspace.tabs.get(index))
-        else {
+        let Some(index) = self.focused_index() else {
             return;
         };
-        if !matches!(tab.body, TabBody::Table(_)) {
-            return;
+        let tab_id = self.workspace.tabs[index].id;
+        let is_table = matches!(self.workspace.tabs[index].body, TabBody::Table(_));
+        let is_erd = matches!(self.workspace.tabs[index].body, TabBody::Erd(_));
+        if is_table {
+            self.refresh_current_table(tab_id, window, cx);
+        } else if is_erd {
+            self.refresh_erd_tab(tab_id, cx);
         }
-        let tab_id = tab.id;
-        self.refresh_current_table(tab_id, window, cx);
     }
 
     pub(crate) fn refresh_current_table(
