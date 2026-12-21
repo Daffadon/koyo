@@ -64,8 +64,34 @@ try {
     }
 
     Write-Host "Installed Koyo to $InstallDir"
-    Write-Host "Launch it from the Start Menu or run $(Join-Path $InstallDir 'koyo.exe')"
     Write-Host "Windows builds are unsigned; SmartScreen may warn."
+
+    $KoyoExe = Join-Path $InstallDir "koyo.exe"
+    if (Test-Path -LiteralPath $KoyoExe) {
+        try {
+            $Desktop = [Environment]::GetFolderPath("Desktop")
+            if ($Desktop) {
+                $ShortcutPath = Join-Path $Desktop "Koyo.lnk"
+                $Shell = New-Object -ComObject WScript.Shell
+                $Shortcut = $Shell.CreateShortcut($ShortcutPath)
+                $Shortcut.TargetPath = $KoyoExe
+                $Shortcut.WorkingDirectory = $InstallDir
+                $Shortcut.IconLocation = "$KoyoExe,0"
+                $Shortcut.Description = "Koyo"
+                $Shortcut.Save()
+                Write-Host "Desktop shortcut: $ShortcutPath"
+            }
+        } catch {
+            Write-Warning "Could not create the desktop shortcut: $($_.Exception.Message)"
+        }
+
+        Write-Host "Launching Koyo..."
+        try {
+            Start-Process -FilePath $KoyoExe -WorkingDirectory $InstallDir | Out-Null
+        } catch {
+            Write-Warning "Could not launch Koyo: $($_.Exception.Message)"
+        }
+    }
 } finally {
     if (Test-Path -LiteralPath $Temp) {
         Remove-Item -LiteralPath $Temp -Recurse -Force -ErrorAction SilentlyContinue
