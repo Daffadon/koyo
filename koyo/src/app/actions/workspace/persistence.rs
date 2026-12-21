@@ -141,6 +141,9 @@ impl KoyoApp {
             query_timeout_secs: self.settings.query_timeout_secs,
             history_limit: self.settings.history_limit,
             shortcuts: self.settings.shortcuts.clone(),
+            agent_bridge_enabled: self.agent_bridge.enabled,
+            agent_bridge_token: self.agent_bridge.token.clone(),
+            agent_bridge_tools: self.agent_bridge.tools,
         }
     }
 

@@ -85,6 +85,11 @@ impl KoyoApp {
             .unwrap_or_else(|_| "Not configured".into());
         let (ai_threads, ai_active_thread, next_ai_thread_id) = restore_ai_threads(&saved);
         let save_queue = Arc::new(StateSaveQueue::default());
+        let (agent_bridge, agent_bridge_rx) = AgentBridgeState::new(
+            saved.agent_bridge_enabled,
+            saved.agent_bridge_token.clone(),
+            saved.agent_bridge_tools,
+        );
         let (save_error_tx, mut save_error_rx) = tokio::sync::mpsc::unbounded_channel();
         if let Err(error) =
             spawn_state_save_worker(save_queue.clone(), settings.clone(), save_error_tx)
@@ -237,6 +242,7 @@ impl KoyoApp {
                 error: String::new(),
                 scroll: ScrollHandle::new(),
             },
+            agent_bridge,
         };
         trim_history(&mut app.settings.history, app.settings.history_limit);
         app.apply_shortcut_bindings(cx);
@@ -276,6 +282,8 @@ impl KoyoApp {
         }
         app.restore_workspace(&saved.workspace, window, cx);
         app.focus_active_tab(window, cx);
+        spawn_bridge_dispatcher(cx, agent_bridge_rx);
+        app.start_saved_agent_bridge(cx);
 
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {

@@ -14,6 +14,7 @@ use koyo_core::models::{
 };
 use koyo_core::{ProfileStore, SessionManager};
 
+use super::agent_bridge::AgentBridgeState;
 use super::ai::{AiModel, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
 use super::helpers::{
@@ -579,6 +580,7 @@ pub(crate) struct KoyoApp {
     pub(crate) workspace: WorkspaceState,
     pub(crate) settings: SettingsState,
     pub(crate) ai: AiState,
+    pub(crate) agent_bridge: AgentBridgeState,
 }
 
 impl TabBody {

@@ -10,8 +10,8 @@ use gpui_kit::*;
 use super::widgets::{SETTINGS_FOCUS_SCOPE, control_focus, is_activation_key};
 use crate::app::actions::settings::NotificationPreference;
 use crate::app::{
-    KoyoApp, Palette, SHORTCUTS, SettingsSection, ThemeChoice, VERSION, config_path, display_keys,
-    executable_checksum, keys_for, log_path,
+    AgentBridgeTool, KoyoApp, Palette, SHORTCUTS, SettingsSection, ThemeChoice, VERSION,
+    config_path, display_keys, executable_checksum, keys_for, log_path,
 };
 
 fn preference_row(
@@ -447,6 +447,191 @@ fn notifications_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp
         .into_any_element()
 }
 
+fn copyable_value_row(
+    label: &'static str,
+    id: &'static str,
+    value: String,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    let mono = cx.theme().mono_font_family.clone();
+    v_flex()
+        .w_full()
+        .gap_1()
+        .child(div().text_xs().text_color(palette.muted).child(label))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .font_family(mono)
+                        .text_xs()
+                        .whitespace_normal()
+                        .child(value.clone()),
+                )
+                .child(
+                    Button::new(id)
+                        .ghost()
+                        .compact()
+                        .label("Copy")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
+fn bridge_tool_row(
+    tool: AgentBridgeTool,
+    checked: bool,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    v_flex()
+        .gap_1()
+        .child(
+            Checkbox::new(tool.name())
+                .checked(checked)
+                .label(tool.name())
+                .accessibility_label(tool.name())
+                .on_change(cx.listener(move |this, checked, _, cx| {
+                    this.set_agent_bridge_tool(tool, *checked, cx);
+                })),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.muted)
+                .child(tool.detail()),
+        )
+        .into_any_element()
+}
+
+fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
+    let bridge = &app.agent_bridge;
+    v_flex()
+        .gap_4()
+        .child(
+            v_flex()
+                .gap_1()
+                .child(
+                    Checkbox::new("agent-bridge-enabled")
+                        .checked(bridge.enabled)
+                        .label("Enable Agent Bridge")
+                        .accessibility_label("Enable Agent Bridge")
+                        .on_change(cx.listener(|this, checked, _, cx| {
+                            this.set_agent_bridge_enabled(*checked, cx);
+                        })),
+                )
+                .child(div().text_xs().text_color(palette.muted).child(
+                    "Off by default. Runs a loopback-only MCP server for the active connection using the tools and token below. It never returns rows, credentials, or hosts, and it cannot execute SQL.",
+                )),
+        )
+        .when(!bridge.enabled && bridge.error.is_none(), |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("Agent Bridge is off. No listener is running."),
+            )
+        })
+        .when_some(bridge.error.clone(), |this, error| {
+            this.child(div().text_xs().text_color(palette.danger).child(error))
+        })
+        .child(
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!(
+                            "Exposed tools ({} of {})",
+                            bridge.tools.enabled_count(),
+                            AgentBridgeTool::ALL.len()
+                        )),
+                )
+                .child(div().text_xs().text_color(palette.muted).child(
+                    "Unchecked tools are hidden from tools/list and rejected by tools/call. Changes apply to the running bridge immediately.",
+                ))
+                .children(
+                    AgentBridgeTool::ALL
+                        .into_iter()
+                        .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx)),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Bearer token"),
+                )
+                .child(div().text_xs().text_color(palette.muted).child(
+                    "Stored encrypted in state.enc. Clients send it as `Authorization: Bearer <token>`.",
+                ))
+                .when(!bridge.token.is_empty(), |this| {
+                    this.child(copyable_value_row(
+                        "Current token",
+                        "copy-agent-bridge-token",
+                        bridge.token.clone(),
+                        palette,
+                        cx,
+                    ))
+                })
+                .when(bridge.token.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child("No token generated yet. Generate one now, or enabling Agent Bridge will generate one for you."),
+                    )
+                })
+                .child(
+                    Button::new("agent-bridge-generate-token")
+                        .secondary()
+                        .compact()
+                        .label(if bridge.token.is_empty() {
+                            "Generate token"
+                        } else {
+                            "Generate new token"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.generate_agent_bridge_token(cx);
+                        })),
+                )
+                .when(!bridge.token.is_empty(), |this| {
+                    this.child(div().text_xs().text_color(palette.muted).child(
+                        "Generating a new token immediately invalidates clients using the old one.",
+                    ))
+                }),
+        )
+        .when(bridge.enabled, |this| {
+            this.when_some(bridge.endpoint.clone(), |this, endpoint| {
+                this.child(copyable_value_row(
+                    "MCP endpoint",
+                    "copy-agent-bridge-endpoint",
+                    endpoint,
+                    palette,
+                    cx,
+                ))
+            })
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("Add the endpoint to your editor's MCP settings and send the bearer token with each request."),
+            )
+        })
+        .into_any_element()
+}
+
 fn connections_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
     let ttl_secs = app.settings.idle_pool_ttl_secs;
     let ttl_label = if ttl_secs < 60 {
@@ -655,6 +840,7 @@ pub(super) fn render_settings(
         SettingsSection::Shortcuts => shortcuts_body(app, palette, cx),
         SettingsSection::Notifications => notifications_body(app, palette, cx),
         SettingsSection::Connections => connections_body(app, palette, cx),
+        SettingsSection::AgentBridge => agent_bridge_body(app, palette, cx),
         SettingsSection::About => about_body(app, palette, cx),
     };
 

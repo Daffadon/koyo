@@ -334,7 +334,10 @@ pub(crate) fn tool_error_json(error: impl Into<String>) -> String {
     serde_json::json!({"error": error.into()}).to_string()
 }
 
-pub(crate) async fn execute_tool(call: &AiToolCall, context: &AiToolContext) -> String {
+pub(crate) async fn execute_tool_result(
+    call: &AiToolCall,
+    context: &AiToolContext,
+) -> Result<serde_json::Value, String> {
     let args = if call.arguments.trim().is_empty() {
         Ok(serde_json::json!({}))
     } else {
@@ -342,17 +345,20 @@ pub(crate) async fn execute_tool(call: &AiToolCall, context: &AiToolContext) -> 
     };
     let args = match args {
         Ok(value) if value.is_object() => value,
-        Ok(_) => return tool_error_json("Tool arguments must be a JSON object."),
-        Err(error) => return tool_error_json(format!("Invalid tool arguments: {error}")),
+        Ok(_) => return Err("Tool arguments must be a JSON object.".to_string()),
+        Err(error) => return Err(format!("Invalid tool arguments: {error}")),
     };
-    let result = match call.name.as_str() {
+    match call.name.as_str() {
         "list_tables" => list_tables_tool(context),
         "list_columns" => list_columns_tool(&args, context),
         "list_indexes" => list_indexes_tool(&args, context).await,
         "list_foreign_keys" => list_foreign_keys_tool(&args, context).await,
         other => Err(format!("Unknown tool `{other}`.")),
-    };
-    match result {
+    }
+}
+
+pub(crate) async fn execute_tool(call: &AiToolCall, context: &AiToolContext) -> String {
+    match execute_tool_result(call, context).await {
         Ok(value) => value.to_string(),
         Err(error) => tool_error_json(error),
     }
