@@ -269,6 +269,16 @@ Results are capped at 1,000 rows and a memory budget. A **Truncated** badge mean
 
 Multiple result sets appear as result tabs above the grid.
 
+### Why is this empty?
+
+When a single read-only `SELECT` returns no rows, the results pane offers **Why is this empty?**. Table view shows the probe panel; JSON view keeps the raw `[]` output and places the action in the results header. Clicking it runs bounded, read-only probes and reports which `WHERE` condition removed the rows. For example:
+
+- **Without WHERE** matches rows, while one condition alone matches none → that condition is the likely cause.
+- Removing a single condition lets rows through → that condition is blocking the result.
+- Hints flag `= NULL` / `<> NULL`, quoted numbers compared to numeric columns, zero row limits, and paging that probes ignore.
+
+Probes are limited to one row and five seconds each, split top-level `AND` conditions (up to 8), and use the engine's own row-limit syntax. The feature is unavailable while a transaction is open. It does not run for non-`SELECT` or multi-statement SQL, `GROUP BY`/`HAVING`, or set operations. `OR` expressions are not split; only removing the whole `WHERE` clause is compared. Probes do not change the editor, results, history, or transaction state, and a failed probe is reported without discarding the others. A probe timeout follows the normal cancel path: on SQL Server, cancelling closes the session, so reconnect to continue.
+
 ---
 
 # Part III — Data
