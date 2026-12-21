@@ -435,6 +435,10 @@ Control in-app notifications globally, then enable or disable connection changes
 
 Lists live connections without a visible tab. **Disconnect unused** closes them.
 
+### Agent Bridge
+
+Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed (`list_tables`, `list_columns`, `list_indexes`, `list_foreign_keys`), generate or regenerate the bearer token, and copy the endpoint and token. Tool and token changes apply immediately while the bridge is running.
+
 ### About
 
 Shows the version, executable checksum, log path, and config path. **Check for updates** reads the latest GitHub release. On Windows, **Download and install** verifies the installer against the release `SHA256SUMS`, then closes Koyo and starts the installer after the process exits. Unsaved work still asks before closing. Other platforms open the release page.
@@ -477,6 +481,71 @@ The settings form has these fields:
 Provider names are case-insensitive. Cloud providers use their fixed endpoints by default; only `ollama` exposes a configurable `base_url` for new configurations.
 
 Schema metadata is not attached by default. The assistant gets it on demand through read-only tools: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`, scoped to the active connection. Only the tool results requested for the current question are sent back to the provider. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read row data. Generated SQL must still be run through the normal editor and confirmation flow.
+
+### Agent Bridge (MCP)
+
+Agent Bridge is a separate, off-by-default feature for editors and coding agents that speak the Model Context Protocol (MCP). Koyo runs an MCP Streamable HTTP server on loopback and exposes read-only schema tools for the active connection.
+
+#### Set up the bridge
+
+1. Open **Settings → Agent Bridge**.
+2. Check **Enable Agent Bridge**.
+3. Choose which tools are exposed: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
+4. Click **Generate token** (or **Generate new token** to rotate it). Enabling the bridge with no token generates one automatically. Copy the endpoint and token.
+
+The endpoint is usually `http://127.0.0.1:47810/mcp`. If port 47810 is busy, Koyo falls back to another loopback port and shows the real endpoint in Settings. The token is stored encrypted in `state.enc`; rotating it immediately invalidates clients using the old one.
+
+#### Connect an MCP client
+
+Point the client at the endpoint shown in Settings and send the bearer token with each request:
+
+```
+URL:    http://127.0.0.1:47810/mcp
+Header: Authorization: Bearer <token>
+```
+
+Most MCP clients accept a JSON configuration similar to this. Field names and nesting vary by client, so adapt the keys to the client's format:
+
+```json
+{
+  "mcpServers": {
+    "koyo": {
+      "url": "http://127.0.0.1:47810/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
+Replace the port with the endpoint shown in Settings and `<token>` with the token from Settings. If a client requires an explicit transport type, use `http` (or Streamable HTTP). If a client only supports stdio MCP servers, put an HTTP-to-stdio MCP proxy in front of the endpoint.
+
+For example, with Claude Code:
+
+```sh
+claude mcp add --transport http koyo http://127.0.0.1:47810/mcp --header "Authorization: Bearer <token>"
+```
+
+#### Check the endpoint
+
+With Koyo running and Agent Bridge enabled:
+
+```sh
+curl -s http://127.0.0.1:47810/mcp \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+A successful response lists the enabled tools. `401` means the token is missing, wrong, or rotated. A connection failure means the bridge is off, Koyo is not running, or the port changed. An empty `tools` list means every tool switch is off.
+
+#### How agents use it
+
+- Tools are scoped to the active connection and read fresh for each request, so switching tabs changes what agents see. `tools/list` works without a connection, but schema tool calls return a "No active database connection" error until a connection tab is open.
+- Rows, credentials, hosts, and file paths are never returned. The bridge cannot execute SQL; agents write SQL for the user to review and run in Koyo.
+- Requests with a browser `Origin` header or a non-loopback `Host` header are rejected. The listener binds only to `127.0.0.1` and stops immediately when the switch is turned off.
+- The agent must be able to reach Koyo's loopback interface. For example, an agent running inside WSL may not reach Koyo running on Windows without extra forwarding, and non-loopback `Host` headers are rejected.
 
 ---
 
@@ -525,6 +594,7 @@ All bindings can be changed in Settings → Shortcuts.
 - If the credential store is unavailable, Koyo disables persistence instead of writing plaintext.
 - The AI provider receives only the schema metadata returned by tools called for the current question.
 - The AI provider URL must use HTTPS except for loopback addresses.
+- Agent Bridge is off by default, binds only to `127.0.0.1`, requires a bearer token you generate and store encrypted in `state.enc`, and exposes only the schema tools you enable.
 
 ---
 
