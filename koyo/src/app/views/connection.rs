@@ -321,6 +321,7 @@ pub(super) fn render_dialog(
                                         "Connect to this saved profile."
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
                                         this.connect_from_dialog(connect_id, window, cx);
                                     })),
                             ),

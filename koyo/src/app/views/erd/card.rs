@@ -109,10 +109,6 @@ pub(crate) fn render_node_card(
     };
 
     let mut card = v_flex()
-        .id(SharedString::from(format!(
-            "erd-card-{tab_id}-{}-{}",
-            node.schema, node.table
-        )))
         .absolute()
         .left(px(screen_x))
         .top(px(screen_y))
@@ -123,13 +119,8 @@ pub(crate) fn render_node_card(
         .border_color(border_color)
         .bg(palette.panel)
         .overflow_hidden()
-        .on_click(cx.listener({
-            let schema = node.schema.clone();
-            let table = node.table.clone();
-            move |this, _, _, cx| {
-                this.toggle_erd_table_selection(tab_id, (schema.clone(), table.clone()), cx);
-            }
-        }))
+        // Keep card mouse events from reaching the pan/zoom canvas behind.
+        .occlude()
         .child(
             h_flex()
                 .id(SharedString::from(format!(
@@ -189,8 +180,23 @@ pub(crate) fn render_node_card(
                 ),
         );
 
+    let mut body = v_flex()
+        .id(SharedString::from(format!(
+            "erd-card-{tab_id}-{}-{}",
+            node.schema, node.table
+        )))
+        .w_full()
+        .flex_1()
+        .min_h(px(0.0))
+        .on_click(cx.listener({
+            let schema = node.schema.clone();
+            let table = node.table.clone();
+            move |this, _, _, cx| {
+                this.toggle_erd_table_selection(tab_id, (schema.clone(), table.clone()), cx);
+            }
+        }));
     if node.columns.is_empty() {
-        card = card.child(
+        body = body.child(
             div()
                 .h(px(ERD_ROW_HEIGHT * zoom))
                 .flex()
@@ -202,11 +208,11 @@ pub(crate) fn render_node_card(
         );
     } else {
         for column in &node.columns {
-            card = card.child(render_column_row(column, zoom, palette, mono));
+            body = body.child(render_column_row(column, zoom, palette, mono));
         }
     }
     if node.hidden_columns > 0 {
-        card = card.child(
+        body = body.child(
             div()
                 .h(px(ERD_ROW_HEIGHT * zoom))
                 .flex()
@@ -219,6 +225,7 @@ pub(crate) fn render_node_card(
                 .child(format!("+{} more columns", node.hidden_columns)),
         );
     }
+    card = card.child(body);
     card.into_any_element()
 }
 
