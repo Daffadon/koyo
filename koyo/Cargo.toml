@@ -1,6 +1,6 @@
 [package]
 name = "koyo"
-version = "0.3.34"
+version = "0.3.35"
 description = "Native database client built with GPUI"
 edition = "2024"
 rust-version = "1.100"
