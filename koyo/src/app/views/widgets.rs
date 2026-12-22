@@ -7,9 +7,11 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use koyo_core::models::SchemaObjectKind;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use crate::app::actions::quick_open::QuickOpenItem;
 use crate::app::{
     CellEdit, CellTarget, ConfirmState, KoyoApp, Palette, QUICK_OPEN_RESULT_LIMIT,
     QueryParametersDialog,
@@ -418,6 +420,15 @@ pub(super) fn input_field(
         )
 }
 
+fn quick_open_kind_icon(kind: SchemaObjectKind) -> IconName {
+    match kind {
+        SchemaObjectKind::Table => IconName::LayoutDashboard,
+        SchemaObjectKind::View => IconName::Eye,
+        SchemaObjectKind::Function => IconName::FileText,
+        SchemaObjectKind::Trigger => IconName::Play,
+    }
+}
+
 pub(super) fn render_quick_open(
     app: &KoyoApp,
     palette: &Palette,
@@ -442,9 +453,9 @@ pub(super) fn render_quick_open(
                 .text_sm()
                 .text_color(palette.muted)
                 .child(if query.trim().is_empty() {
-                    "No tables loaded for this connection."
+                    "No objects loaded for this connection."
                 } else {
-                    "No tables match this search."
+                    "No objects match this search."
                 })
                 .into_any_element(),
         ]
@@ -453,12 +464,13 @@ pub(super) fn render_quick_open(
             .into_iter()
             .take(QUICK_OPEN_RESULT_LIMIT)
             .enumerate()
-            .map(|(index, table)| {
-                let schema = table.schema.clone();
-                let name = table.name.clone();
+            .map(|(index, item)| {
+                let schema = item.schema.clone();
+                let name = item.name.clone();
+                let kind = item.kind;
                 div()
                     .id(SharedString::from(format!(
-                        "quick-open-{schema}-{name}-{index}"
+                        "quick-open-{schema}-{name}-{kind:?}-{index}"
                     )))
                     .flex()
                     .items_center()
@@ -471,7 +483,7 @@ pub(super) fn render_quick_open(
                     .when(index != selected, |this| {
                         this.hover(|style| style.bg(palette.panel_alt))
                     })
-                    .child(Icon::new(IconName::LayoutDashboard).with_size(Size::Small))
+                    .child(Icon::new(quick_open_kind_icon(kind)).with_size(Size::Small))
                     .child(
                         div()
                             .flex_1()
@@ -482,10 +494,20 @@ pub(super) fn render_quick_open(
                             .text_ellipsis()
                             .child(format!("{schema}.{name}")),
                     )
-                    .child(div().text_xs().text_color(palette.muted).child("table"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child(item.kind_label()),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_quick_open(window, cx);
-                        this.open_table(schema.clone(), name.clone(), window, cx);
+                        let item = QuickOpenItem {
+                            schema: schema.clone(),
+                            name: name.clone(),
+                            kind,
+                        };
+                        this.open_quick_open_item(&item, window, cx);
                     }))
                     .into_any_element()
             })
@@ -553,12 +575,12 @@ pub(super) fn render_quick_open(
                         .pb_2()
                         .text_xs()
                         .text_color(palette.muted)
-                        .child(format!("Quick open · {count} table(s)")),
+                        .child(format!("Quick open · {count} object(s)")),
                 )
                 .child(
                     div().px_3().pb_3().child(
                         Input::new(&open.input)
-                            .aria_label("Quick open table")
+                            .aria_label("Quick open database object")
                             .w_full()
                             .cleanable(true)
                             .with_size(Size::Small)

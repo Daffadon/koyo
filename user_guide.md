@@ -415,7 +415,7 @@ History is capped by Settings → Data → Query history. Lowering the limit tri
 - Drag the pane divider to resize the split.
 - Click the move-tab button to send the active tab to the other pane.
 
-**Quick open** (`Ctrl/Cmd + P`) searches tables in the active connection's loaded catalog. Type to filter, use Up/Down to select, and press `Enter` to open the table.
+**Quick open** (`Ctrl/Cmd + P`) searches tables, views, functions, and triggers in the active connection's loaded catalog. Type to filter, use Up/Down to select, and press `Enter` to open the object.
 
 ---
 
@@ -568,7 +568,7 @@ A successful response lists the enabled tools. `401` means the token is missing,
 
 | Action | Default |
 | --- | --- |
-| Quick open table | `Ctrl/Cmd + P` |
+| Quick open object | `Ctrl/Cmd + P` |
 | New connection | `Ctrl/Cmd + N` |
 | Open settings | `Ctrl/Cmd + ,` |
 | New tab | `Ctrl/Cmd + T` |

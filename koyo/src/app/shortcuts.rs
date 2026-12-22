@@ -19,7 +19,7 @@ pub(crate) struct ShortcutSpec {
 pub(crate) const SHORTCUTS: &[ShortcutSpec] = &[
     ShortcutSpec {
         id: "quick_open",
-        label: "Quick open table",
+        label: "Quick open object",
         default_keys: "secondary-p",
         contexts: &["Koyo"],
     },
