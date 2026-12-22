@@ -348,6 +348,8 @@ impl KoyoApp {
                                 query.completion.borrow_mut().clear();
                                 query.cached_json_result.borrow_mut().take();
                                 query.output = None;
+                                query.last_sql = None;
+                                query.clear_diagnosis();
                                 query.error.clear();
                                 query.duration_ms = None;
                                 query.memory_bytes = None;

@@ -14,10 +14,12 @@ use koyo_core::models::{
 };
 use koyo_core::{ProfileStore, SessionManager};
 
-use super::ai::{AiModel, AiProvider, AiReasoning, AiThread};
+use super::agent_bridge::AgentBridgeState;
+use super::ai::{AiModel, AiModelPicker, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
 use super::helpers::{
-    ErdLayout, build_erd_layout, build_table_diagram_layout, focus_erd_graph, table_erd_graph,
+    ErdLayout, QueryDiagnosis, build_erd_layout, build_table_diagram_layout, focus_erd_graph,
+    table_erd_graph,
 };
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
@@ -207,10 +209,14 @@ pub(crate) struct QueryTab {
     /// from SQL the user typed before the first connection completed.
     pub(crate) starter: SharedString,
     pub(crate) output: Option<QueryOutput>,
+    pub(crate) last_sql: Option<String>,
     pub(crate) cached_json_result: RefCell<Option<Entity<TextViewState>>>,
     pub(crate) active_result: usize,
     pub(crate) result_view: ResultView,
     pub(crate) json_pretty: bool,
+    pub(crate) diagnosis: Option<QueryDiagnosis>,
+    pub(crate) diagnosis_generation: u64,
+    pub(crate) diagnosis_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) error: String,
     pub(crate) running: bool,
     pub(crate) cancelling: bool,
@@ -223,6 +229,19 @@ pub(crate) struct QueryTab {
     pub(crate) result_column_widths: Vec<Vec<f32>>,
     pub(crate) result_resize_pointer_x: Option<f32>,
     pub(crate) result_resize_column: Option<(usize, usize)>,
+}
+
+impl QueryTab {
+    /// Invalidate the current diagnosis and ask any in-flight probes to stop
+    /// before the next probe starts.
+    pub(crate) fn clear_diagnosis(&mut self) -> bool {
+        if let Some(stop) = self.diagnosis_stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let changed = self.diagnosis.take().is_some();
+        self.diagnosis_generation = self.diagnosis_generation.wrapping_add(1);
+        changed
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,9 +509,10 @@ pub(crate) struct AiState {
     pub(crate) models_error: String,
     pub(crate) models_generation: u64,
     pub(crate) api_key_input: Entity<InputState>,
-    pub(crate) model_input: Entity<InputState>,
+    pub(crate) model_draft: String,
+    pub(crate) model_picker: Entity<AiModelPicker>,
+    pub(crate) _model_picker_subscription: gpui_kit::Subscription,
     pub(crate) base_url_input: Entity<InputState>,
-    pub(crate) max_tokens_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,
     pub(crate) next_thread_id: u64,
@@ -501,11 +521,10 @@ pub(crate) struct AiState {
     pub(crate) compacting: bool,
     pub(crate) input: Entity<TextareaState>,
     pub(crate) config_input: Entity<TextareaState>,
-    pub(crate) selection: Option<String>,
-    pub(crate) selection_source: Option<usize>,
     pub(crate) pending: bool,
     pub(crate) error: String,
     pub(crate) scroll: ScrollHandle,
+    pub(crate) expanded_ai_tools: BTreeSet<(u64, usize)>,
 }
 
 pub(crate) struct SettingsState {
@@ -579,6 +598,7 @@ pub(crate) struct KoyoApp {
     pub(crate) workspace: WorkspaceState,
     pub(crate) settings: SettingsState,
     pub(crate) ai: AiState,
+    pub(crate) agent_bridge: AgentBridgeState,
 }
 
 impl TabBody {

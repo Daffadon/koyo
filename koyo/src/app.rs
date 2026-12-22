@@ -1,6 +1,7 @@
 //! Native GPUI application: state, actions, and views.
 
 mod actions;
+mod agent_bridge;
 mod ai;
 mod app_info;
 mod completion;
@@ -17,6 +18,7 @@ mod theme;
 mod updates;
 mod views;
 
+pub(crate) use agent_bridge::*;
 pub(crate) use ai::*;
 pub(crate) use app_info::*;
 pub(crate) use editor_ops::*;

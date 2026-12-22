@@ -521,6 +521,10 @@ impl KoyoApp {
                 self.connect_profile(profile_id, Some(tab_id), false, window, cx);
             }
         } else {
+            let connected = self.workspace.tabs[index].connection.is_some();
+            if connected {
+                self.refresh_current_table(tab_id, window, cx);
+            }
             cx.notify();
         }
         true

@@ -24,8 +24,11 @@ impl KoyoApp {
             editor.set_highlighter("sql", cx);
             editor
         });
-        cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
+        cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                if this.reset_query_diagnosis(id) {
+                    cx.notify();
+                }
                 this.schedule_editor_persist(cx);
             }
         })
@@ -58,10 +61,14 @@ impl KoyoApp {
                 completion,
                 starter: starter.into(),
                 output: None,
+                last_sql: None,
                 cached_json_result: RefCell::new(None),
                 active_result: 0,
                 result_view: ResultView::Table,
                 json_pretty: false,
+                diagnosis: None,
+                diagnosis_generation: 0,
+                diagnosis_stop: None,
                 error: String::new(),
                 running: false,
                 cancelling: false,

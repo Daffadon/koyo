@@ -174,6 +174,15 @@ pub(crate) fn query_has_unsaved_sql(query: &QueryTab, cx: &App) -> bool {
     query.editor.read(cx).value() != query.starter
 }
 
+/// Return the statement text only when `sql` contains exactly one statement.
+pub(crate) fn single_statement(sql: &str, engine: Engine) -> Option<&str> {
+    let ranges = statement_ranges(sql, engine);
+    if ranges.len() != 1 {
+        return None;
+    }
+    ranges.first().map(|range| &sql[range.clone()])
+}
+
 /// The statement surrounding `cursor`, like DBeaver's "execute SQL statement".
 /// Semicolons and blank lines split statements; blank lines match DBeaver's
 /// default delimiter for queries written without semicolons. Semicolons

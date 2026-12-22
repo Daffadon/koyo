@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::combobox::ComboboxState;
 use gpui_kit::component::input::{
     DeleteToPreviousWordStart, Enter, IndentInline, InputState, TextareaState,
 };
@@ -85,6 +86,11 @@ impl KoyoApp {
             .unwrap_or_else(|_| "Not configured".into());
         let (ai_threads, ai_active_thread, next_ai_thread_id) = restore_ai_threads(&saved);
         let save_queue = Arc::new(StateSaveQueue::default());
+        let (agent_bridge, agent_bridge_rx) = AgentBridgeState::new(
+            saved.agent_bridge_enabled,
+            saved.agent_bridge_token.clone(),
+            saved.agent_bridge_tools,
+        );
         let (save_error_tx, mut save_error_rx) = tokio::sync::mpsc::unbounded_channel();
         if let Err(error) =
             spawn_state_save_worker(save_queue.clone(), settings.clone(), save_error_tx)
@@ -108,22 +114,17 @@ impl KoyoApp {
                 .placeholder("API key")
                 .default_value(ai_seed.api_key.clone())
         });
-        let ai_model_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("gpt-4o-mini")
-                .default_value(ai_seed.model.clone())
+        let ai_model_picker = cx.new(|cx| {
+            ComboboxState::new(ModelListDelegate::new(Vec::new()), Vec::new(), window, cx)
+                .searchable(true)
         });
+        let ai_model_subscription = subscribe_model_picker(&ai_model_picker, cx);
         let ai_base_url_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(ai_seed.provider.default_base_url())
                 .default_value(ai_seed.base_url.clone())
         });
 
-        let ai_max_tokens_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("2048")
-                .default_value(ai_seed.max_tokens.to_string())
-        });
         let ai_config_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .default_value(ai_seed.system_prompt.clone())
@@ -220,9 +221,10 @@ impl KoyoApp {
                 models_error: String::new(),
                 models_generation: 0,
                 api_key_input: ai_api_key_input,
-                model_input: ai_model_input,
+                model_draft: ai_seed.model.clone(),
+                model_picker: ai_model_picker,
+                _model_picker_subscription: ai_model_subscription,
                 base_url_input: ai_base_url_input,
-                max_tokens_input: ai_max_tokens_input,
                 threads: ai_threads,
                 active_thread: ai_active_thread,
                 next_thread_id: next_ai_thread_id,
@@ -231,12 +233,12 @@ impl KoyoApp {
                 compacting: false,
                 input: ai_input,
                 config_input: ai_config_input,
-                selection: None,
-                selection_source: None,
                 pending: false,
                 error: String::new(),
                 scroll: ScrollHandle::new(),
+                expanded_ai_tools: Default::default(),
             },
+            agent_bridge,
         };
         trim_history(&mut app.settings.history, app.settings.history_limit);
         app.apply_shortcut_bindings(cx);
@@ -276,6 +278,8 @@ impl KoyoApp {
         }
         app.restore_workspace(&saved.workspace, window, cx);
         app.focus_active_tab(window, cx);
+        spawn_bridge_dispatcher(cx, agent_bridge_rx);
+        app.start_saved_agent_bridge(cx);
 
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {

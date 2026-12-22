@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use koyo_core::storage::{EncryptedStateStore, default_config_dir};
 use serde::{Deserialize, Serialize};
 
+use super::agent_bridge::AgentBridgeTools;
 use super::ai::{AiMessage, AiThread, DEFAULT_AI_CONFIG, DEFAULT_AI_WIDTH};
 use super::{
     DEFAULT_HISTORY_LIMIT, DEFAULT_IDLE_POOL_SIZE, DEFAULT_IDLE_POOL_TTL_SECS, DEFAULT_PAGE_LIMIT,
@@ -27,16 +28,18 @@ pub(crate) enum SettingsSection {
     Shortcuts,
     Notifications,
     Connections,
+    AgentBridge,
     About,
 }
 
 impl SettingsSection {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Data,
         Self::Shortcuts,
         Self::Notifications,
         Self::Connections,
+        Self::AgentBridge,
         Self::About,
     ];
 
@@ -47,6 +50,7 @@ impl SettingsSection {
             Self::Shortcuts => "Keyboard",
             Self::Notifications => "Notifications",
             Self::Connections => "Connections",
+            Self::AgentBridge => "Agent Bridge",
             Self::About => "About",
         }
     }
@@ -58,6 +62,7 @@ impl SettingsSection {
             Self::Shortcuts => "Bind every Koyo action to your own keys.",
             Self::Notifications => "Choose which events show a toast.",
             Self::Connections => "Review connections kept open without a tab.",
+            Self::AgentBridge => "Expose read-only schema metadata to local MCP agents.",
             Self::About => "Version, executable checksum, and local log location.",
         }
     }
@@ -102,6 +107,12 @@ pub(crate) struct PersistedState {
     pub(crate) history_limit: usize,
     #[serde(default)]
     pub(crate) shortcuts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) agent_bridge_enabled: bool,
+    #[serde(default)]
+    pub(crate) agent_bridge_token: String,
+    #[serde(default)]
+    pub(crate) agent_bridge_tools: AgentBridgeTools,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -150,6 +161,9 @@ impl Default for PersistedState {
             query_timeout_secs: default_query_timeout_secs(),
             history_limit: default_history_limit(),
             shortcuts: BTreeMap::new(),
+            agent_bridge_enabled: false,
+            agent_bridge_token: String::new(),
+            agent_bridge_tools: AgentBridgeTools::default(),
         }
     }
 }
@@ -449,7 +463,7 @@ fn default_next_ai_thread_id() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        AiMessage, AiThread, MAX_HISTORY_ENTRY_BYTES, MAX_HISTORY_TOTAL_BYTES,
+        AgentBridgeTools, AiMessage, AiThread, MAX_HISTORY_ENTRY_BYTES, MAX_HISTORY_TOTAL_BYTES,
         NotificationPreferences, PersistedState, QueryHistoryEntry, SettingsSection, SettingsStore,
         StateSaveQueue, TabSnapshot, WorkspaceSnapshot, spawn_state_save_worker, trim_history,
     };
@@ -496,6 +510,14 @@ mod tests {
             query_timeout_secs: 60,
             history_limit: 250,
             shortcuts: BTreeMap::from([("run_query".into(), "ctrl-alt-r".into())]),
+            agent_bridge_enabled: true,
+            agent_bridge_token: "bridge-token".into(),
+            agent_bridge_tools: AgentBridgeTools {
+                list_tables: true,
+                list_columns: false,
+                list_indexes: true,
+                list_foreign_keys: false,
+            },
             workspace: WorkspaceSnapshot {
                 split: Some("horizontal".into()),
                 primary: vec![TabSnapshot::Query {
@@ -544,6 +566,12 @@ mod tests {
         assert_eq!(decoded.query_timeout_secs, 60);
         assert_eq!(decoded.history_limit, 250);
         assert_eq!(decoded.shortcuts["run_query"], "ctrl-alt-r");
+        assert!(decoded.agent_bridge_enabled);
+        assert_eq!(decoded.agent_bridge_token, "bridge-token");
+        assert!(decoded.agent_bridge_tools.list_tables);
+        assert!(!decoded.agent_bridge_tools.list_columns);
+        assert!(decoded.agent_bridge_tools.list_indexes);
+        assert!(!decoded.agent_bridge_tools.list_foreign_keys);
         assert_eq!(decoded.workspace.secondary.len(), 1);
         assert!(decoded.workspace.focus_secondary);
     }
@@ -580,6 +608,10 @@ mod tests {
         );
         assert_eq!(state.history_limit, crate::app::DEFAULT_HISTORY_LIMIT);
         assert!(state.shortcuts.is_empty());
+        assert!(!state.agent_bridge_enabled);
+        assert!(state.agent_bridge_token.is_empty());
+        assert_eq!(state.agent_bridge_tools, AgentBridgeTools::default());
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 4);
     }
 
     #[test]
@@ -622,6 +654,7 @@ mod tests {
         state.notifications.exports = false;
         state.idle_pool_size = 2;
         state.idle_pool_ttl_secs = 900;
+        state.agent_bridge_token = "bridge_secret_value".into();
         state.history.push(QueryHistoryEntry {
             sql: "select secret_value".into(),
             profile_id: None,
@@ -645,6 +678,12 @@ mod tests {
                 .any(|window| window == b"ai_secret_value"),
             "plaintext AI API key must not be written to state.enc"
         );
+        assert!(
+            !encrypted
+                .windows(b"bridge_secret_value".len())
+                .any(|window| window == b"bridge_secret_value"),
+            "plaintext Agent Bridge token must not be written to state.enc"
+        );
 
         let loaded = store.load().expect("load state").state;
         assert_eq!(loaded.theme, "light");
@@ -656,6 +695,7 @@ mod tests {
         assert!(!loaded.notifications.exports);
         assert_eq!(loaded.idle_pool_size, 2);
         assert_eq!(loaded.idle_pool_ttl_secs, 900);
+        assert_eq!(loaded.agent_bridge_token, "bridge_secret_value");
         assert_eq!(loaded.history.len(), 1);
         assert_eq!(loaded.history[0].sql, "select secret_value");
         let _ = std::fs::remove_dir_all(directory);
@@ -758,6 +798,7 @@ mod tests {
                 SettingsSection::Shortcuts,
                 SettingsSection::Notifications,
                 SettingsSection::Connections,
+                SettingsSection::AgentBridge,
                 SettingsSection::About
             ]
         );

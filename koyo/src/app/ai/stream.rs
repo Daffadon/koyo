@@ -3,7 +3,7 @@ use tokio::sync::mpsc::Sender;
 use super::config::{AiConfig, effective_system_prompt};
 use super::messages::{AiMessage, AiRole, ChatTurn, compact_chunks};
 use super::request::{redact_secret, tool_call_arguments};
-use super::tools::{AiToolCall, AiToolContext, execute_tool, tool_specs};
+use super::tools::{AiToolCall, AiToolContext, execute_tool_result, tool_error_json, tool_specs};
 use super::transport::{request_stream, stream_inner};
 use super::{AI_COMPACT_CHUNK_BYTES, AI_MAX_TOOL_ROUNDS, COMPACT_AI_PROMPT, MERGE_AI_PROMPT};
 
@@ -28,7 +28,11 @@ pub(crate) async fn complete_with_mode(
                 match event {
                     Some(AiStreamEvent::Delta(delta)) => text.push_str(&delta),
                     Some(AiStreamEvent::Error(message)) => error = Some(message),
-                    Some(AiStreamEvent::Done) | None => {}
+                    Some(AiStreamEvent::Done)
+                    | Some(AiStreamEvent::Thinking(_))
+                    | Some(AiStreamEvent::ToolCall { .. })
+                    | Some(AiStreamEvent::ToolResult { .. })
+                    | None => {}
                 }
             }
         }
@@ -37,7 +41,10 @@ pub(crate) async fn complete_with_mode(
         match event {
             AiStreamEvent::Delta(delta) => text.push_str(&delta),
             AiStreamEvent::Error(message) => error = Some(message),
-            AiStreamEvent::Done => {}
+            AiStreamEvent::Done
+            | AiStreamEvent::Thinking(_)
+            | AiStreamEvent::ToolCall { .. }
+            | AiStreamEvent::ToolResult { .. } => {}
         }
     }
     if let Some(error) = error {
@@ -115,8 +122,24 @@ pub(crate) async fn compact(config: &AiConfig, messages: &[AiMessage]) -> Result
 #[derive(Debug)]
 pub(crate) enum AiStreamEvent {
     Delta(String),
+    Thinking(String),
+    ToolCall {
+        name: String,
+        arguments: String,
+    },
+    ToolResult {
+        name: String,
+        output: String,
+        error: bool,
+    },
     Done,
     Error(String),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct StreamDelta {
+    pub(crate) text: Option<String>,
+    pub(crate) thinking: Option<String>,
 }
 
 #[derive(Default)]
@@ -235,21 +258,32 @@ pub(crate) async fn stream_with_tools_inner(
         if round_index == AI_MAX_TOOL_ROUNDS {
             return Err("AI requested too many tool calls.".into());
         }
-        if !text.trim().is_empty() {
-            sink.send(AiStreamEvent::Delta("\n\n".into()))
-                .await
-                .map_err(|_| "AI stream receiver closed.".to_string())?;
-        }
         turns.push(ChatTurn::Assistant {
             content: text,
             tool_calls: tool_calls.clone(),
         });
         for call in tool_calls {
-            let result = execute_tool(&call, context).await;
+            sink.send(AiStreamEvent::ToolCall {
+                name: call.name.clone(),
+                arguments: call.arguments.clone(),
+            })
+            .await
+            .map_err(|_| "AI stream receiver closed.".to_string())?;
+            let (output, error) = match execute_tool_result(&call, context).await {
+                Ok(value) => (value.to_string(), false),
+                Err(error) => (tool_error_json(error), true),
+            };
+            sink.send(AiStreamEvent::ToolResult {
+                name: call.name.clone(),
+                output: output.clone(),
+                error,
+            })
+            .await
+            .map_err(|_| "AI stream receiver closed.".to_string())?;
             turns.push(ChatTurn::Tool {
                 call_id: call.id,
                 name: call.name,
-                content: result,
+                content: output,
             });
         }
     }
@@ -282,6 +316,7 @@ pub(crate) fn prepare_system_and_turns(
                 content: message.content.clone(),
                 tool_calls: Vec::new(),
             }),
+            AiRole::Thinking | AiRole::Tool => {}
         }
     }
     if !extra_system.is_empty() {

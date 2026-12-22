@@ -33,10 +33,7 @@ impl KoyoApp {
         self.ai.config_error.clear();
         cx.notify();
 
-        let messages = transcript_snapshot(self.ai_messages())
-            .into_iter()
-            .filter(|message| !message.content.trim().is_empty())
-            .collect::<Vec<_>>();
+        let messages = model_transcript_snapshot(self.ai_messages());
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         let task = self.runtime.spawn(async move {
             let _ = result_tx.send(ai::compact(&config, &messages).await);
@@ -67,6 +64,7 @@ impl KoyoApp {
         self.ai.pending = false;
         self.ai.compacting = false;
         if !compacting && let Some(thread) = self.active_ai_thread_mut() {
+            settle_pending_tools(&mut thread.messages);
             discard_empty_assistant(&mut thread.messages);
             trim_thread_messages(&mut thread.messages);
         }
@@ -114,16 +112,11 @@ impl KoyoApp {
         self.ai.compacting = false;
         self.ai.config_error.clear();
         self.ai.error.clear();
-        self.ai.selection = None;
-        self.ai.selection_source = None;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
 
-        let messages = transcript_snapshot(self.ai_messages())
-            .into_iter()
-            .filter(|message| !message.content.trim().is_empty())
-            .collect::<Vec<_>>();
+        let messages = model_transcript_snapshot(self.ai_messages());
         let tool_context = self.ai_tool_context();
         let (sender, mut receiver) = mpsc::channel(32);
         let task = self.runtime.spawn(async move {
@@ -178,6 +171,31 @@ impl KoyoApp {
                 }
                 match event {
                     AiStreamEvent::Delta(_) => {}
+                    AiStreamEvent::Thinking(text) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.ai.generation == generation {
+                                this.append_ai_thinking(text, cx);
+                            }
+                        });
+                    }
+                    AiStreamEvent::ToolCall { name, arguments } => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.ai.generation == generation {
+                                this.append_ai_tool_call(name, arguments, cx);
+                            }
+                        });
+                    }
+                    AiStreamEvent::ToolResult {
+                        name,
+                        output,
+                        error,
+                    } => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.ai.generation == generation {
+                                this.finish_ai_tool_call(&name, output, error, cx);
+                            }
+                        });
+                    }
                     AiStreamEvent::Done => {
                         terminal = true;
                         let _ = this.update(cx, |this, cx| {
@@ -223,6 +241,50 @@ impl KoyoApp {
         let follow = ai_scroll_near_bottom(&self.ai.scroll);
         if let Some(thread) = self.active_ai_thread_mut() {
             append_ai_delta(&mut thread.messages, &text);
+        }
+        if follow {
+            self.ai.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn append_ai_thinking(&mut self, text: String, cx: &mut Context<Self>) {
+        let follow = ai_scroll_near_bottom(&self.ai.scroll);
+        if let Some(thread) = self.active_ai_thread_mut() {
+            append_ai_thinking(&mut thread.messages, &text);
+        }
+        if follow {
+            self.ai.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn append_ai_tool_call(
+        &mut self,
+        name: String,
+        arguments: String,
+        cx: &mut Context<Self>,
+    ) {
+        let follow = ai_scroll_near_bottom(&self.ai.scroll);
+        if let Some(thread) = self.active_ai_thread_mut() {
+            append_ai_tool_call(&mut thread.messages, &name, &arguments);
+        }
+        if follow {
+            self.ai.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn finish_ai_tool_call(
+        &mut self,
+        name: &str,
+        output: String,
+        error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let follow = ai_scroll_near_bottom(&self.ai.scroll);
+        if let Some(thread) = self.active_ai_thread_mut() {
+            finish_ai_tool_call(&mut thread.messages, name, output, error);
         }
         if follow {
             self.ai.scroll.scroll_to_bottom();

@@ -5,7 +5,7 @@ use tokio::sync::mpsc::Sender;
 use super::config::{AiConfig, AiProvider};
 use super::messages::{AiMessage, ChatTurn};
 use super::request::request_body_turns;
-use super::stream::{AiStreamEvent, StreamRound, prepare_system_and_turns};
+use super::stream::{AiStreamEvent, StreamDelta, StreamRound, prepare_system_and_turns};
 use super::tools::{AiToolCall, AiToolSpec};
 use super::{MAX_AI_ERROR_BYTES, MAX_AI_RESPONSE_BYTES, MAX_AI_STREAM_BUFFER_BYTES};
 
@@ -105,9 +105,14 @@ pub(crate) async fn request_stream(
         if let Some(error) = provider_error_message(&value) {
             return Err(format!("AI provider error: {error}"));
         }
-        let (text, calls) = parse_response_value(&value, config.provider)?;
-        if text.is_empty() && calls.is_empty() {
+        let (text, thinking, calls) = parse_response_value(&value, config.provider)?;
+        if text.is_empty() && thinking.is_empty() && calls.is_empty() {
             return Err("AI response contained no message content.".into());
+        }
+        if !thinking.is_empty() {
+            sink.send(AiStreamEvent::Thinking(thinking))
+                .await
+                .map_err(|_| "AI stream receiver closed.".to_string())?;
         }
         if !text.is_empty() {
             sink.send(AiStreamEvent::Delta(text.clone()))
@@ -200,7 +205,13 @@ pub(crate) async fn handle_stream_data(
     if let Some(error) = provider_error_message(&value) {
         return Err(format!("AI provider error: {error}"));
     }
-    if let Some(text) = consume_stream_value(&value, provider, round)? {
+    let delta = consume_stream_value(&value, provider, round)?;
+    if let Some(thinking) = delta.thinking {
+        sink.send(AiStreamEvent::Thinking(thinking))
+            .await
+            .map_err(|_| "AI stream receiver closed.".to_string())?;
+    }
+    if let Some(text) = delta.text {
         sink.send(AiStreamEvent::Delta(text))
             .await
             .map_err(|_| "AI stream receiver closed.".to_string())?;
@@ -228,8 +239,9 @@ pub(crate) fn consume_stream_value(
     value: &serde_json::Value,
     provider: AiProvider,
     round: &mut StreamRound,
-) -> Result<Option<String>, String> {
+) -> Result<StreamDelta, String> {
     let mut text = String::new();
+    let mut thinking = String::new();
     match provider {
         AiProvider::OpenAi | AiProvider::OpenCode | AiProvider::OpenCodeGo | AiProvider::Ollama => {
             if let Some(choice) = value.get("choices").and_then(|choices| choices.get(0)) {
@@ -265,6 +277,7 @@ pub(crate) fn consume_stream_value(
                             }
                         }
                     }
+                    thinking.push_str(&reasoning_text(source));
                     if let Some(content) = source.get("content") {
                         text.push_str(&content_text(content.clone()));
                     }
@@ -286,25 +299,52 @@ pub(crate) fn consume_stream_value(
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or(0) as usize;
             if event_type == "content_block_start" {
-                if let Some(block) = value.get("content_block")
-                    && block.get("type").and_then(serde_json::Value::as_str) == Some("tool_use")
-                {
-                    let builder = round.indexed_call(index);
-                    if let Some(id) = block.get("id").and_then(serde_json::Value::as_str) {
-                        builder.id = id.to_string();
-                    }
-                    if let Some(name) = block.get("name").and_then(serde_json::Value::as_str) {
-                        builder.name.push_str(name);
-                    }
-                    if let Some(input) = block.get("input")
-                        && input.as_object().is_some_and(|object| !object.is_empty())
-                    {
-                        builder.arguments = input.to_string();
+                let mut delta = StreamDelta::default();
+                if let Some(block) = value.get("content_block") {
+                    match block.get("type").and_then(serde_json::Value::as_str) {
+                        Some("tool_use") => {
+                            let builder = round.indexed_call(index);
+                            if let Some(id) = block.get("id").and_then(serde_json::Value::as_str) {
+                                builder.id = id.to_string();
+                            }
+                            if let Some(name) =
+                                block.get("name").and_then(serde_json::Value::as_str)
+                            {
+                                builder.name.push_str(name);
+                            }
+                            if let Some(input) = block.get("input")
+                                && input.as_object().is_some_and(|object| !object.is_empty())
+                            {
+                                builder.arguments = input.to_string();
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(thought) =
+                                block.get("thinking").and_then(serde_json::Value::as_str)
+                                && !thought.is_empty()
+                            {
+                                delta.thinking = Some(thought.to_string());
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                return Ok(None);
+                return Ok(delta);
             }
             if let Some(delta) = value.get("delta") {
+                if delta.get("type").and_then(serde_json::Value::as_str) == Some("thinking_delta")
+                    || delta.get("thinking").is_some()
+                {
+                    if let Some(thought) = delta.get("thinking").and_then(serde_json::Value::as_str)
+                        && !thought.is_empty()
+                    {
+                        thinking.push_str(thought);
+                    }
+                    return Ok(StreamDelta {
+                        text: None,
+                        thinking: (!thinking.is_empty()).then_some(thinking),
+                    });
+                }
                 let partial = delta.get("type").and_then(serde_json::Value::as_str)
                     == Some("input_json_delta")
                     || delta.get("partial_json").is_some();
@@ -315,7 +355,7 @@ pub(crate) fn consume_stream_value(
                     {
                         round.indexed_call(index).arguments.push_str(fragment);
                     }
-                    return Ok(None);
+                    return Ok(StreamDelta::default());
                 }
                 if let Some(delta_text) = delta.get("text").and_then(serde_json::Value::as_str)
                     && !delta_text.is_empty()
@@ -336,7 +376,11 @@ pub(crate) fn consume_stream_value(
                     if let Some(part_text) = part.get("text").and_then(serde_json::Value::as_str)
                         && !part_text.is_empty()
                     {
-                        text.push_str(part_text);
+                        if part.get("thought").and_then(serde_json::Value::as_bool) == Some(true) {
+                            thinking.push_str(part_text);
+                        } else {
+                            text.push_str(part_text);
+                        }
                     }
                     if let Some(call) = part.get("functionCall") {
                         let builder = round.push_call();
@@ -354,12 +398,22 @@ pub(crate) fn consume_stream_value(
             }
         }
     }
-    if text.is_empty() {
-        Ok(None)
-    } else {
+    if !text.is_empty() {
         round.text.push_str(&text);
-        Ok(Some(text))
     }
+    Ok(StreamDelta {
+        text: (!text.is_empty()).then_some(text),
+        thinking: (!thinking.is_empty()).then_some(thinking),
+    })
+}
+
+fn reasoning_text(value: &serde_json::Value) -> String {
+    ["reasoning_content", "reasoning", "thinking"]
+        .iter()
+        .filter_map(|key| value.get(*key))
+        .map(|value| content_text(value.clone()))
+        .collect::<Vec<_>>()
+        .join("")
 }
 
 #[cfg(test)]
@@ -367,14 +421,26 @@ pub(crate) fn stream_delta(value: &serde_json::Value, provider: AiProvider) -> O
     let mut round = StreamRound::default();
     consume_stream_value(value, provider, &mut round)
         .ok()
-        .flatten()
+        .and_then(|delta| delta.text)
+}
+
+#[cfg(test)]
+pub(crate) fn stream_thinking_delta(
+    value: &serde_json::Value,
+    provider: AiProvider,
+) -> Option<String> {
+    let mut round = StreamRound::default();
+    consume_stream_value(value, provider, &mut round)
+        .ok()
+        .and_then(|delta| delta.thinking)
 }
 
 pub(crate) fn parse_response_value(
     value: &serde_json::Value,
     provider: AiProvider,
-) -> Result<(String, Vec<AiToolCall>), String> {
+) -> Result<(String, String, Vec<AiToolCall>), String> {
     let mut text = String::new();
+    let mut thinking = String::new();
     let mut calls = Vec::new();
     match provider {
         AiProvider::OpenAi | AiProvider::OpenCode | AiProvider::OpenCodeGo | AiProvider::Ollama => {
@@ -383,6 +449,9 @@ pub(crate) fn parse_response_value(
                 .and_then(|choices| choices.get(0))
                 .ok_or_else(|| "AI response contained no choices.".to_string())?;
             let message = choice.get("message");
+            if let Some(message) = message {
+                thinking.push_str(&reasoning_text(message));
+            }
             if let Some(content) = message
                 .and_then(|message| message.get("content"))
                 .or_else(|| choice.get("delta").and_then(|delta| delta.get("content")))
@@ -429,46 +498,60 @@ pub(crate) fn parse_response_value(
         }
         AiProvider::Anthropic => {
             let Some(content) = value.get("content") else {
-                return Ok((text, calls));
+                return Ok((text, thinking, calls));
             };
             let Some(parts) = content.as_array() else {
-                return Ok((content_text(content.clone()), calls));
+                return Ok((content_text(content.clone()), thinking, calls));
             };
             for (index, part) in parts.iter().enumerate() {
-                if part.get("type").and_then(serde_json::Value::as_str) == Some("tool_use") {
-                    let name = part
-                        .get("name")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default();
-                    if name.is_empty() {
-                        continue;
+                match part.get("type").and_then(serde_json::Value::as_str) {
+                    Some("tool_use") => {
+                        let name = part
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let input = part
+                            .get("input")
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        let arguments = if input.is_object() {
+                            input.to_string()
+                        } else {
+                            "{}".into()
+                        };
+                        let id = part
+                            .get("id")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("call_{}", index + 1));
+                        calls.push(AiToolCall {
+                            id,
+                            name: name.to_string(),
+                            arguments,
+                        });
                     }
-                    let input = part
-                        .get("input")
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::json!({}));
-                    let arguments = if input.is_object() {
-                        input.to_string()
-                    } else {
-                        "{}".into()
-                    };
-                    let id = part
-                        .get("id")
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| format!("call_{}", index + 1));
-                    calls.push(AiToolCall {
-                        id,
-                        name: name.to_string(),
-                        arguments,
-                    });
-                } else if let Some(part_text) = part
-                    .get("text")
-                    .or_else(|| part.get("content"))
-                    .and_then(serde_json::Value::as_str)
-                {
-                    text.push_str(part_text);
+                    Some("thinking") => {
+                        if let Some(thought) = part
+                            .get("thinking")
+                            .or_else(|| part.get("text"))
+                            .and_then(serde_json::Value::as_str)
+                        {
+                            thinking.push_str(thought);
+                        }
+                    }
+                    _ => {
+                        if let Some(part_text) = part
+                            .get("text")
+                            .or_else(|| part.get("content"))
+                            .and_then(serde_json::Value::as_str)
+                        {
+                            text.push_str(part_text);
+                        }
+                    }
                 }
             }
         }
@@ -482,7 +565,11 @@ pub(crate) fn parse_response_value(
             {
                 for part in parts {
                     if let Some(part_text) = part.get("text").and_then(serde_json::Value::as_str) {
-                        text.push_str(part_text);
+                        if part.get("thought").and_then(serde_json::Value::as_bool) == Some(true) {
+                            thinking.push_str(part_text);
+                        } else {
+                            text.push_str(part_text);
+                        }
                     }
                     if let Some(call) = part.get("functionCall") {
                         let name = call
@@ -506,7 +593,7 @@ pub(crate) fn parse_response_value(
             }
         }
     }
-    Ok((text, calls))
+    Ok((text, thinking, calls))
 }
 
 #[cfg(test)]
@@ -516,7 +603,7 @@ pub(crate) fn response_text(body: &str, provider: AiProvider) -> Result<String, 
     if let Some(error) = provider_error_message(&value) {
         return Err(format!("AI provider error: {error}"));
     }
-    let (text, _) = parse_response_value(&value, provider)?;
+    let (text, _, _) = parse_response_value(&value, provider)?;
     if text.trim().is_empty() {
         return Err("AI response contained no message content.".into());
     }

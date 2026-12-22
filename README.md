@@ -36,6 +36,7 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 - A sidebar that lists only live connections, with the schema tree for the selected one directly below.
 - Browse tables, views, functions, and triggers per schema, with server-side filtering, sorting, and paging.
 - Foreign-key diagram for the open table, plus CSV export for a page, a range, or every page.
+- “Why is this empty?” probes a zero-row `SELECT` to show which `WHERE` condition filtered everything out, using bounded read-only queries and static hints.
 - Results as a data grid or pretty JSON, with copy as CSV, JSON, or TSV.
 
 ### Change data without fear
@@ -50,6 +51,7 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 - Optional assistant panel for OpenAI, Anthropic, Gemini, OpenCode, OpenCode Go, and Ollama.
 - Schema metadata is read on demand through tools scoped to the active connection; no rows, credentials, hosts, or file paths are sent.
 - The assistant is advisory. It cannot run SQL or read data; generated SQL runs through the normal confirmation flow.
+- Optional Agent Bridge exposes only the schema tools you enable over a loopback-only MCP endpoint, off by default, with a bearer token you can generate or regenerate in Settings. See the [user guide](user_guide.md) for generic MCP client configuration.
 
 ## Engines
 

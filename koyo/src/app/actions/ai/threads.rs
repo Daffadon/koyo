@@ -8,8 +8,7 @@ impl KoyoApp {
         self.ai.open = !self.ai.open;
         if !self.ai.open {
             self.ai.settings_open = false;
-            self.ai.selection = None;
-            self.ai.selection_source = None;
+            self.ai.expanded_ai_tools.clear();
             // Closing removes the focused composer. Put focus back on the
             // workspace so the global shortcut can reopen the panel.
             self.root_focus.focus(window, cx);
@@ -23,8 +22,7 @@ impl KoyoApp {
     pub(crate) fn close_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai.open = false;
         self.ai.settings_open = false;
-        self.ai.selection = None;
-        self.ai.selection_source = None;
+        self.ai.expanded_ai_tools.clear();
         self.root_focus.focus(window, cx);
         self.persist_state(cx);
         cx.notify();
@@ -58,8 +56,7 @@ impl KoyoApp {
         self.ai.threads.push(AiThread::new(id));
         self.ai.active_thread = id;
         self.ai.error.clear();
-        self.ai.selection = None;
-        self.ai.selection_source = None;
+        self.ai.expanded_ai_tools.clear();
         self.ai.settings_open = false;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
@@ -85,8 +82,7 @@ impl KoyoApp {
         }
         self.ai.active_thread = self.ai.threads[next].id;
         self.ai.error.clear();
-        self.ai.selection = None;
-        self.ai.selection_source = None;
+        self.ai.expanded_ai_tools.clear();
         self.ai.settings_open = false;
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
@@ -122,8 +118,7 @@ impl KoyoApp {
         let next = index.min(self.ai.threads.len() - 1);
         self.ai.active_thread = self.ai.threads[next].id;
         self.ai.error.clear();
-        self.ai.selection = None;
-        self.ai.selection_source = None;
+        self.ai.expanded_ai_tools.clear();
         self.ai.scroll.scroll_to_bottom();
         self.persist_state(cx);
         cx.notify();
@@ -139,6 +134,13 @@ impl KoyoApp {
                 messages: transcript_snapshot(&thread.messages),
             })
             .collect()
+    }
+
+    pub(crate) fn toggle_ai_tool_details(&mut self, key: (u64, usize), cx: &mut Context<Self>) {
+        if !self.ai.expanded_ai_tools.remove(&key) {
+            self.ai.expanded_ai_tools.insert(key);
+        }
+        cx.notify();
     }
 
     pub(crate) fn focus_ai_input(&self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,9 +1,10 @@
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable, Icon, IconName, Sizable, Size};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, Size};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -220,7 +221,7 @@ pub(super) fn render(
     } else {
         "Custom endpoint kept from your config. Clear it to use the provider default."
     };
-    let model_text = app.ai.model_input.read(cx).value().trim().to_string();
+    let model_text = app.ai.model_draft.trim().to_string();
     let model_info = model_details(app.ai.settings_provider, &model_text, &app.ai.models);
     let model_limits = {
         let mut parts = Vec::new();
@@ -236,55 +237,12 @@ pub(super) fn render(
             format!("Model limits: {}", parts.join(" · "))
         }
     };
-    let max_tokens_hint = if let Some(limit) = model_info.max_output_tokens {
-        format!(
-            "Caps the length of each response. This model allows up to {} tokens.",
-            format_token_count(limit)
-        )
-    } else {
-        "Caps the length of each response. Leave blank to use the model default.".to_string()
-    };
+
     let reasoning_hint = if model_info.supports_reasoning == Some(false) {
         "This model does not support a reasoning effort setting."
     } else {
         "Higher effort lets reasoning models think longer before responding. Default leaves it to the provider."
     };
-    let weak_models = cx.entity().downgrade();
-    let model_menu_models = app.ai.models.clone();
-    let selected_model = model_text.clone();
-    let model_picker = Button::new("ai-model-picker")
-        .secondary()
-        .compact()
-        .icon(Icon::new(LucideIconName::List))
-        .label("Choose model")
-        .disabled(app.ai.models.is_empty())
-        .w_full()
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu;
-            if model_menu_models.is_empty() {
-                menu = menu.item(PopupMenuItem::new("Fetch models first").disabled(true));
-            }
-            for model in &model_menu_models {
-                let model = model.clone();
-                let weak_models = weak_models.clone();
-                let mut item = PopupMenuItem::new(model.label()).icon(Icon::new(
-                    if model.id.eq_ignore_ascii_case(&selected_model) {
-                        IconName::Check
-                    } else {
-                        IconName::ChevronRight
-                    },
-                ));
-                if model.id.eq_ignore_ascii_case(&selected_model) {
-                    item = item.checked(true);
-                }
-                menu = menu.item(item.on_click(move |_, window, cx| {
-                    let _ = weak_models.update(cx, |this, cx| {
-                        set_ai_model(this, &model, window, cx);
-                    });
-                }));
-            }
-            menu
-        });
     let fetch_models_button = Button::new("ai-fetch-models")
         .secondary()
         .compact()
@@ -298,6 +256,52 @@ pub(super) fn render(
         .on_click(cx.listener(|this, _, _, cx| {
             this.fetch_ai_models(cx);
         }));
+    let trigger_text = model_text.clone();
+    let trigger_palette = *palette;
+    let empty_palette = *palette;
+    let model_combobox = Combobox::new(&app.ai.model_picker)
+        .placeholder("Select or type a model")
+        .search_placeholder("Search models, or type a custom model id...")
+        .with_size(Size::Small)
+        .w_full()
+        .empty(move |_, _| {
+            div()
+                .px_2()
+                .py_3()
+                .text_xs()
+                .text_color(empty_palette.muted)
+                .whitespace_normal()
+                .child("No fetched models. Type a model id to use it, or click Fetch models.")
+                .into_any_element()
+        })
+        .render_trigger(move |_trigger, _, _| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(trigger_text.is_empty(), |this| {
+                            this.text_color(trigger_palette.muted)
+                                .child("Select or type a model")
+                        })
+                        .when(!trigger_text.is_empty(), |this| {
+                            this.child(trigger_text.clone())
+                        }),
+                )
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .with_size(Size::Small)
+                        .text_color(trigger_palette.muted),
+                )
+                .into_any_element()
+        });
     let weak_reasoning = cx.entity().downgrade();
     let current_reasoning = app.ai.settings_reasoning;
     let reasoning_label = current_reasoning
@@ -341,26 +345,9 @@ pub(super) fn render(
                 if selected {
                     item = item.checked(true);
                 }
-                menu = menu.item(item.on_click(move |_, window, cx| {
+                menu = menu.item(item.on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.ai.settings_reasoning = Some(option);
-                        if this.ai.settings_provider == AiProvider::Anthropic {
-                            let minimum = option.anthropic_budget() + 1024;
-                            let current = this
-                                .ai
-                                .max_tokens_input
-                                .read(cx)
-                                .value()
-                                .trim()
-                                .parse::<u32>()
-                                .unwrap_or(0);
-                            if current < minimum {
-                                let value = minimum.to_string();
-                                this.ai.max_tokens_input.update(cx, |input, cx| {
-                                    input.set_value(value, window, cx);
-                                });
-                            }
-                        }
                         cx.notify();
                     });
                 }));
@@ -422,24 +409,11 @@ pub(super) fn render(
                 .gap_1()
                 .child(label_text("Model", palette))
                 .child(
-                    div().min_w(px(0.0)).child(
-                        Input::new(&app.ai.model_input)
-                            .aria_label("AI model")
-                            .w_full()
-                            .with_size(Size::Small),
-                    ),
-                )
-                .child(
                     h_flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .child(fetch_models_button.w_full()),
-                        )
-                        .child(div().flex_1().min_w(px(0.0)).child(model_picker)),
+                        .child(div().flex_1().min_w(px(0.0)).child(model_combobox))
+                        .child(fetch_models_button),
                 )
                 .child(hint_text(model_limits, palette))
                 .when(!app.ai.models_error.is_empty(), |this| {
@@ -471,18 +445,6 @@ pub(super) fn render(
                                 .bordered(false),
                         ),
                 ),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(label_text("Max output tokens", palette))
-                .child(
-                    Input::new(&app.ai.max_tokens_input)
-                        .aria_label("AI max output tokens")
-                        .w_full()
-                        .with_size(Size::Small),
-                )
-                .child(hint_text(max_tokens_hint, palette)),
         )
         .child(
             v_flex()
@@ -580,7 +542,9 @@ pub(super) fn render(
     }
     let thread_id = app.ai.active_thread;
     let selection_app = cx.entity().downgrade();
+    let mono = cx.theme().mono_font_family.clone();
     for (index, message) in app.ai_messages().iter().enumerate() {
+        let tool_expanded = app.ai.expanded_ai_tools.contains(&(thread_id, index));
         transcript = transcript.child(render_message(
             message,
             provider,
@@ -588,6 +552,8 @@ pub(super) fn render(
             index,
             palette,
             selection_app.clone(),
+            tool_expanded,
+            &mono,
         ));
     }
     if app.ai.pending {
@@ -651,66 +617,6 @@ pub(super) fn render(
                 .text_color(palette.muted)
                 .child("Schema tools on demand · AI cannot execute SQL"),
         )
-        .when_some(app.ai.selection.clone(), |this, selection| {
-            let chars = selection.chars().count();
-            this.child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.border)
-                    .bg(palette.panel)
-                    .px_2()
-                    .py_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_xs()
-                            .text_color(palette.muted)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("{chars} chars selected")),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("ai-selection-ask")
-                                    .secondary()
-                                    .compact()
-                                    .label("Ask about selection")
-                                    .disabled(app.ai.pending)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.ask_ai_about_selection(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("ai-selection-insert")
-                                    .outline()
-                                    .compact()
-                                    .label("Insert into editor")
-                                    .disabled(app.ai.pending)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.insert_ai_selection_into_editor(window, cx);
-                                    })),
-                            )
-                            .child(super::widgets::button_tooltip(
-                                Button::new("ai-selection-dismiss")
-                                    .ghost()
-                                    .compact()
-                                    .icon(IconName::Close)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.dismiss_ai_selection(cx);
-                                    })),
-                                "Dismiss selection",
-                            )),
-                    ),
-            )
-        })
         .child(
             div()
                 .rounded_md()

@@ -13,8 +13,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::widgets::empty_state;
-use crate::app::{KoyoApp, Palette, ResultView, TabBody, format_byte_count};
+use crate::app::{
+    KoyoApp, Palette, ResultView, TabBody, can_diagnose_empty_result, format_byte_count,
+};
 
+mod diagnosis;
 mod grid;
 mod json;
 
@@ -88,6 +91,29 @@ pub(super) fn render(
     let results_collapsed = query.results_collapsed;
     let result_view = query.result_view;
     let output = query.output.as_ref();
+    let query_engine = engine.unwrap_or(Engine::Sqlite);
+    let diagnosis_supported = output.is_some_and(|output| {
+        output.result_sets.len() == 1
+            && output
+                .result_sets
+                .first()
+                .is_some_and(|result| result.rows.is_empty())
+    }) && query
+        .last_sql
+        .as_deref()
+        .is_some_and(|sql| can_diagnose_empty_result(sql, query_engine));
+    let diagnosis_can_check = diagnosis_supported && connected && !running && !transaction_open;
+    let diagnosis_block_reason = if !diagnosis_supported || diagnosis_can_check {
+        None
+    } else if !connected {
+        Some("Reconnect to run diagnosis probes.")
+    } else if running {
+        Some("Wait for the query to finish.")
+    } else if transaction_open {
+        Some("Close the open transaction before running diagnosis probes.")
+    } else {
+        None
+    };
     let active_result = output
         .map(|output| {
             query
@@ -215,7 +241,20 @@ pub(super) fn render(
                     )
                     .into_any_element()
             } else if let Some(result) = output.result_sets.get(active_result) {
-                if result_view == ResultView::Json {
+                if result_view == ResultView::Table
+                    && output.result_sets.len() == 1
+                    && result.rows.is_empty()
+                    && (diagnosis_supported || query.diagnosis.is_some())
+                {
+                    diagnosis::render_empty_result(
+                        query,
+                        tab_id,
+                        diagnosis_can_check,
+                        diagnosis_block_reason,
+                        palette,
+                        cx,
+                    )
+                } else if result_view == ResultView::Json {
                     json::result_json(
                         result,
                         &query.cached_json_result,
@@ -330,6 +369,28 @@ pub(super) fn render(
                             )
                         }),
                 )
+                .when(result_view == ResultView::Json && diagnosis_supported, |this| {
+                    let has_diagnosis = query.diagnosis.is_some();
+                    let label = if has_diagnosis {
+                        "View diagnosis"
+                    } else {
+                        "Why is this empty?"
+                    };
+                    this.child(
+                        Button::new(("diagnose-empty-result-json", tab_id))
+                            .secondary()
+                            .compact()
+                            .label(label)
+                            .accessibility_label(label)
+                            .tooltip("Switch to Table view and probe which WHERE condition filtered out every row")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_result_view(tab_id, ResultView::Table, cx);
+                                if !has_diagnosis {
+                                    this.start_empty_result_diagnosis(tab_id, cx);
+                                }
+                            })),
+                    )
+                })
                 .when_some(duration, |this, duration| {
                     this.child(match memory {
                         Some(memory) => {

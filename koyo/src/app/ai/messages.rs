@@ -9,12 +9,26 @@ pub(crate) enum AiRole {
     User,
     Assistant,
     Summary,
+    Thinking,
+    Tool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AiToolTrace {
+    pub(crate) name: String,
+    pub(crate) arguments: String,
+    #[serde(default)]
+    pub(crate) done: bool,
+    #[serde(default)]
+    pub(crate) error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AiMessage {
     pub(crate) role: AiRole,
     pub(crate) content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tool: Option<AiToolTrace>,
 }
 
 impl AiMessage {
@@ -22,6 +36,7 @@ impl AiMessage {
         Self {
             role: AiRole::User,
             content: content.into(),
+            tool: None,
         }
     }
 
@@ -29,6 +44,7 @@ impl AiMessage {
         Self {
             role: AiRole::Assistant,
             content: content.into(),
+            tool: None,
         }
     }
 
@@ -36,8 +52,38 @@ impl AiMessage {
         Self {
             role: AiRole::Summary,
             content: content.into(),
+            tool: None,
         }
     }
+
+    pub(crate) fn thinking(content: impl Into<String>) -> Self {
+        Self {
+            role: AiRole::Thinking,
+            content: content.into(),
+            tool: None,
+        }
+    }
+
+    pub(crate) fn tool_call(name: impl Into<String>, arguments: impl Into<String>) -> Self {
+        Self {
+            role: AiRole::Tool,
+            content: String::new(),
+            tool: Some(AiToolTrace {
+                name: name.into(),
+                arguments: arguments.into(),
+                done: false,
+                error: false,
+            }),
+        }
+    }
+}
+
+fn message_size(message: &AiMessage) -> usize {
+    let tool = message
+        .tool
+        .as_ref()
+        .map_or(0, |tool| tool.name.len() + tool.arguments.len());
+    message.content.len() + tool
 }
 
 #[derive(Clone, Debug)]
@@ -97,13 +143,14 @@ pub(crate) fn transcript_snapshot(messages: &[AiMessage]) -> Vec<AiMessage> {
     let mut snapshot = Vec::new();
     let mut bytes = 0usize;
     for message in messages.iter().rev() {
-        if message.content.trim().is_empty() {
+        if message.role != AiRole::Tool && message.content.trim().is_empty() {
             continue;
         }
+        let size = message_size(message);
         if snapshot.len() >= AI_TRANSCRIPT_LIMIT {
             break;
         }
-        if bytes + message.content.len() > AI_TRANSCRIPT_BYTES {
+        if bytes + size > AI_TRANSCRIPT_BYTES {
             // Keep the newest message even when one answer exceeds the soft
             // byte budget; otherwise a single long reply erases the transcript.
             if snapshot.is_empty() {
@@ -111,11 +158,53 @@ pub(crate) fn transcript_snapshot(messages: &[AiMessage]) -> Vec<AiMessage> {
             }
             break;
         }
-        bytes += message.content.len();
+        bytes += size;
         snapshot.push(message.clone());
     }
     snapshot.reverse();
     snapshot
+}
+
+/// Model-facing transcript: drops UI-only thinking/tool traces, then merges
+/// consecutive assistant messages that were separated by a tool round so
+/// providers keep the same user/assistant alternation as before.
+pub(crate) fn model_transcript_snapshot(messages: &[AiMessage]) -> Vec<AiMessage> {
+    let mut snapshot = Vec::new();
+    let mut bytes = 0usize;
+    for message in messages.iter().rev() {
+        if matches!(message.role, AiRole::Tool | AiRole::Thinking)
+            || message.content.trim().is_empty()
+        {
+            continue;
+        }
+        if snapshot.len() >= AI_TRANSCRIPT_LIMIT {
+            break;
+        }
+        let size = message.content.len();
+        if bytes + size > AI_TRANSCRIPT_BYTES {
+            if snapshot.is_empty() {
+                snapshot.push(message.clone());
+            }
+            break;
+        }
+        bytes += size;
+        snapshot.push(message.clone());
+    }
+    snapshot.reverse();
+    let mut merged: Vec<AiMessage> = Vec::with_capacity(snapshot.len());
+    for mut message in snapshot {
+        message.tool = None;
+        if let Some(last) = merged.last_mut()
+            && last.role == AiRole::Assistant
+            && message.role == AiRole::Assistant
+        {
+            last.content.push_str("\n\n");
+            last.content.push_str(&message.content);
+            continue;
+        }
+        merged.push(message);
+    }
+    merged
 }
 
 /// Keep the live thread bounded. The request snapshot has its own, tighter
@@ -125,7 +214,7 @@ pub(crate) fn trim_thread_messages(messages: &mut Vec<AiMessage>) {
     let mut start = messages.len();
     let mut bytes = 0usize;
     for (index, message) in messages.iter().enumerate().rev() {
-        let next_bytes = bytes.saturating_add(message.content.len());
+        let next_bytes = bytes.saturating_add(message_size(message));
         let too_many = messages.len() - index > AI_THREAD_MESSAGES;
         let too_large = next_bytes > AI_THREAD_BYTES && index + 1 < messages.len();
         if too_many || too_large {
@@ -150,6 +239,74 @@ pub(crate) fn append_ai_delta(messages: &mut Vec<AiMessage>, text: &str) {
     }
 }
 
+pub(crate) fn append_ai_thinking(messages: &mut Vec<AiMessage>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = messages.last_mut()
+        && last.role == AiRole::Thinking
+    {
+        last.content.push_str(text);
+        return;
+    }
+    discard_empty_assistant(messages);
+    messages.push(AiMessage::thinking(text));
+}
+
+pub(crate) fn append_ai_tool_call(messages: &mut Vec<AiMessage>, name: &str, arguments: &str) {
+    discard_empty_assistant(messages);
+    messages.push(AiMessage::tool_call(name, arguments));
+}
+
+pub(crate) fn finish_ai_tool_call(
+    messages: &mut Vec<AiMessage>,
+    name: &str,
+    output: String,
+    error: bool,
+) {
+    if let Some(message) = messages.iter_mut().rev().find(|message| {
+        message.role == AiRole::Tool
+            && message
+                .tool
+                .as_ref()
+                .is_some_and(|tool| tool.name == name && !tool.done)
+    }) {
+        message.content = output;
+        if let Some(tool) = &mut message.tool {
+            tool.done = true;
+            tool.error = error;
+        }
+        return;
+    }
+    messages.push(AiMessage {
+        role: AiRole::Tool,
+        content: output,
+        tool: Some(AiToolTrace {
+            name: name.to_string(),
+            arguments: String::new(),
+            done: true,
+            error,
+        }),
+    });
+}
+
+pub(crate) fn settle_pending_tools(messages: &mut Vec<AiMessage>) {
+    for message in messages.iter_mut() {
+        if message.role != AiRole::Tool {
+            continue;
+        }
+        if let Some(tool) = &mut message.tool
+            && !tool.done
+        {
+            tool.done = true;
+            tool.error = true;
+            if message.content.trim().is_empty() {
+                message.content = "Stopped before the tool returned.".into();
+            }
+        }
+    }
+}
+
 pub(crate) fn discard_empty_assistant(messages: &mut Vec<AiMessage>) {
     if messages
         .last()
@@ -160,6 +317,7 @@ pub(crate) fn discard_empty_assistant(messages: &mut Vec<AiMessage>) {
 }
 
 pub(crate) fn finish_reply(messages: &mut Vec<AiMessage>, error: Option<String>) -> String {
+    settle_pending_tools(messages);
     discard_empty_assistant(messages);
     match error {
         Some(error) => error,
@@ -192,7 +350,9 @@ pub(crate) fn compact_chunks(messages: &[AiMessage], max_bytes: usize) -> Vec<Ve
     let mut current = Vec::new();
     let mut current_bytes = 0usize;
     for message in messages {
-        if message.content.trim().is_empty() {
+        if matches!(message.role, AiRole::Tool | AiRole::Thinking)
+            || message.content.trim().is_empty()
+        {
             continue;
         }
         for part in split_utf8(&message.content, max_bytes) {
@@ -203,6 +363,7 @@ pub(crate) fn compact_chunks(messages: &[AiMessage], max_bytes: usize) -> Vec<Ve
             current.push(AiMessage {
                 role: message.role,
                 content: part.to_string(),
+                tool: None,
             });
             current_bytes += part.len();
         }
