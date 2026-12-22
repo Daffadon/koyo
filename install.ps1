@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Daffadon/koyo/main/install.ps1 | iex"
 #
 # The installer is per-user and does not require administrator rights.
-# Pin a release with: $env:KOYO_VERSION = "v0.3.35"
+# Pin a release with: $env:KOYO_VERSION = "v0.3.36"
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
