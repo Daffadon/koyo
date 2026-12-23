@@ -9,6 +9,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::widgets::{input_box, textarea_box};
 use crate::app::{AiProvider, AiReasoning, KoyoApp, Palette, model_details};
 
 mod message;
@@ -383,24 +384,24 @@ pub(super) fn render(
             v_flex()
                 .gap_1()
                 .child(label_text("API key", palette))
-                .child(
+                .child(input_box(
                     Input::new(&app.ai.api_key_input)
                         .aria_label("AI API key")
-                        .w_full()
-                        .with_size(Size::Small),
-                ),
+                        .w_full(),
+                    palette,
+                )),
         )
         .when(show_base_url, |this| {
             this.child(
                 v_flex()
                     .gap_1()
                     .child(label_text("Base URL", palette))
-                    .child(
+                    .child(input_box(
                         Input::new(&app.ai.base_url_input)
                             .aria_label("AI base URL")
-                            .w_full()
-                            .with_size(Size::Small),
-                    )
+                            .w_full(),
+                        palette,
+                    ))
                     .child(hint_text(base_url_hint, palette)),
             )
         })
@@ -430,21 +431,13 @@ pub(super) fn render(
             v_flex()
                 .gap_1()
                 .child(label_text("System prompt (optional)", palette))
-                .child(
-                    div()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(palette.border)
-                        .bg(palette.background)
-                        .p_2()
-                        .child(
-                            Textarea::new(&app.ai.config_input)
-                                .aria_label("AI system prompt")
-                                .w_full()
-                                .h(px(120.0))
-                                .bordered(false),
-                        ),
-                ),
+                .child(textarea_box(
+                    Textarea::new(&app.ai.config_input)
+                        .aria_label("AI system prompt")
+                        .w_full()
+                        .h(px(120.0)),
+                    palette,
+                )),
         )
         .child(
             v_flex()
@@ -619,24 +612,19 @@ pub(super) fn render(
         )
         .child(
             div()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .p_2()
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "enter" && !event.keystroke.modifiers.shift {
                         cx.stop_propagation();
                         this.send_ai_message(window, cx);
                     }
                 }))
-                .child(
+                .child(textarea_box(
                     Textarea::new(&app.ai.input)
                         .aria_label("Message the database assistant")
                         .w_full()
-                        .bordered(false)
                         .disabled(app.ai.pending),
-                ),
+                    palette,
+                )),
         )
         .child(
             h_flex()

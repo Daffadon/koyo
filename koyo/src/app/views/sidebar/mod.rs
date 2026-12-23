@@ -273,7 +273,8 @@ impl KoyoApp {
             })
             .and_then(|focused| match &focused.body {
                 TabBody::Table(table) => Some((table.schema.clone(), table.table.clone())),
-                TabBody::Query(_) | TabBody::Erd(_) => None,
+                TabBody::Query(query) => query.definition_target.clone(),
+                TabBody::Erd(_) => None,
             });
 
         v_flex()

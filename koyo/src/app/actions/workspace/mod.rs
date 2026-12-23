@@ -172,6 +172,8 @@ impl KoyoApp {
                 confirm: None,
                 parameters: None,
                 export: None,
+                sql_runner: None,
+                sql_runner_focus: cx.focus_handle(),
                 quick_open: None,
                 next_tab_id: 1,
                 allow_close: false,
@@ -316,6 +318,7 @@ impl KoyoApp {
             || self.workspace.confirm.is_some()
             || self.workspace.parameters.is_some()
             || self.workspace.export.is_some()
+            || self.workspace.sql_runner.is_some()
             || self.workspace.quick_open.is_some()
     }
 
@@ -414,14 +417,28 @@ impl KoyoApp {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let return_focus = self
+            .focused_query_editor()
+            .map(|editor| editor.read(cx).focus_handle(cx).clone());
+        self.confirm_deferred_returning(title, description, return_focus, action, cx);
+    }
+
+    /// Confirmation raised from a modal dialog that must regain focus after
+    /// the user confirms or cancels.
+    pub(crate) fn confirm_deferred_returning(
+        &mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        return_focus: Option<FocusHandle>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.workspace.confirm = Some(ConfirmState {
             title: title.into(),
             description: description.into(),
             action: std::rc::Rc::new(action),
             close_window: false,
-            return_focus: self
-                .focused_query_editor()
-                .map(|editor| editor.read(cx).focus_handle(cx).clone()),
+            return_focus,
         });
         let window_handle = self.window_handle;
         let focus = self.workspace.confirm_focus.clone();

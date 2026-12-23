@@ -78,6 +78,14 @@ impl KoyoApp {
     pub(crate) fn disconnect_session(&mut self, session_id: Uuid) {
         self.workspace.catalog_generations.remove(&session_id);
         self.workspace.session_transactions.remove(&session_id);
+        if self
+            .workspace
+            .sql_runner
+            .as_ref()
+            .is_some_and(|dialog| dialog.session_id == session_id)
+        {
+            self.workspace.sql_runner = None;
+        }
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
             if let Err(error) = database::disconnect(&manager, session_id).await {
@@ -573,23 +581,27 @@ impl KoyoApp {
     }
 
     pub(crate) fn session_is_busy(&self, session_id: Uuid) -> bool {
-        self.workspace.tabs.iter().any(|tab| {
-            tab.connection
-                .as_ref()
-                .is_some_and(|connection| connection.session_id == session_id)
-                && (tab.catalog_loading
-                    || tab
-                        .body
-                        .table()
-                        .is_some_and(|table| table.foreign_keys_loading)
-                    || match &tab.body {
-                        TabBody::Query(query) => query.running || query.cancelling,
-                        TabBody::Table(table) => {
-                            table.loading || table.cancelling || table.exporting
-                        }
-                        TabBody::Erd(erd) => erd.loading,
-                    })
-        })
+        self.workspace
+            .sql_runner
+            .as_ref()
+            .is_some_and(|dialog| dialog.running && dialog.session_id == session_id)
+            || self.workspace.tabs.iter().any(|tab| {
+                tab.connection
+                    .as_ref()
+                    .is_some_and(|connection| connection.session_id == session_id)
+                    && (tab.catalog_loading
+                        || tab
+                            .body
+                            .table()
+                            .is_some_and(|table| table.foreign_keys_loading)
+                        || match &tab.body {
+                            TabBody::Query(query) => query.running || query.cancelling,
+                            TabBody::Table(table) => {
+                                table.loading || table.cancelling || table.exporting
+                            }
+                            TabBody::Erd(erd) => erd.loading,
+                        })
+            })
     }
 
     fn session_is_tracked(&self, session_id: Uuid) -> bool {
@@ -753,6 +765,41 @@ impl KoyoApp {
         self.disconnect_session(session_id);
         self.workspace.status = notice.to_string();
         cx.notify();
+    }
+
+    /// Disconnect a saved profile on behalf of the MCP Agent Bridge. The bridge
+    /// cannot answer a UI confirmation, so busy connections are refused and
+    /// idle connections close immediately.
+    pub(crate) fn disconnect_profile_for_bridge(
+        &mut self,
+        profile_id: Uuid,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
+        if self.workspace.tabs.iter().any(|tab| {
+            tab.connecting
+                && tab
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.id == profile_id)
+        }) {
+            return Err(
+                "Connection is still starting. Wait for it to finish before disconnecting.".into(),
+            );
+        }
+        if self.profile_session_ids(profile_id).is_empty() {
+            return Ok(false);
+        }
+        if self.profile_needs_disconnect_confirm(profile_id) {
+            return Err("Connection has running work, staged edits, an export, or an open transaction. Finish or cancel it in Koyo before disconnecting.".into());
+        }
+        self.disconnect_profile(
+            profile_id,
+            "Disconnected by agent.",
+            DisconnectReason::Manual,
+            false,
+            cx,
+        );
+        Ok(true)
     }
 
     /// Disconnect every tab and parked session for a profile.

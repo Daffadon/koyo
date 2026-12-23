@@ -2,6 +2,7 @@
 
 mod pool;
 mod query;
+mod script;
 mod session;
 
 pub use pool::is_connection_lost;
@@ -9,7 +10,13 @@ pub use query::{
     apply_grid_changes, list_all_foreign_keys, list_column_catalog, list_database_metadata,
     list_foreign_keys, list_indexes, list_schema_objects, list_tables, load_table_page, run_sql,
 };
+pub use script::{
+    ScriptEvent, ScriptFailure, ScriptFile, ScriptFileReport, ScriptFileStatus, ScriptProgress,
+    ScriptRunReport, run_script,
+};
 pub use session::{SessionManager, cancel_query, connect, disconnect, ping, transaction_open};
+
+pub use crate::sql_script::supports_transactional_script;
 
 #[cfg(test)]
 use pool::{CancelState, should_pin, should_release_pinned};

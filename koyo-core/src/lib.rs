@@ -6,6 +6,7 @@ mod mssql;
 mod mysql;
 mod oracle;
 mod postgres;
+pub mod sql_script;
 mod sqlite;
 pub mod storage;
 

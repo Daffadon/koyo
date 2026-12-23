@@ -25,6 +25,7 @@ impl KoyoApp {
             || self.workspace.dialog.is_some()
             || self.workspace.confirm.is_some()
             || self.workspace.export.is_some()
+            || self.workspace.sql_runner.is_some()
         {
             return;
         }

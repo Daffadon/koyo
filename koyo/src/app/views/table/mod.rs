@@ -294,8 +294,9 @@ pub(super) fn render(
         });
 
     // Keep Cancel mounted when idle. Loading is often shorter than one
-    // animation frame; toggling the button in and out is what flickers.
-    let cancel_disabled = !loading || cancelling || !cancel_supported;
+    // animation frame; toggling the button in and out is what flickers. It is
+    // invisible unless a load is running so it cannot be confused with
+    // Discard, which clears staged edits.
     actions = actions
         .when(loading, |this| {
             this.child(
@@ -308,24 +309,33 @@ pub(super) fn render(
                     .child(Spinner::new().with_size(Size::Small).color(palette.muted)),
             )
         })
-        .child(
+        .child(if cancel_supported {
             Button::new(("cancel-table", tab_id))
                 .secondary()
                 .compact()
                 .icon(IconName::Square)
                 .label("Cancel")
-                .disabled(cancel_disabled)
-                .when(cancel_disabled, |this| this.text_color(palette.foreground))
+                .disabled(cancelling)
+                .when(!loading, |this| this.invisible())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.cancel_task(tab_id, true, cx);
-                })),
-        )
+                }))
+                .into_any_element()
+        } else {
+            div()
+                .text_xs()
+                .text_color(palette.warning)
+                .when(!loading, |this| this.invisible())
+                .child("Oracle beta cannot cancel")
+                .into_any_element()
+        })
         .child(
             Button::new(("discard-changes", tab_id))
                 .secondary()
                 .compact()
                 .icon(IconName::Close)
                 .label("Discard")
+                .tooltip("Discard staged changes")
                 .disabled(!has_staged || loading || !connected)
                 .when(!has_staged || loading || !connected, |this| {
                     this.text_color(palette.foreground)
@@ -340,6 +350,7 @@ pub(super) fn render(
                 .compact()
                 .icon(IconName::Check)
                 .label("Apply changes")
+                .tooltip("Apply staged changes (Ctrl/Cmd + S)")
                 .disabled(!has_staged || loading || !connected)
                 .when(!has_staged || loading || !connected, |this| {
                     this.text_color(palette.foreground)
@@ -588,7 +599,7 @@ pub(super) fn render(
                                 .compact()
                                 .icon(IconName::ChevronLeft)
                                 .accessibility_label("Previous page")
-                                .tooltip("Previous page")
+                                .tooltip("Previous page (Ctrl + Left)")
                                 .disabled(loading || !connected || offset == 0)
                                 .when(loading || !connected || offset == 0, |this| {
                                     this.text_color(palette.foreground)
@@ -608,7 +619,7 @@ pub(super) fn render(
                                 .compact()
                                 .icon(IconName::ChevronRight)
                                 .accessibility_label("Next page")
-                                .tooltip("Next page")
+                                .tooltip("Next page (Ctrl + Right)")
                                 .disabled(next_disabled)
                                 .when(next_disabled, |this| this.text_color(palette.foreground))
                                 .on_click(cx.listener(move |this, _, window, cx| {

@@ -443,6 +443,7 @@ impl KoyoApp {
             });
             query.starter = sql.into();
             query.definition_kind = Some(kind);
+            query.definition_target = Some((schema.clone(), name.clone()));
         }
         let connected = shared.is_some();
         tab.connection = shared;

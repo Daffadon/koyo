@@ -378,8 +378,8 @@ fn user_prompt_appends_to_core_instead_of_replacing_it() {
     assert!(custom.ends_with("Prefer PostgreSQL syntax."));
 }
 
-#[test]
-fn schema_tools_list_tables_and_columns() {
+#[tokio::test]
+async fn schema_tools_list_tables_and_columns() {
     let context = AiToolContext {
         engine: Some(Engine::Postgres),
         database: "shop".into(),
@@ -441,19 +441,26 @@ fn schema_tools_list_tables_and_columns() {
             }))
     );
 
-    let columns =
-        list_columns_tool(&serde_json::json!({"table": "users"}), &context).expect("columns tool");
+    let columns = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({"table": "users"}), &context)
+        .await
+        .expect("columns tool");
     assert_eq!(columns["schema"], "public");
     assert_eq!(columns["columns"][0]["name"], "id");
     assert_eq!(columns["columns"][0]["primary_key"], true);
     assert_eq!(columns["columns"][1]["data_type"], "text");
 }
 
-#[test]
-fn schema_tools_report_missing_connection_and_ambiguous_relations() {
+#[tokio::test]
+async fn schema_tools_report_missing_connection_and_ambiguous_relations() {
     let empty = AiToolContext::default();
     assert!(list_tables_tool(&empty).is_err());
-    assert!(resolve_relation(&serde_json::json!({"table": "users"}), &empty).is_err());
+    assert!(
+        AiToolKind::ListColumns
+            .execute_value(serde_json::json!({"table": "users"}), &empty)
+            .await
+            .is_err()
+    );
 
     let ambiguous = AiToolContext {
         tables: vec![
@@ -468,26 +475,339 @@ fn schema_tools_report_missing_connection_and_ambiguous_relations() {
                 editable: true,
             },
         ],
+        columns: vec![ColumnCatalogEntry {
+            schema: "two".into(),
+            table: "users".into(),
+            column: "id".into(),
+            data_type: "integer".into(),
+            nullable: false,
+            primary_key: true,
+        }],
         ..Default::default()
     };
-    let error = resolve_relation(&serde_json::json!({"table": "users"}), &ambiguous)
+    let error = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({"table": "users"}), &ambiguous)
+        .await
         .expect_err("ambiguous relation");
     assert!(error.contains("multiple schemas"));
-    assert_eq!(
-        resolve_relation(
-            &serde_json::json!({"schema": "two", "table": "users"}),
-            &ambiguous
+    let columns = AiToolKind::ListColumns
+        .execute_value(
+            serde_json::json!({"schema": "two", "table": "users"}),
+            &ambiguous,
         )
-        .expect("schema disambiguates"),
-        ("two".into(), "users".into())
+        .await
+        .expect("schema disambiguates");
+    assert_eq!(columns["schema"], "two");
+}
+
+#[tokio::test]
+async fn tool_registry_validates_typed_arguments() {
+    let context = AiToolContext {
+        engine: Some(Engine::Postgres),
+        database: "shop".into(),
+        tables: vec![TableSummary {
+            schema: "public".into(),
+            name: "users".into(),
+            editable: true,
+        }],
+        ..Default::default()
+    };
+
+    let tables = AiToolKind::ListTables
+        .execute_value(serde_json::json!({}), &context)
+        .await
+        .expect("typed list_tables");
+    assert_eq!(tables["database"], "shop");
+
+    let wrong_type = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({ "table": 12 }), &context)
+        .await
+        .expect_err("wrong argument type");
+    assert!(
+        wrong_type.contains("Invalid tool arguments"),
+        "{wrong_type}"
     );
+
+    let missing_table = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({}), &context)
+        .await
+        .expect_err("missing table");
+    assert_eq!(missing_table, "Missing required string argument `table`.");
+
+    let non_object = execute_tool_result(
+        &AiToolCall {
+            id: "call_1".into(),
+            name: "list_tables".into(),
+            arguments: "[]".into(),
+        },
+        &context,
+    )
+    .await
+    .expect_err("non-object arguments");
+    assert_eq!(non_object, "Tool arguments must be a JSON object.");
+
+    let unknown = execute_tool_result(
+        &AiToolCall {
+            id: "call_2".into(),
+            name: "drop_database".into(),
+            arguments: "{}".into(),
+        },
+        &context,
+    )
+    .await
+    .expect_err("unknown tool");
+    assert_eq!(unknown, "Unknown tool `drop_database`.");
+}
+
+#[tokio::test]
+async fn list_objects_filters_schema_and_kind() {
+    let context = AiToolContext {
+        engine: Some(Engine::Postgres),
+        database: "shop".into(),
+        tables: vec![TableSummary {
+            schema: "public".into(),
+            name: "users".into(),
+            editable: true,
+        }],
+        objects: vec![
+            SchemaObject {
+                schema: "public".into(),
+                name: "active_users".into(),
+                kind: SchemaObjectKind::View,
+            },
+            SchemaObject {
+                schema: "public".into(),
+                name: "audit".into(),
+                kind: SchemaObjectKind::Function,
+            },
+            SchemaObject {
+                schema: "upstream".into(),
+                name: "touch_updated".into(),
+                kind: SchemaObjectKind::Trigger,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let all = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({}), &context)
+        .await
+        .expect("all objects");
+    let objects = all["objects"].as_array().expect("objects array");
+    assert_eq!(objects.len(), 4);
+    assert!(objects.iter().any(|object| {
+        object["schema"] == "public" && object["name"] == "users" && object["kind"] == "table"
+    }));
+    assert!(objects.iter().any(|object| object["kind"] == "view"));
+    assert!(objects.iter().any(|object| object["kind"] == "function"));
+    assert!(objects.iter().any(|object| object["kind"] == "trigger"));
+
+    let functions = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({ "kind": "functions" }), &context)
+        .await
+        .expect("functions");
+    assert_eq!(
+        functions["objects"].as_array().map(Vec::len),
+        Some(1),
+        "{functions}"
+    );
+    assert_eq!(functions["objects"][0]["name"], "audit");
+
+    let schema = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({ "schema": "UPSTREAM" }), &context)
+        .await
+        .expect("schema filter");
+    assert_eq!(schema["objects"].as_array().map(Vec::len), Some(1));
+    assert_eq!(schema["objects"][0]["name"], "touch_updated");
+
+    let invalid = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({ "kind": "sequence" }), &context)
+        .await
+        .expect_err("invalid kind");
+    assert!(invalid.contains("Unknown object kind"), "{invalid}");
+}
+
+#[test]
+fn assistant_tools_exclude_dangerous_bridge_tools() {
+    let assistant = assistant_tool_specs();
+    assert_eq!(assistant.len(), 6);
+    assert!(assistant.iter().all(|spec| {
+        !AiToolKind::from_name(spec.name)
+            .expect("known tool")
+            .dangerous()
+    }));
+    assert!(tool_specs().iter().any(|spec| spec.name == "run_query"));
+    assert!(
+        tool_specs()
+            .iter()
+            .any(|spec| spec.name == "execute_mutation")
+    );
+}
+
+#[tokio::test]
+async fn assistant_refuses_dangerous_tools() {
+    let context = AiToolContext::default();
+    let error = execute_tool_result(
+        &AiToolCall {
+            id: "call_1".into(),
+            name: "execute_mutation".into(),
+            arguments: r#"{"sql":"DROP TABLE users"}"#.into(),
+        },
+        &context,
+    )
+    .await
+    .expect_err("dangerous tool refused");
+    assert!(
+        error.contains("not available to the in-app assistant"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn dangerous_tools_query_and_mutate_sqlite_with_guards() {
+    use std::sync::Arc;
+
+    use koyo_core::SessionManager;
+    use koyo_core::database;
+    use koyo_core::models::{ConnectionProfile, SslMode};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let database_path = std::env::temp_dir().join(format!("koyo-ai-tools-{}.db", Uuid::new_v4()));
+    let manager = Arc::new(SessionManager::default());
+    let profile = ConnectionProfile {
+        id: Uuid::new_v4(),
+        name: "ai tools test".into(),
+        engine: Engine::Sqlite,
+        host: String::new(),
+        port: 0,
+        database: String::new(),
+        username: String::new(),
+        ssl_mode: SslMode::Disable,
+        sqlite_path: database_path.display().to_string(),
+    };
+    let connection = database::connect(&manager, &profile, "")
+        .await
+        .expect("connect sqlite");
+    let context = AiToolContext {
+        manager: Some(manager.clone()),
+        session_id: Some(connection.session_id),
+        engine: Some(Engine::Sqlite),
+        database: "ai-tools.db".into(),
+        tables: vec![TableSummary {
+            schema: "main".into(),
+            name: "users".into(),
+            editable: true,
+        }],
+        ..Default::default()
+    };
+
+    let created = AiToolKind::ExecuteMutation
+        .execute_value(
+            json!({"sql": "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)"}),
+            &context,
+        )
+        .await
+        .expect("create table");
+    assert_eq!(created["committed"], true);
+
+    let inserted = AiToolKind::ExecuteMutation
+        .execute_value(
+            json!({"sql": "INSERT INTO users (id, name) VALUES (1, 'Alice'), (2, 'Bob')"}),
+            &context,
+        )
+        .await
+        .expect("insert rows");
+    assert!(
+        inserted["affected_rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|count| count == 2)),
+        "{inserted}"
+    );
+
+    let rows = AiToolKind::GetTableData
+        .execute_value(json!({"table": "users", "limit": 10}), &context)
+        .await
+        .expect("table rows");
+    assert_eq!(rows["rows"].as_array().map(Vec::len), Some(2));
+    assert_eq!(rows["rows"][0][1], "Alice");
+    assert_eq!(rows["columns"][1]["name"], "name");
+
+    let query = AiToolKind::RunQuery
+        .execute_value(
+            json!({"sql": "SELECT name FROM users ORDER BY id"}),
+            &context,
+        )
+        .await
+        .expect("select query");
+    assert_eq!(query["result_sets"][0]["rows"][0][0], "Alice");
+
+    let write_in_query = AiToolKind::RunQuery
+        .execute_value(json!({"sql": "DELETE FROM users"}), &context)
+        .await
+        .expect_err("write rejected by query tool");
+    assert!(write_in_query.contains("read-only"), "{write_in_query}");
+
+    let unfiltered = AiToolKind::ExecuteMutation
+        .execute_value(json!({"sql": "DELETE FROM users"}), &context)
+        .await
+        .expect_err("unfiltered delete rejected");
+    assert!(unfiltered.contains("allow_unfiltered"), "{unfiltered}");
+
+    let transaction = AiToolKind::ExecuteMutation
+        .execute_value(json!({"sql": "BEGIN"}), &context)
+        .await
+        .expect_err("transaction control rejected");
+    assert!(transaction.contains("Transaction control"), "{transaction}");
+
+    let read_in_mutation = AiToolKind::ExecuteMutation
+        .execute_value(json!({"sql": "SELECT 1"}), &context)
+        .await
+        .expect_err("read-only statement rejected by mutation tool");
+    assert!(read_in_mutation.contains("run_query"), "{read_in_mutation}");
+
+    let deleted = AiToolKind::ExecuteMutation
+        .execute_value(
+            json!({"sql": "DELETE FROM users", "allow_unfiltered": true}),
+            &context,
+        )
+        .await
+        .expect("explicit unfiltered delete");
+    assert_eq!(deleted["committed"], true);
+    let after = AiToolKind::RunQuery
+        .execute_value(
+            json!({"sql": "SELECT COUNT(*) AS count FROM users"}),
+            &context,
+        )
+        .await
+        .expect("count after delete");
+    assert_eq!(after["result_sets"][0]["rows"][0][0], "0");
+
+    database::disconnect(&manager, connection.session_id)
+        .await
+        .expect("disconnect");
+    let _ = std::fs::remove_file(database_path);
+}
+
+#[test]
+fn tool_registry_specs_match_kinds() {
+    let specs = tool_specs();
+    assert_eq!(specs.len(), AiToolKind::ALL.len());
+    for (spec, kind) in specs.iter().zip(AiToolKind::ALL) {
+        assert_eq!(spec.name, kind.name());
+        assert_eq!(spec.description, kind.description());
+        assert_eq!(AiToolKind::from_name(spec.name), Some(kind));
+        assert_eq!(spec.parameters["type"], "object");
+    }
 }
 
 #[test]
 fn tool_calls_are_encoded_in_provider_requests() {
     let tools = tool_specs();
     assert!(tools.iter().any(|tool| tool.name == "list_tables"));
+    assert!(tools.iter().any(|tool| tool.name == "list_objects"));
     assert!(tools.iter().any(|tool| tool.name == "list_columns"));
+    assert!(tools.iter().any(|tool| tool.name == "list_constraints"));
     assert!(tools.iter().any(|tool| tool.name == "list_indexes"));
     assert!(tools.iter().any(|tool| tool.name == "list_foreign_keys"));
 

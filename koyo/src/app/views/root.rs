@@ -5,13 +5,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{CursorStyle, InteractiveElement};
 
-use super::{connection, query, table, widgets};
+use super::{connection, query, sql_runner, table, widgets};
 use crate::app::*;
 use crate::{
-    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram, FocusErdSearch, FormatQuery,
-    MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight, NewConnection, NewTab, NextTab,
-    OpenSettings, PreviousTab, QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment,
-    ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
+    ApplyTableChanges, CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram,
+    FocusErdSearch, FormatQuery, MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight,
+    NewConnection, NewTab, NextTab, NextTablePage, OpenSettings, PreviousTab, PreviousTablePage,
+    QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment, ToggleSidebar, ZoomDiagramIn,
+    ZoomDiagramOut,
 };
 
 const AI_DIVIDER_WIDTH: f32 = 6.0;
@@ -83,6 +84,11 @@ impl Render for KoyoApp {
             .export
             .as_ref()
             .map(|dialog| super::export::render_export(dialog, &palette, cx));
+        let sql_runner = self
+            .workspace
+            .sql_runner
+            .as_ref()
+            .map(|dialog| sql_runner::render(dialog, &palette, cx));
         let quick_open = self
             .workspace
             .quick_open
@@ -383,6 +389,24 @@ impl Render for KoyoApp {
                 }
                 this.refresh_active_table(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ApplyTableChanges, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.apply_active_table_changes(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTablePage, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.step_active_table_page(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTablePage, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.step_active_table_page(1, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CompleteFilter, window, cx| {
                 if this.workspace_shortcuts_blocked() {
                     return;
@@ -449,6 +473,7 @@ impl Render for KoyoApp {
             .when_some(dialog, |this, dialog| this.child(dialog))
             .when_some(cell_edit, |this, editor| this.child(editor))
             .when_some(export, |this, export| this.child(export))
+            .when_some(sql_runner, |this, runner| this.child(runner))
             .when_some(quick_open, |this, quick_open| this.child(quick_open))
             .when_some(parameters, |this, parameters| this.child(parameters))
             .when_some(confirm, |this, confirm| this.child(confirm))

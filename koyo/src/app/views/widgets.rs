@@ -246,13 +246,14 @@ pub(super) fn render_cell_editor(
                             "Enter a value:"
                         }),
                 )
-                .child(
+                .child(style_input(
                     InputGroup::new("cell-value-group")
                         .w_full()
                         .min_h(px(120.0))
                         .input(Textarea::new(&edit.input).aria_label("Cell value"))
                         .disabled(!value_mode),
-                )
+                    palette,
+                ))
                 .when(insert, |this| {
                     this.child(
                         h_flex()
@@ -401,6 +402,43 @@ pub(super) fn field_label(label: &'static str, palette: &Palette) -> impl IntoEl
     div().text_xs().text_color(palette.muted).child(label)
 }
 
+/// Shared surface for text inputs: a quiet recessed well with a subtle edge
+/// that takes the theme accent on focus (the focus border uses `theme.ring`).
+pub(super) fn style_input<T: Styled>(element: T, palette: &Palette) -> T {
+    element
+        .bg(palette.input_bg)
+        .border_1()
+        .border_color(palette.input_border)
+        .rounded(px(8.0))
+}
+
+pub(super) fn input_box(input: Input, palette: &Palette) -> Input {
+    style_input(input.with_size(Size::Medium), palette)
+}
+
+pub(super) fn textarea_box(textarea: Textarea, palette: &Palette) -> Textarea {
+    style_input(textarea.with_size(Size::Medium), palette)
+}
+
+pub(super) fn search_input(
+    input: &Entity<InputState>,
+    label: impl Into<SharedString>,
+    palette: &Palette,
+) -> Input {
+    input_box(
+        Input::new(input)
+            .aria_label(label)
+            .w_full()
+            .cleanable(true)
+            .prefix(
+                Icon::new(IconName::Search)
+                    .with_size(Size::Small)
+                    .text_color(palette.muted),
+            ),
+        palette,
+    )
+}
+
 pub(super) fn input_field(
     label: &'static str,
     input: &Entity<InputState>,
@@ -412,12 +450,13 @@ pub(super) fn input_field(
         .min_w(px(0.0))
         .gap_1()
         .child(field_label(label, palette))
-        .child(
+        .child(input_box(
             Input::new(input)
                 .aria_label(label)
                 .w_full()
                 .disabled(disabled),
-        )
+            palette,
+        ))
 }
 
 fn quick_open_kind_icon(kind: SchemaObjectKind) -> IconName {
@@ -577,20 +616,11 @@ pub(super) fn render_quick_open(
                         .text_color(palette.muted)
                         .child(format!("Quick open · {count} object(s)")),
                 )
-                .child(
-                    div().px_3().pb_3().child(
-                        Input::new(&open.input)
-                            .aria_label("Quick open database object")
-                            .w_full()
-                            .cleanable(true)
-                            .with_size(Size::Small)
-                            .prefix(
-                                Icon::new(IconName::Search)
-                                    .with_size(Size::Small)
-                                    .text_color(palette.muted),
-                            ),
-                    ),
-                )
+                .child(div().px_3().pb_3().child(search_input(
+                    &open.input,
+                    "Quick open database object",
+                    palette,
+                )))
                 .child(
                     v_flex()
                         .id("quick-open-results")
@@ -692,13 +722,14 @@ pub(super) fn render_parameters(
                                                 div()
                                                     .flex_1()
                                                     .min_w(px(0.0))
-                                                    .child(
+                                                    .child(input_box(
                                                         Input::new(&field.input)
                                                             .aria_label(format!(
                                                                 "Value for {label}"
                                                             ))
                                                             .w_full(),
-                                                    ),
+                                                        palette,
+                                                    )),
                                             )
                                             .child(
                                                 Checkbox::new(("parameter-raw", index))

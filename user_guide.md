@@ -192,6 +192,21 @@ SQLite accepts one statement per run. Other engines may accept multi-statement s
 
 Plain `DELETE` or `UPDATE` without a `WHERE` clause, and destructive DDL such as `TRUNCATE` or `DROP`, asks for confirmation first.
 
+### Running SQL files
+
+For migration-style batches, use **Run SQL files** from the explorer toolbar next to ERD. The dialog targets the connection that owns the explorer and is stateless: files are not added to a migration history, and uploading the same files again runs them again.
+
+- Drag `.sql` files, a folder, or a `.zip` archive anywhere onto the dialog, or click **Browse...** to pick files.
+- `.zip` archives are read in memory; directories, macOS metadata, unsafe paths, and non-`.sql` entries are skipped. Archives with one shared root folder have that folder stripped.
+- Files ending in `.up.sql` or `.down.sql` are detected as migrations. **Run Up** runs them in ascending version order; **Run Down** runs them in reverse version order. Other files get a plain **Run** action in name order. A mixed batch shows every applicable button.
+- Mismatched up/down names and duplicate versions for one direction block those files until removed. A missing pair is only a note; a `.down.sql` without an `.up.sql` can still run for recovery.
+- Select a file to preview its SQL, statement count, size, and any risk. Destructive statements ask for confirmation before the run.
+- **Run in a transaction** is on by default for PostgreSQL, SQLite, and SQL Server. MySQL, MariaDB, Oracle, and D1 commit DDL immediately, so the option is disabled and a failure can leave partial changes. The outer transaction is also disabled automatically when a file contains `BEGIN`, `COMMIT`, `ROLLBACK`, or `SET autocommit`.
+- Files run in order and stop at the first error. The result banner names the failing file and statement and says whether the batch rolled back or may have partially applied. The connection catalog refreshes after statements run.
+- **Cancel run** stops the current statement where the engine supports it. Oracle beta and D1 cannot cancel. Closing the dialog requires cancelling an active run first.
+
+Limits: up to 200 files, 2 MB per `.sql` file, 20 MB total, and 64 MB per `.zip` archive. SQL files must be UTF-8.
+
 ---
 
 ## Chapter 5. Query Parameters
@@ -297,7 +312,7 @@ The table toolbar provides:
 - **Refresh** — reload the current page (`F5`).
 - **CSV** — export the table.
 - **Add row** — stage a new row.
-- **Apply changes**, **Discard**, and **Cancel** for staged edits.
+- **Apply changes** (`Ctrl/Cmd + S`), **Discard**, and **Cancel** for staged edits.
 - **Select all**, **Delete selected**, and **Clear** when rows are selected.
 - Previous and next page controls.
 
@@ -447,7 +462,7 @@ Lists live connections without a visible tab. **Disconnect unused** closes them.
 
 ### Agent Bridge
 
-Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed (`list_tables`, `list_columns`, `list_indexes`, `list_foreign_keys`), generate or regenerate the bearer token, and copy the endpoint and token. Tool and token changes apply immediately while the bridge is running.
+Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed, generate or regenerate the bearer token, and copy the endpoint and token. Read-only schema and connection-search tools (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`, `search_connections`) are on by default. Dangerous tools (`get_table_data`, `run_query`, `execute_mutation`, `connect_connection`, `disconnect_connection`) are off by default and ask for confirmation before enabling. Tool and token changes apply immediately while the bridge is running.
 
 ### About
 
@@ -491,17 +506,17 @@ The output-token cap is not a user setting. Koyo derives it from the selected mo
 
 Provider names are case-insensitive. Cloud providers use their fixed endpoints by default; only `ollama` exposes a configurable `base_url` for new configurations.
 
-Schema metadata is not attached by default. The assistant gets it on demand through read-only tools: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`, scoped to the active connection. Only the tool results requested for the current question are sent back to the provider. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read row data. Generated SQL must still be run through the normal editor and confirmation flow.
+Schema metadata is not attached by default. The assistant gets it on demand through read-only tools: `list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, and `list_foreign_keys`, scoped to the active connection. Only the tool results requested for the current question are sent back to the provider. Rows, credentials, hosts, and file paths are not sent. The in-app assistant stays read-only: it cannot execute SQL or read row data. Generated SQL must still be run through the normal editor and confirmation flow.
 
 ### Agent Bridge (MCP)
 
-Agent Bridge is a separate, off-by-default feature for editors and coding agents that speak the Model Context Protocol (MCP). Koyo runs an MCP Streamable HTTP server on loopback and exposes read-only schema tools for the active connection.
+Agent Bridge is a separate, off-by-default feature for editors and coding agents that speak the Model Context Protocol (MCP). Koyo runs an MCP Streamable HTTP server on loopback and exposes read-only schema tools for the active connection, saved-connection search, plus optional dangerous data, SQL, and connection tools that are off by default.
 
 #### Set up the bridge
 
 1. Open **Settings → Agent Bridge**.
 2. Check **Enable Agent Bridge**.
-3. Choose which tools are exposed: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
+3. Choose which tools are exposed. Read-only schema and connection-search tools (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`, `search_connections`) are on by default. Dangerous tools (`get_table_data`, `run_query`, `execute_mutation`, `connect_connection`, `disconnect_connection`) are off by default; each asks for confirmation before it is enabled. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
 4. Click **Generate token** (or **Generate new token** to rotate it). Enabling the bridge with no token generates one automatically. Copy the endpoint and token.
 
 The endpoint is usually `http://127.0.0.1:47810/mcp`. If port 47810 is busy, Koyo falls back to another loopback port and shows the real endpoint in Settings. The token is stored encrypted in `state.enc`; rotating it immediately invalidates clients using the old one.
@@ -553,8 +568,9 @@ A successful response lists the enabled tools. `401` means the token is missing,
 
 #### How agents use it
 
-- Tools are scoped to the active connection and read fresh for each request, so switching tabs changes what agents see. `tools/list` works without a connection, but schema tool calls return a "No active database connection" error until a connection tab is open.
-- Rows, credentials, hosts, and file paths are never returned. The bridge cannot execute SQL; agents write SQL for the user to review and run in Koyo.
+- Schema tools are scoped to the active connection and read fresh for each request, so switching tabs changes what agents see. `tools/list` and `search_connections` work without a connection. `connect_connection` opens a saved profile by `profile_id` or unique `name` (using stored credentials), reuses a live or parked session when one exists, makes it the active connection, and waits for its schema catalog so the next schema call has data. Schema tool calls return a "No active database connection" error until a connection is active.
+- `disconnect_connection` closes all tabs and idle sessions for a saved profile. It refuses while a query or export is running, edits are staged, or a transaction is open, because an MCP client cannot answer Koyo's confirmation prompt. `search_connections` returns profile ids, names, engines, databases, and connection status; hosts, credentials, usernames, and SQLite file paths are never returned.
+- With only the default schema and connection-search tools enabled, rows, credentials, hosts, and file paths are never returned and SQL cannot be executed. If you enable dangerous tools, the agent can read rows (`get_table_data`), run screened read-only SQL (`run_query`), execute and commit mutations and DDL (`execute_mutation`), connect saved profiles (`connect_connection`), or disconnect idle saved profiles (`disconnect_connection`). Dangerous tools stay off and require confirmation each time you enable them. `execute_mutation` rejects unfiltered `UPDATE` and `DELETE` unless `allow_unfiltered` is set, and rejects transaction control statements.
 - Requests with a browser `Origin` header or a non-loopback `Host` header are rejected. The listener binds only to `127.0.0.1` and stops immediately when the switch is turned off.
 - The agent must be able to reach Koyo's loopback interface. For example, an agent running inside WSL may not reach Koyo running on Windows without extra forwarding, and non-loopback `Host` headers are rejected.
 
@@ -578,6 +594,9 @@ A successful response lists the enabled tools. `401` means the token is missing,
 | Move tab left | `Ctrl/Cmd + Shift + PageUp` |
 | Move tab right | `Ctrl/Cmd + Shift + PageDown` |
 | Refresh table or diagram | `F5` |
+| Apply staged table changes | `Ctrl/Cmd + S` |
+| Previous table page | `Ctrl + Left` |
+| Next table page | `Ctrl + Right` |
 | Toggle sidebar | `Ctrl/Cmd + B` |
 | Toggle AI panel | `Ctrl/Cmd + Alt + B` |
 | Focus ERD search | `Ctrl/Cmd + F` |
@@ -605,7 +624,7 @@ All bindings can be changed in Settings → Shortcuts.
 - If the credential store is unavailable, Koyo disables persistence instead of writing plaintext.
 - The AI provider receives only the schema metadata returned by tools called for the current question.
 - The AI provider URL must use HTTPS except for loopback addresses.
-- Agent Bridge is off by default, binds only to `127.0.0.1`, requires a bearer token you generate and store encrypted in `state.enc`, and exposes only the schema tools you enable.
+- Agent Bridge is off by default, binds only to `127.0.0.1`, requires a bearer token you generate and store encrypted in `state.enc`, and exposes only the tools you enable. Dangerous tools that read rows, run SQL, or connect and disconnect saved profiles are off by default and require confirmation to enable. Enabling `connect_connection` lets a trusted MCP client open saved connections using stored credentials; enabling `disconnect_connection` lets it close idle connections.
 
 ---
 
@@ -620,6 +639,7 @@ All bindings can be changed in Settings → Shortcuts.
 - Binary cell editing is not supported.
 - Oracle support is beta. Oracle cannot cancel a running statement.
 - SQL Server cancel closes the session; reconnect to continue.
+- SQL file runs accept up to 200 files, 2 MB per file, 20 MB total, and 64 MB per `.zip` archive.
 - SSH tunnels, client certificates, schema editing, filter groups, and multi-column sorting are not implemented.
 
 ### “Connect a database to run SQL”

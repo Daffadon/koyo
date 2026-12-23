@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, HashMap};
 use gpui_kit::*;
 
 use crate::{
-    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram, FocusErdSearch, FormatQuery,
-    MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight, NewConnection, NewTab, NextTab,
-    OpenSettings, PreviousTab, QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment,
-    ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
+    ApplyTableChanges, CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram,
+    FocusErdSearch, FormatQuery, MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight,
+    NewConnection, NewTab, NextTab, NextTablePage, OpenSettings, PreviousTab, PreviousTablePage,
+    QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment, ToggleSidebar, ZoomDiagramIn,
+    ZoomDiagramOut,
 };
 
 pub(crate) struct ShortcutSpec {
@@ -64,6 +65,24 @@ pub(crate) const SHORTCUTS: &[ShortcutSpec] = &[
         label: "Refresh table or diagram",
         default_keys: "f5",
         contexts: &["Koyo"],
+    },
+    ShortcutSpec {
+        id: "apply_table_changes",
+        label: "Apply staged table changes",
+        default_keys: "secondary-s",
+        contexts: &["Koyo && !Input"],
+    },
+    ShortcutSpec {
+        id: "previous_table_page",
+        label: "Previous table page",
+        default_keys: "ctrl-left",
+        contexts: &["Koyo && !Input"],
+    },
+    ShortcutSpec {
+        id: "next_table_page",
+        label: "Next table page",
+        default_keys: "ctrl-right",
+        contexts: &["Koyo && !Input"],
     },
     ShortcutSpec {
         id: "new_connection",
@@ -173,6 +192,9 @@ fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "move_tab_left" => Box::new(MoveTabLeft),
         "move_tab_right" => Box::new(MoveTabRight),
         "refresh_table" => Box::new(RefreshTable),
+        "apply_table_changes" => Box::new(ApplyTableChanges),
+        "previous_table_page" => Box::new(PreviousTablePage),
+        "next_table_page" => Box::new(NextTablePage),
         "new_connection" => Box::new(NewConnection),
         "open_settings" => Box::new(OpenSettings),
         "focus_erd_search" => Box::new(FocusErdSearch),

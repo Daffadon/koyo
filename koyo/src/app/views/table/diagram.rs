@@ -788,6 +788,7 @@ fn relationship_canvas(
         .relative()
         .w_full()
         .h(px(380.0))
+        .flex_shrink_0()
         .overflow_hidden()
         .rounded_md()
         .border_1()
@@ -964,6 +965,7 @@ pub(super) fn render_diagram(
         ))
         .child(
             h_flex()
+                .flex_shrink_0()
                 .items_start()
                 .gap_4()
                 .flex_wrap()
@@ -980,6 +982,7 @@ pub(super) fn render_diagram(
         .child(ddl_panel(tab_id, engine, table, page, palette, mono, cx))
         .child(
             div()
+                .flex_shrink_0()
                 .text_xs()
                 .text_color(palette.muted)
                 .child("Drag the Results divider or this pane split to resize."),

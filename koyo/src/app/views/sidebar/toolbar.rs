@@ -1,12 +1,11 @@
 use gpui_kit::assets::IconName as LucideIconName;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Icon, IconName, Size, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::super::widgets::button_tooltip;
+use super::super::widgets::{button_tooltip, search_input};
 use crate::app::{KoyoApp, Palette};
 
 pub(super) fn render_explorer_header(
@@ -57,6 +56,17 @@ pub(super) fn render_explorer_header(
                     ))
                     .when(live, |this| {
                         this.child(button_tooltip(
+                            Button::new("open-sql-runner")
+                                .ghost()
+                                .compact()
+                                .icon(Icon::new(LucideIconName::FileUp))
+                                .accessibility_label("Run SQL files")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_sql_runner(window, cx);
+                                })),
+                            "Run SQL files",
+                        ))
+                        .child(button_tooltip(
                             Button::new("open-erd")
                                 .ghost()
                                 .compact()
@@ -85,16 +95,7 @@ pub(super) fn render_explorer_search(
     filter: &Entity<InputState>,
     palette: &Palette,
 ) -> impl IntoElement {
-    let search_field = Input::new(filter)
-        .aria_label("Search tables")
-        .w_full()
-        .cleanable(true)
-        .with_size(Size::Small)
-        .prefix(
-            Icon::new(IconName::Search)
-                .with_size(Size::Small)
-                .text_color(palette.muted),
-        );
+    let search_field = search_input(filter, "Search tables", palette);
 
     v_flex()
         .gap_1()

@@ -9,5 +9,6 @@ mod planning;
 pub(crate) mod queries;
 pub(crate) mod quick_open;
 pub(crate) mod settings;
+pub(crate) mod sql_runner;
 pub(crate) mod tables;
 pub(crate) mod workspace;

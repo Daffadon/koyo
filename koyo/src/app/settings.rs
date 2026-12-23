@@ -62,7 +62,7 @@ impl SettingsSection {
             Self::Shortcuts => "Bind every Koyo action to your own keys.",
             Self::Notifications => "Choose which events show a toast.",
             Self::Connections => "Review connections kept open without a tab.",
-            Self::AgentBridge => "Expose read-only schema metadata to local MCP agents.",
+            Self::AgentBridge => "Expose schema metadata and connection tools to local MCP agents.",
             Self::About => "Version, executable checksum, and local log location.",
         }
     }
@@ -514,9 +514,17 @@ mod tests {
             agent_bridge_token: "bridge-token".into(),
             agent_bridge_tools: AgentBridgeTools {
                 list_tables: true,
+                list_objects: true,
                 list_columns: false,
+                list_constraints: true,
                 list_indexes: true,
                 list_foreign_keys: false,
+                get_table_data: true,
+                run_query: false,
+                execute_mutation: true,
+                search_connections: true,
+                connect_connection: true,
+                disconnect_connection: false,
             },
             workspace: WorkspaceSnapshot {
                 split: Some("horizontal".into()),
@@ -569,9 +577,17 @@ mod tests {
         assert!(decoded.agent_bridge_enabled);
         assert_eq!(decoded.agent_bridge_token, "bridge-token");
         assert!(decoded.agent_bridge_tools.list_tables);
+        assert!(decoded.agent_bridge_tools.list_objects);
         assert!(!decoded.agent_bridge_tools.list_columns);
+        assert!(decoded.agent_bridge_tools.list_constraints);
         assert!(decoded.agent_bridge_tools.list_indexes);
         assert!(!decoded.agent_bridge_tools.list_foreign_keys);
+        assert!(decoded.agent_bridge_tools.get_table_data);
+        assert!(!decoded.agent_bridge_tools.run_query);
+        assert!(decoded.agent_bridge_tools.execute_mutation);
+        assert!(decoded.agent_bridge_tools.search_connections);
+        assert!(decoded.agent_bridge_tools.connect_connection);
+        assert!(!decoded.agent_bridge_tools.disconnect_connection);
         assert_eq!(decoded.workspace.secondary.len(), 1);
         assert!(decoded.workspace.focus_secondary);
     }
@@ -611,7 +627,34 @@ mod tests {
         assert!(!state.agent_bridge_enabled);
         assert!(state.agent_bridge_token.is_empty());
         assert_eq!(state.agent_bridge_tools, AgentBridgeTools::default());
-        assert_eq!(state.agent_bridge_tools.enabled_count(), 4);
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 7);
+        assert!(state.agent_bridge_tools.search_connections);
+        assert!(!state.agent_bridge_tools.connect_connection);
+        assert!(!state.agent_bridge_tools.disconnect_connection);
+    }
+
+    #[test]
+    fn legacy_agent_bridge_tools_default_dangerous_tools_off() {
+        let state: PersistedState = serde_json::from_slice(
+            br#"{
+                "agent_bridge_tools": {
+                    "list_tables": true,
+                    "list_objects": true,
+                    "list_columns": true,
+                    "list_constraints": true,
+                    "list_indexes": true,
+                    "list_foreign_keys": true
+                }
+            }"#,
+        )
+        .expect("legacy bridge tools decode");
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 7);
+        assert!(state.agent_bridge_tools.search_connections);
+        assert!(!state.agent_bridge_tools.connect_connection);
+        assert!(!state.agent_bridge_tools.disconnect_connection);
+        assert!(!state.agent_bridge_tools.get_table_data);
+        assert!(!state.agent_bridge_tools.run_query);
+        assert!(!state.agent_bridge_tools.execute_mutation);
     }
 
     #[test]

@@ -45,13 +45,14 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 - Stale rows roll the batch back instead of overwriting someone else's edit.
 - Plain unfiltered `DELETE`, `UPDATE`, `TRUNCATE`, and `DROP` ask before they run.
 - Tables without a primary key stay read-only, by design.
+- Run uploaded `.sql` files, folders, or `.zip` archives against the active connection with drag and drop, with `.up.sql` / `.down.sql` detection, SQL preview, optional transaction wrapping, cancellation, and clear partial-apply warnings.
 
 ### Ask for help without handing over your data
 
 - Optional assistant panel for OpenAI, Anthropic, Gemini, OpenCode, OpenCode Go, and Ollama.
 - Schema metadata is read on demand through tools scoped to the active connection; no rows, credentials, hosts, or file paths are sent.
 - The assistant is advisory. It cannot run SQL or read data; generated SQL runs through the normal confirmation flow.
-- Optional Agent Bridge exposes only the schema tools you enable over a loopback-only MCP endpoint, off by default, with a bearer token you can generate or regenerate in Settings. See the [user guide](user_guide.md) for generic MCP client configuration.
+- Optional Agent Bridge exposes only the schema and connection tools you enable over a loopback-only MCP endpoint, off by default, with a bearer token you can generate or regenerate in Settings. See the [user guide](user_guide.md) for generic MCP client configuration.
 
 ## Engines
 

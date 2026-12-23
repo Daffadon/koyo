@@ -208,6 +208,11 @@ impl KoyoApp {
             .session_transactions
             .values()
             .any(|open| *open)
+            || self
+                .workspace
+                .sql_runner
+                .as_ref()
+                .is_some_and(|dialog| dialog.running || !dialog.files.is_empty())
             || self.workspace.tabs.iter().any(|tab| match &tab.body {
                 TabBody::Query(query) => query.running || query_has_unsaved_sql(query, cx),
                 TabBody::Table(table) => !table.staged.is_empty() || table.exporting,
@@ -218,7 +223,7 @@ impl KoyoApp {
     pub(crate) fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.confirm = Some(ConfirmState {
             title: "Close Koyo?".into(),
-            description: "A query or export is running, a transaction is open, a SQL editor has text, or edits are staged. Running work stops and uncommitted work is lost; saved workspace SQL is restored when possible.".into(),
+            description: "A query, SQL file run, or export is running, a transaction is open, a SQL editor has text, or edits are staged. Running work stops and uncommitted work is lost; saved workspace SQL is restored when possible.".into(),
             action: std::rc::Rc::new(|_, _| {}),
             close_window: true,
             return_focus: window.focused(cx),
