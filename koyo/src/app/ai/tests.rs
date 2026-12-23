@@ -628,6 +628,168 @@ async fn list_objects_filters_schema_and_kind() {
 }
 
 #[test]
+fn assistant_tools_exclude_dangerous_bridge_tools() {
+    let assistant = assistant_tool_specs();
+    assert_eq!(assistant.len(), 6);
+    assert!(assistant.iter().all(|spec| {
+        !AiToolKind::from_name(spec.name)
+            .expect("known tool")
+            .dangerous()
+    }));
+    assert!(tool_specs().iter().any(|spec| spec.name == "run_query"));
+    assert!(
+        tool_specs()
+            .iter()
+            .any(|spec| spec.name == "execute_mutation")
+    );
+}
+
+#[tokio::test]
+async fn assistant_refuses_dangerous_tools() {
+    let context = AiToolContext::default();
+    let error = execute_tool_result(
+        &AiToolCall {
+            id: "call_1".into(),
+            name: "execute_mutation".into(),
+            arguments: r#"{"sql":"DROP TABLE users"}"#.into(),
+        },
+        &context,
+    )
+    .await
+    .expect_err("dangerous tool refused");
+    assert!(
+        error.contains("not available to the in-app assistant"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn dangerous_tools_query_and_mutate_sqlite_with_guards() {
+    use std::sync::Arc;
+
+    use koyo_core::SessionManager;
+    use koyo_core::database;
+    use koyo_core::models::{ConnectionProfile, SslMode};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let database_path = std::env::temp_dir().join(format!("koyo-ai-tools-{}.db", Uuid::new_v4()));
+    let manager = Arc::new(SessionManager::default());
+    let profile = ConnectionProfile {
+        id: Uuid::new_v4(),
+        name: "ai tools test".into(),
+        engine: Engine::Sqlite,
+        host: String::new(),
+        port: 0,
+        database: String::new(),
+        username: String::new(),
+        ssl_mode: SslMode::Disable,
+        sqlite_path: database_path.display().to_string(),
+    };
+    let connection = database::connect(&manager, &profile, "")
+        .await
+        .expect("connect sqlite");
+    let context = AiToolContext {
+        manager: Some(manager.clone()),
+        session_id: Some(connection.session_id),
+        engine: Some(Engine::Sqlite),
+        database: "ai-tools.db".into(),
+        tables: vec![TableSummary {
+            schema: "main".into(),
+            name: "users".into(),
+            editable: true,
+        }],
+        ..Default::default()
+    };
+
+    let created = AiToolKind::ExecuteMutation
+        .execute_value(
+            json!({"sql": "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)"}),
+            &context,
+        )
+        .await
+        .expect("create table");
+    assert_eq!(created["committed"], true);
+
+    let inserted = AiToolKind::ExecuteMutation
+        .execute_value(
+            json!({"sql": "INSERT INTO users (id, name) VALUES (1, 'Alice'), (2, 'Bob')"}),
+            &context,
+        )
+        .await
+        .expect("insert rows");
+    assert!(
+        inserted["affected_rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|count| count == 2)),
+        "{inserted}"
+    );
+
+    let rows = AiToolKind::GetTableData
+        .execute_value(json!({"table": "users", "limit": 10}), &context)
+        .await
+        .expect("table rows");
+    assert_eq!(rows["rows"].as_array().map(Vec::len), Some(2));
+    assert_eq!(rows["rows"][0][1], "Alice");
+    assert_eq!(rows["columns"][1]["name"], "name");
+
+    let query = AiToolKind::RunQuery
+        .execute_value(
+            json!({"sql": "SELECT name FROM users ORDER BY id"}),
+            &context,
+        )
+        .await
+        .expect("select query");
+    assert_eq!(query["result_sets"][0]["rows"][0][0], "Alice");
+
+    let write_in_query = AiToolKind::RunQuery
+        .execute_value(json!({"sql": "DELETE FROM users"}), &context)
+        .await
+        .expect_err("write rejected by query tool");
+    assert!(write_in_query.contains("read-only"), "{write_in_query}");
+
+    let unfiltered = AiToolKind::ExecuteMutation
+        .execute_value(json!({"sql": "DELETE FROM users"}), &context)
+        .await
+        .expect_err("unfiltered delete rejected");
+    assert!(unfiltered.contains("allow_unfiltered"), "{unfiltered}");
+
+    let transaction = AiToolKind::ExecuteMutation
+        .execute_value(json!({"sql": "BEGIN"}), &context)
+        .await
+        .expect_err("transaction control rejected");
+    assert!(transaction.contains("Transaction control"), "{transaction}");
+
+    let read_in_mutation = AiToolKind::ExecuteMutation
+        .execute_value(json!({"sql": "SELECT 1"}), &context)
+        .await
+        .expect_err("read-only statement rejected by mutation tool");
+    assert!(read_in_mutation.contains("run_query"), "{read_in_mutation}");
+
+    let deleted = AiToolKind::ExecuteMutation
+        .execute_value(
+            json!({"sql": "DELETE FROM users", "allow_unfiltered": true}),
+            &context,
+        )
+        .await
+        .expect("explicit unfiltered delete");
+    assert_eq!(deleted["committed"], true);
+    let after = AiToolKind::RunQuery
+        .execute_value(
+            json!({"sql": "SELECT COUNT(*) AS count FROM users"}),
+            &context,
+        )
+        .await
+        .expect("count after delete");
+    assert_eq!(after["result_sets"][0]["rows"][0][0], "0");
+
+    database::disconnect(&manager, connection.session_id)
+        .await
+        .expect("disconnect");
+    let _ = std::fs::remove_file(database_path);
+}
+
+#[test]
 fn tool_registry_specs_match_kinds() {
     let specs = tool_specs();
     assert_eq!(specs.len(), AiToolKind::ALL.len());

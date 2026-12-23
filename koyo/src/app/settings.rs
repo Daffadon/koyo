@@ -519,6 +519,9 @@ mod tests {
                 list_constraints: true,
                 list_indexes: true,
                 list_foreign_keys: false,
+                get_table_data: true,
+                run_query: false,
+                execute_mutation: true,
             },
             workspace: WorkspaceSnapshot {
                 split: Some("horizontal".into()),
@@ -576,6 +579,9 @@ mod tests {
         assert!(decoded.agent_bridge_tools.list_constraints);
         assert!(decoded.agent_bridge_tools.list_indexes);
         assert!(!decoded.agent_bridge_tools.list_foreign_keys);
+        assert!(decoded.agent_bridge_tools.get_table_data);
+        assert!(!decoded.agent_bridge_tools.run_query);
+        assert!(decoded.agent_bridge_tools.execute_mutation);
         assert_eq!(decoded.workspace.secondary.len(), 1);
         assert!(decoded.workspace.focus_secondary);
     }
@@ -616,6 +622,27 @@ mod tests {
         assert!(state.agent_bridge_token.is_empty());
         assert_eq!(state.agent_bridge_tools, AgentBridgeTools::default());
         assert_eq!(state.agent_bridge_tools.enabled_count(), 6);
+    }
+
+    #[test]
+    fn legacy_agent_bridge_tools_default_dangerous_tools_off() {
+        let state: PersistedState = serde_json::from_slice(
+            br#"{
+                "agent_bridge_tools": {
+                    "list_tables": true,
+                    "list_objects": true,
+                    "list_columns": true,
+                    "list_constraints": true,
+                    "list_indexes": true,
+                    "list_foreign_keys": true
+                }
+            }"#,
+        )
+        .expect("legacy bridge tools decode");
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 6);
+        assert!(!state.agent_bridge_tools.get_table_data);
+        assert!(!state.agent_bridge_tools.run_query);
+        assert!(!state.agent_bridge_tools.execute_mutation);
     }
 
     #[test]

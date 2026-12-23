@@ -491,21 +491,44 @@ fn bridge_tool_row(
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
+    let danger = tool.danger_warning();
     v_flex()
         .gap_1()
         .child(
-            Checkbox::new(tool.name())
-                .checked(checked)
-                .label(tool.name())
-                .accessibility_label(tool.name())
-                .on_change(cx.listener(move |this, checked, _, cx| {
-                    this.set_agent_bridge_tool(tool, *checked, cx);
-                })),
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Checkbox::new(tool.name())
+                        .checked(checked)
+                        .label(tool.name())
+                        .accessibility_label(tool.name())
+                        .on_change(cx.listener(move |this, checked, _, cx| {
+                            this.set_agent_bridge_tool(tool, *checked, cx);
+                        })),
+                )
+                .when(danger.is_some(), |this| {
+                    this.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(palette.danger)
+                            .text_xs()
+                            .text_color(palette.danger)
+                            .child("Dangerous"),
+                    )
+                }),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(palette.muted)
+                .text_color(if danger.is_some() {
+                    palette.danger
+                } else {
+                    palette.muted
+                })
                 .child(tool.detail()),
         )
         .into_any_element()
@@ -528,7 +551,7 @@ fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>
                         })),
                 )
                 .child(div().text_xs().text_color(palette.muted).child(
-                    "Off by default. Runs a loopback-only MCP server for the active connection using the tools and token below. It never returns rows, credentials, or hosts, and it cannot execute SQL.",
+                    "Off by default. Runs a loopback-only MCP server for the active connection using the tools and token below. Read-only schema tools are on by default; dangerous tools that read rows or run SQL are off and require confirmation to enable.",
                 )),
         )
         .when(!bridge.enabled && bridge.error.is_none(), |this| {
@@ -556,11 +579,38 @@ fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>
                         )),
                 )
                 .child(div().text_xs().text_color(palette.muted).child(
-                    "Unchecked tools are hidden from tools/list and rejected by tools/call. Changes apply to the running bridge immediately.",
+                    "Unchecked tools are hidden from tools/list and rejected by tools/call. Changes apply to the running bridge immediately. Dangerous tools require confirmation before enabling.",
                 ))
                 .children(
                     AgentBridgeTool::ALL
                         .into_iter()
+                        .filter(|tool| !tool.dangerous())
+                        .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx)),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.danger)
+                        .child(format!(
+                            "Dangerous tools ({} of {})",
+                            AgentBridgeTool::ALL
+                                .into_iter()
+                                .filter(|tool| tool.dangerous() && bridge.tools.allows(*tool))
+                                .count(),
+                            AgentBridgeTool::ALL
+                                .into_iter()
+                                .filter(|tool| tool.dangerous())
+                                .count()
+                        )),
+                )
+                .child(div().text_xs().text_color(palette.muted).child(
+                    "Off by default. These tools read row data or run SQL against the active connection. Enabling one asks for confirmation.",
+                ))
+                .children(
+                    AgentBridgeTool::ALL
+                        .into_iter()
+                        .filter(|tool| tool.dangerous())
                         .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx)),
                 ),
         )

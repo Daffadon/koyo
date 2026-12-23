@@ -110,6 +110,101 @@ pub(crate) fn sql_may_change_schema(sql: &str, engine: Engine) -> bool {
     false
 }
 
+fn sanitized_statements(sql: &str, engine: Engine) -> Vec<Vec<String>> {
+    strip_comments_and_literals(sql, engine)
+        .split(';')
+        .filter_map(|statement| {
+            let tokens = statement
+                .split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+                .filter(|token| !token.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            (!tokens.is_empty()).then_some(tokens)
+        })
+        .collect()
+}
+
+/// Conservative read-only screen for agent SQL. It rejects statements that
+/// start with write or session-control keywords and blocks data-modifying
+/// tokens inside allowed statements (CTEs, locking clauses, `SELECT INTO`).
+/// This is not a database permission boundary; functions with side effects
+/// still need a read-only role for hard enforcement.
+pub(crate) fn sql_is_read_only(sql: &str, engine: Engine) -> bool {
+    const READ_ONLY_LEADING: [&str; 7] = [
+        "select", "with", "values", "show", "describe", "desc", "table",
+    ];
+    const FORBIDDEN: [&str; 24] = [
+        "insert",
+        "update",
+        "delete",
+        "merge",
+        "upsert",
+        "truncate",
+        "create",
+        "alter",
+        "drop",
+        "rename",
+        "grant",
+        "revoke",
+        "into",
+        "nextval",
+        "setval",
+        "lo_import",
+        "lo_export",
+        "exec",
+        "execute",
+        "call",
+        "copy",
+        "attach",
+        "detach",
+        "pragma",
+    ];
+    let statements = sanitized_statements(sql, engine);
+    if statements.is_empty() {
+        return false;
+    }
+    statements.iter().all(|tokens| {
+        let Some(first) = tokens.first() else {
+            return false;
+        };
+        if !READ_ONLY_LEADING.contains(&first.as_str()) {
+            return false;
+        }
+        for (index, token) in tokens.iter().enumerate() {
+            if token == "replace" {
+                if tokens.get(index + 1).is_some_and(|next| next == "into") {
+                    return false;
+                }
+                continue;
+            }
+            if FORBIDDEN.contains(&token.as_str()) {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+/// Transaction boundaries are not tracked for agent SQL, so accepting them
+/// would leak session state into the connection pool.
+pub(crate) fn sql_has_transaction_control(sql: &str, engine: Engine) -> bool {
+    sanitized_statements(sql, engine).iter().any(|tokens| {
+        let Some(first) = tokens.first().map(String::as_str) else {
+            return false;
+        };
+        matches!(
+            first,
+            "begin" | "commit" | "rollback" | "savepoint" | "release" | "end" | "abort"
+        ) || (first == "start" && tokens.get(1).map(String::as_str) == Some("transaction"))
+            || (first == "set"
+                && tokens
+                    .iter()
+                    .skip(1)
+                    .take(3)
+                    .any(|token| token == "transaction" || token == "autocommit"))
+    })
+}
+
 /// Returns the first destructive statement that needs confirmation.
 pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
     let cleaned = strip_comments_and_literals(sql, engine);

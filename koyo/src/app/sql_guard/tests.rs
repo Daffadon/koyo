@@ -1,4 +1,7 @@
-use super::{SqlRisk, sql_may_change_schema, sql_risk, transaction_state_after};
+use super::{
+    SqlRisk, sql_has_transaction_control, sql_is_read_only, sql_may_change_schema, sql_risk,
+    transaction_state_after,
+};
 use koyo_core::models::Engine;
 
 #[test]
@@ -455,4 +458,85 @@ fn tracks_oracle_implicit_transactions() {
 fn other_statements_are_ignored() {
     assert_eq!(sql_risk("SELECT 1;", Engine::Postgres), None);
     assert_eq!(sql_risk("", Engine::Postgres), None);
+}
+
+#[test]
+fn read_only_screen_accepts_selects_and_rejects_writes() {
+    assert!(sql_is_read_only("SELECT 1", Engine::Postgres));
+    assert!(sql_is_read_only(
+        "WITH active AS (SELECT id FROM users) SELECT * FROM active;",
+        Engine::Postgres
+    ));
+    assert!(sql_is_read_only(
+        "SELECT replace(name, 'a', 'b') FROM users",
+        Engine::Postgres
+    ));
+    assert!(sql_is_read_only(
+        "SELECT 'DELETE FROM users' AS note",
+        Engine::Postgres
+    ));
+    assert!(sql_is_read_only("VALUES (1), (2)", Engine::Sqlite));
+    assert!(sql_is_read_only("SHOW TABLES", Engine::Mysql));
+
+    assert!(!sql_is_read_only("", Engine::Postgres));
+    assert!(!sql_is_read_only("DELETE FROM users", Engine::Postgres));
+    assert!(!sql_is_read_only(
+        "SELECT 1; DROP TABLE users",
+        Engine::Postgres
+    ));
+    assert!(!sql_is_read_only(
+        "WITH gone AS (DELETE FROM users RETURNING *) SELECT * FROM gone",
+        Engine::Postgres
+    ));
+    assert!(!sql_is_read_only(
+        "WITH cte AS (SELECT 1) UPDATE users SET active = false",
+        Engine::SqlServer
+    ));
+    assert!(!sql_is_read_only(
+        "SELECT * FROM users FOR UPDATE",
+        Engine::Postgres
+    ));
+    assert!(!sql_is_read_only(
+        "SELECT * INTO copy FROM users",
+        Engine::SqlServer
+    ));
+    assert!(!sql_is_read_only(
+        "REPLACE INTO users(id) VALUES (1)",
+        Engine::Mysql
+    ));
+    assert!(!sql_is_read_only(
+        "WITH x AS (SELECT 1) REPLACE INTO users(id) VALUES (1)",
+        Engine::Mysql
+    ));
+    assert!(!sql_is_read_only("SELECT nextval('ids')", Engine::Postgres));
+}
+
+#[test]
+fn detects_transaction_control_statements() {
+    assert!(sql_has_transaction_control("BEGIN;", Engine::Postgres));
+    assert!(sql_has_transaction_control(
+        "START TRANSACTION",
+        Engine::Mysql
+    ));
+    assert!(sql_has_transaction_control("COMMIT", Engine::Postgres));
+    assert!(sql_has_transaction_control(
+        "ROLLBACK TO SAVEPOINT s1",
+        Engine::Postgres
+    ));
+    assert!(sql_has_transaction_control(
+        "SET autocommit = 0",
+        Engine::Mysql
+    ));
+    assert!(sql_has_transaction_control(
+        "SET SESSION TRANSACTION READ ONLY",
+        Engine::Oracle
+    ));
+    assert!(!sql_has_transaction_control(
+        "UPDATE users SET active = false WHERE id = 1",
+        Engine::Postgres
+    ));
+    assert!(!sql_has_transaction_control(
+        "SELECT * FROM users",
+        Engine::Postgres
+    ));
 }

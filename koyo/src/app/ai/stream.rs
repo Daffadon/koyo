@@ -3,7 +3,9 @@ use tokio::sync::mpsc::Sender;
 use super::config::{AiConfig, effective_system_prompt};
 use super::messages::{AiMessage, AiRole, ChatTurn, compact_chunks};
 use super::request::{redact_secret, tool_call_arguments};
-use super::tools::{AiToolCall, AiToolContext, execute_tool_result, tool_error_json, tool_specs};
+use super::tools::{
+    AiToolCall, AiToolContext, assistant_tool_specs, execute_tool_result, tool_error_json,
+};
 use super::transport::{request_stream, stream_inner};
 use super::{AI_COMPACT_CHUNK_BYTES, AI_MAX_TOOL_ROUNDS, COMPACT_AI_PROMPT, MERGE_AI_PROMPT};
 
@@ -226,6 +228,7 @@ pub(crate) async fn stream(config: &AiConfig, messages: &[AiMessage], sink: Send
 
 /// Run a streaming chat completion with read-only schema tools available. The
 /// model can call tools over multiple rounds before producing its final reply.
+/// Dangerous data and SQL tools are bridge-only and never exposed here.
 pub(crate) async fn stream_with_tools(
     config: &AiConfig,
     messages: &[AiMessage],
@@ -245,7 +248,7 @@ pub(crate) async fn stream_with_tools_inner(
     sink: &Sender<AiStreamEvent>,
 ) -> Result<(), String> {
     let (system_prompt, mut turns) = prepare_system_and_turns(config, messages, false);
-    let tools = tool_specs();
+    let tools = assistant_tool_specs();
     for round_index in 0..=AI_MAX_TOOL_ROUNDS {
         let round = request_stream(config, &system_prompt, &turns, &tools, sink).await?;
         let (text, tool_calls) = round.into_parts();
