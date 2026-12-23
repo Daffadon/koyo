@@ -16,6 +16,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 actions!(
     koyo,
     [
+        ApplyTableChanges,
         CloseTab,
         CompleteFilter,
         DeleteLine,

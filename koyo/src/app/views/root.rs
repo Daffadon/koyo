@@ -8,10 +8,11 @@ use gpui_kit::{CursorStyle, InteractiveElement};
 use super::{connection, query, table, widgets};
 use crate::app::*;
 use crate::{
-    CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram, FocusErdSearch, FormatQuery,
-    MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight, NewConnection, NewTab, NextTab,
-    NextTablePage, OpenSettings, PreviousTab, PreviousTablePage, QuickOpen, RefreshTable, RunQuery,
-    ToggleAi, ToggleComment, ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
+    ApplyTableChanges, CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram,
+    FocusErdSearch, FormatQuery, MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight,
+    NewConnection, NewTab, NextTab, NextTablePage, OpenSettings, PreviousTab, PreviousTablePage,
+    QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment, ToggleSidebar, ZoomDiagramIn,
+    ZoomDiagramOut,
 };
 
 const AI_DIVIDER_WIDTH: f32 = 6.0;
@@ -382,6 +383,12 @@ impl Render for KoyoApp {
                     return;
                 }
                 this.refresh_active_table(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ApplyTableChanges, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.apply_active_table_changes(window, cx);
             }))
             .on_action(cx.listener(|this, _: &PreviousTablePage, window, cx| {
                 if this.workspace_shortcuts_blocked() {

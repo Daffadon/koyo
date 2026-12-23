@@ -340,6 +340,7 @@ pub(super) fn render(
                 .compact()
                 .icon(IconName::Check)
                 .label("Apply changes")
+                .tooltip("Apply staged changes (Ctrl/Cmd + S)")
                 .disabled(!has_staged || loading || !connected)
                 .when(!has_staged || loading || !connected, |this| {
                     this.text_color(palette.foreground)

@@ -3,6 +3,25 @@ use super::*;
 const APPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl KoyoApp {
+    pub(crate) fn apply_active_table_changes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.focused_index() else {
+            return;
+        };
+        let tab = &self.workspace.tabs[index];
+        let TabBody::Table(table) = &tab.body else {
+            return;
+        };
+        if table.staged.is_empty() || table.loading || tab.connection.is_none() {
+            return;
+        }
+        let tab_id = tab.id;
+        self.apply_changes(tab_id, window, cx);
+    }
+
     pub(crate) fn apply_changes(
         &mut self,
         tab_id: u64,

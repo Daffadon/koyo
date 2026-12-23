@@ -297,7 +297,7 @@ The table toolbar provides:
 - **Refresh** — reload the current page (`F5`).
 - **CSV** — export the table.
 - **Add row** — stage a new row.
-- **Apply changes**, **Discard**, and **Cancel** for staged edits.
+- **Apply changes** (`Ctrl/Cmd + S`), **Discard**, and **Cancel** for staged edits.
 - **Select all**, **Delete selected**, and **Clear** when rows are selected.
 - Previous and next page controls.
 
@@ -578,6 +578,7 @@ A successful response lists the enabled tools. `401` means the token is missing,
 | Move tab left | `Ctrl/Cmd + Shift + PageUp` |
 | Move tab right | `Ctrl/Cmd + Shift + PageDown` |
 | Refresh table or diagram | `F5` |
+| Apply staged table changes | `Ctrl/Cmd + S` |
 | Previous table page | `Ctrl + Left` |
 | Next table page | `Ctrl + Right` |
 | Toggle sidebar | `Ctrl/Cmd + B` |
