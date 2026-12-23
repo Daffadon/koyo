@@ -378,8 +378,8 @@ fn user_prompt_appends_to_core_instead_of_replacing_it() {
     assert!(custom.ends_with("Prefer PostgreSQL syntax."));
 }
 
-#[test]
-fn schema_tools_list_tables_and_columns() {
+#[tokio::test]
+async fn schema_tools_list_tables_and_columns() {
     let context = AiToolContext {
         engine: Some(Engine::Postgres),
         database: "shop".into(),
@@ -441,19 +441,26 @@ fn schema_tools_list_tables_and_columns() {
             }))
     );
 
-    let columns =
-        list_columns_tool(&serde_json::json!({"table": "users"}), &context).expect("columns tool");
+    let columns = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({"table": "users"}), &context)
+        .await
+        .expect("columns tool");
     assert_eq!(columns["schema"], "public");
     assert_eq!(columns["columns"][0]["name"], "id");
     assert_eq!(columns["columns"][0]["primary_key"], true);
     assert_eq!(columns["columns"][1]["data_type"], "text");
 }
 
-#[test]
-fn schema_tools_report_missing_connection_and_ambiguous_relations() {
+#[tokio::test]
+async fn schema_tools_report_missing_connection_and_ambiguous_relations() {
     let empty = AiToolContext::default();
     assert!(list_tables_tool(&empty).is_err());
-    assert!(resolve_relation(&serde_json::json!({"table": "users"}), &empty).is_err());
+    assert!(
+        AiToolKind::ListColumns
+            .execute_value(serde_json::json!({"table": "users"}), &empty)
+            .await
+            .is_err()
+    );
 
     let ambiguous = AiToolContext {
         tables: vec![
@@ -468,19 +475,100 @@ fn schema_tools_report_missing_connection_and_ambiguous_relations() {
                 editable: true,
             },
         ],
+        columns: vec![ColumnCatalogEntry {
+            schema: "two".into(),
+            table: "users".into(),
+            column: "id".into(),
+            data_type: "integer".into(),
+            nullable: false,
+            primary_key: true,
+        }],
         ..Default::default()
     };
-    let error = resolve_relation(&serde_json::json!({"table": "users"}), &ambiguous)
+    let error = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({"table": "users"}), &ambiguous)
+        .await
         .expect_err("ambiguous relation");
     assert!(error.contains("multiple schemas"));
-    assert_eq!(
-        resolve_relation(
-            &serde_json::json!({"schema": "two", "table": "users"}),
-            &ambiguous
+    let columns = AiToolKind::ListColumns
+        .execute_value(
+            serde_json::json!({"schema": "two", "table": "users"}),
+            &ambiguous,
         )
-        .expect("schema disambiguates"),
-        ("two".into(), "users".into())
+        .await
+        .expect("schema disambiguates");
+    assert_eq!(columns["schema"], "two");
+}
+
+#[tokio::test]
+async fn tool_registry_validates_typed_arguments() {
+    let context = AiToolContext {
+        engine: Some(Engine::Postgres),
+        database: "shop".into(),
+        tables: vec![TableSummary {
+            schema: "public".into(),
+            name: "users".into(),
+            editable: true,
+        }],
+        ..Default::default()
+    };
+
+    let tables = AiToolKind::ListTables
+        .execute_value(serde_json::json!({}), &context)
+        .await
+        .expect("typed list_tables");
+    assert_eq!(tables["database"], "shop");
+
+    let wrong_type = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({ "table": 12 }), &context)
+        .await
+        .expect_err("wrong argument type");
+    assert!(
+        wrong_type.contains("Invalid tool arguments"),
+        "{wrong_type}"
     );
+
+    let missing_table = AiToolKind::ListColumns
+        .execute_value(serde_json::json!({}), &context)
+        .await
+        .expect_err("missing table");
+    assert_eq!(missing_table, "Missing required string argument `table`.");
+
+    let non_object = execute_tool_result(
+        &AiToolCall {
+            id: "call_1".into(),
+            name: "list_tables".into(),
+            arguments: "[]".into(),
+        },
+        &context,
+    )
+    .await
+    .expect_err("non-object arguments");
+    assert_eq!(non_object, "Tool arguments must be a JSON object.");
+
+    let unknown = execute_tool_result(
+        &AiToolCall {
+            id: "call_2".into(),
+            name: "drop_database".into(),
+            arguments: "{}".into(),
+        },
+        &context,
+    )
+    .await
+    .expect_err("unknown tool");
+    assert_eq!(unknown, "Unknown tool `drop_database`.");
+}
+
+#[test]
+fn tool_registry_specs_match_kinds() {
+    let specs = tool_specs();
+    assert_eq!(specs.len(), AiToolKind::ALL.len());
+    for (spec, kind) in specs.iter().zip(AiToolKind::ALL) {
+        assert_eq!(spec.name, kind.name());
+        assert_eq!(spec.description, kind.description());
+        assert_eq!(AiToolKind::from_name(spec.name), Some(kind));
+        assert_eq!(spec.parameters["type"], "object");
+    }
 }
 
 #[test]

@@ -15,7 +15,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::ai::{AiToolCall, AiToolContext, execute_tool_result, tool_error_json, tool_specs};
+pub(crate) use super::ai::AiToolKind as AgentBridgeTool;
+use super::ai::{AiToolContext, tool_error_json};
 use super::{KoyoApp, VERSION};
 
 pub(crate) const DEFAULT_AGENT_BRIDGE_PORT: u16 = 47810;
@@ -28,45 +29,6 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) fn generate_bridge_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AgentBridgeTool {
-    ListTables,
-    ListColumns,
-    ListIndexes,
-    ListForeignKeys,
-}
-
-impl AgentBridgeTool {
-    pub(crate) const ALL: [Self; 4] = [
-        Self::ListTables,
-        Self::ListColumns,
-        Self::ListIndexes,
-        Self::ListForeignKeys,
-    ];
-
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::ListTables => "list_tables",
-            Self::ListColumns => "list_columns",
-            Self::ListIndexes => "list_indexes",
-            Self::ListForeignKeys => "list_foreign_keys",
-        }
-    }
-
-    pub(crate) const fn detail(self) -> &'static str {
-        match self {
-            Self::ListTables => "List tables and views with their schema and read-only state.",
-            Self::ListColumns => "List columns with types, nullability, and primary-key flags.",
-            Self::ListIndexes => "List indexes with column order, uniqueness, and primary status.",
-            Self::ListForeignKeys => "List foreign keys for one table or the whole connection.",
-        }
-    }
-
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tool| tool.name() == name)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -730,10 +692,11 @@ fn initialize_result(params: &Value) -> Value {
 }
 
 fn tools_list_result(tools: &AgentBridgeTools) -> Value {
-    let tools = tool_specs()
+    let tools = AgentBridgeTool::ALL
         .into_iter()
-        .filter(|spec| AgentBridgeTool::from_name(spec.name).is_some_and(|tool| tools.allows(tool)))
-        .map(|spec| {
+        .filter(|tool| tools.allows(*tool))
+        .map(|tool| {
+            let spec = tool.spec();
             json!({
                 "name": spec.name,
                 "description": spec.description,
@@ -769,12 +732,7 @@ async fn call_bridge_tool(
             format!("Tool `{name}` is disabled in Koyo Agent Bridge settings."),
         ));
     }
-    let call = AiToolCall {
-        id: String::new(),
-        name: name.to_string(),
-        arguments: arguments.to_string(),
-    };
-    Ok(match execute_tool_result(&call, context).await {
+    Ok(match tool.execute_value(arguments, context).await {
         Ok(value) => json!({
             "content": [{"type": "text", "text": value.to_string()}],
             "isError": false,
