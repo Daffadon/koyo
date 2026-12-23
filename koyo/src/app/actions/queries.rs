@@ -71,7 +71,7 @@ fn runnable_sql(editor: &EditorState, engine: Engine) -> String {
     statement_at(&value, editor.cursor(), engine).to_string()
 }
 
-fn sql_risk_copy(risk: SqlRisk) -> (&'static str, &'static str) {
+pub(crate) fn sql_risk_copy(risk: SqlRisk) -> (&'static str, &'static str) {
     match risk {
         SqlRisk::UnfilteredDelete => (
             "Run DELETE without WHERE?",

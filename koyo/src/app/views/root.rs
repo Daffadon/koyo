@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{CursorStyle, InteractiveElement};
 
-use super::{connection, query, table, widgets};
+use super::{connection, query, sql_runner, table, widgets};
 use crate::app::*;
 use crate::{
     ApplyTableChanges, CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram,
@@ -84,6 +84,11 @@ impl Render for KoyoApp {
             .export
             .as_ref()
             .map(|dialog| super::export::render_export(dialog, &palette, cx));
+        let sql_runner = self
+            .workspace
+            .sql_runner
+            .as_ref()
+            .map(|dialog| sql_runner::render(dialog, &palette, cx));
         let quick_open = self
             .workspace
             .quick_open
@@ -468,6 +473,7 @@ impl Render for KoyoApp {
             .when_some(dialog, |this, dialog| this.child(dialog))
             .when_some(cell_edit, |this, editor| this.child(editor))
             .when_some(export, |this, export| this.child(export))
+            .when_some(sql_runner, |this, runner| this.child(runner))
             .when_some(quick_open, |this, quick_open| this.child(quick_open))
             .when_some(parameters, |this, parameters| this.child(parameters))
             .when_some(confirm, |this, confirm| this.child(confirm))

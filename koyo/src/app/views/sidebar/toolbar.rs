@@ -57,6 +57,17 @@ pub(super) fn render_explorer_header(
                     ))
                     .when(live, |this| {
                         this.child(button_tooltip(
+                            Button::new("open-sql-runner")
+                                .ghost()
+                                .compact()
+                                .icon(Icon::new(LucideIconName::FileUp))
+                                .accessibility_label("Run SQL files")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_sql_runner(window, cx);
+                                })),
+                            "Run SQL files",
+                        ))
+                        .child(button_tooltip(
                             Button::new("open-erd")
                                 .ghost()
                                 .compact()

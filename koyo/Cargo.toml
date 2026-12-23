@@ -23,6 +23,7 @@ url = "2"
 rustls = { version = "0.23", features = ["aws_lc_rs", "prefer-post-quantum"] }
 log = "0.4"
 chrono = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

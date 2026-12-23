@@ -192,6 +192,21 @@ SQLite accepts one statement per run. Other engines may accept multi-statement s
 
 Plain `DELETE` or `UPDATE` without a `WHERE` clause, and destructive DDL such as `TRUNCATE` or `DROP`, asks for confirmation first.
 
+### Running SQL files
+
+For migration-style batches, use **Run SQL files** from the explorer toolbar next to ERD. The dialog targets the connection that owns the explorer and is stateless: files are not added to a migration history, and uploading the same files again runs them again.
+
+- Drag `.sql` files, a folder, or a `.zip` archive anywhere onto the dialog, or click **Browse...** to pick files.
+- `.zip` archives are read in memory; directories, macOS metadata, unsafe paths, and non-`.sql` entries are skipped. Archives with one shared root folder have that folder stripped.
+- Files ending in `.up.sql` or `.down.sql` are detected as migrations. **Run Up** runs them in ascending version order; **Run Down** runs them in reverse version order. Other files get a plain **Run** action in name order. A mixed batch shows every applicable button.
+- Mismatched up/down names and duplicate versions for one direction block those files until removed. A missing pair is only a note; a `.down.sql` without an `.up.sql` can still run for recovery.
+- Select a file to preview its SQL, statement count, size, and any risk. Destructive statements ask for confirmation before the run.
+- **Run in a transaction** is on by default for PostgreSQL, SQLite, and SQL Server. MySQL, MariaDB, Oracle, and D1 commit DDL immediately, so the option is disabled and a failure can leave partial changes. The outer transaction is also disabled automatically when a file contains `BEGIN`, `COMMIT`, `ROLLBACK`, or `SET autocommit`.
+- Files run in order and stop at the first error. The result banner names the failing file and statement and says whether the batch rolled back or may have partially applied. The connection catalog refreshes after statements run.
+- **Cancel run** stops the current statement where the engine supports it. Oracle beta and D1 cannot cancel. Closing the dialog requires cancelling an active run first.
+
+Limits: up to 200 files, 2 MB per `.sql` file, 20 MB total, and 64 MB per `.zip` archive. SQL files must be UTF-8.
+
 ---
 
 ## Chapter 5. Query Parameters
@@ -623,6 +638,7 @@ All bindings can be changed in Settings → Shortcuts.
 - Binary cell editing is not supported.
 - Oracle support is beta. Oracle cannot cancel a running statement.
 - SQL Server cancel closes the session; reconnect to continue.
+- SQL file runs accept up to 200 files, 2 MB per file, 20 MB total, and 64 MB per `.zip` archive.
 - SSH tunnels, client certificates, schema editing, filter groups, and multi-column sorting are not implemented.
 
 ### “Connect a database to run SQL”

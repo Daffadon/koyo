@@ -45,6 +45,7 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 - Stale rows roll the batch back instead of overwriting someone else's edit.
 - Plain unfiltered `DELETE`, `UPDATE`, `TRUNCATE`, and `DROP` ask before they run.
 - Tables without a primary key stay read-only, by design.
+- Run uploaded `.sql` files, folders, or `.zip` archives against the active connection with drag and drop, with `.up.sql` / `.down.sql` detection, SQL preview, optional transaction wrapping, cancellation, and clear partial-apply warnings.
 
 ### Ask for help without handing over your data
 

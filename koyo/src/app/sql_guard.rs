@@ -5,6 +5,8 @@
 //! confirmation dialog is the safety net.
 
 use koyo_core::models::Engine;
+use koyo_core::sql_script::strip_comments_and_literals;
+pub(crate) use koyo_core::sql_script::transaction_state_after;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SqlRisk {
@@ -14,48 +16,14 @@ pub(crate) enum SqlRisk {
     DynamicSql,
 }
 
-/// Advance the app's transaction warning from the SQL text. The database
-/// engine remains authoritative, but this catches BEGIN/COMMIT/ROLLBACK and
-/// MySQL autocommit toggles without an extra round trip.
-pub(crate) fn transaction_state_after(current: bool, sql: &str, engine: Engine) -> bool {
-    let cleaned = strip_comments_and_literals(sql, engine);
-    let mut open = current;
-    for statement in cleaned.split(';') {
-        let words = statement.split_ascii_whitespace().collect::<Vec<_>>();
-        let Some(first) = words.first().copied() else {
-            continue;
-        };
-        match first {
-            "begin" => open = true,
-            "start" if words.get(1) == Some(&"transaction") => open = true,
-            "rollback" if words.get(1) == Some(&"to") => {}
-            "commit" | "rollback" | "end" | "abort" => open = false,
-            "insert" | "update" | "delete" | "merge" if engine == Engine::Oracle => open = true,
-            "create" | "alter" | "drop" | "truncate" | "grant" | "revoke"
-                if engine == Engine::Oracle =>
-            {
-                // Oracle DDL commits before and after the statement.
-                open = false;
-            }
-            "set" if engine == Engine::Oracle && words.get(1) == Some(&"transaction") => {
-                open = true;
-            }
-            "set" => {
-                if words.contains(&"global") {
-                    continue;
-                }
-                if let Some(position) = words.iter().position(|word| *word == "autocommit") {
-                    match words.get(position + 1).copied() {
-                        Some("0" | "off" | "false") => open = true,
-                        Some("1" | "on" | "true") => open = false,
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
+/// A short title for a risk, used in runner confirmations and preview labels.
+pub(crate) fn sql_risk_label(risk: SqlRisk) -> &'static str {
+    match risk {
+        SqlRisk::UnfilteredDelete => "Unfiltered DELETE",
+        SqlRisk::UnfilteredUpdate => "Unfiltered UPDATE",
+        SqlRisk::DestructiveDdl => "Destructive DDL",
+        SqlRisk::DynamicSql => "Dynamic SQL",
     }
-    open
 }
 
 /// Returns true when a statement may change the database schema.
@@ -354,232 +322,6 @@ struct DeleteState {
 struct UpdateState {
     depth: usize,
     saw_where: bool,
-}
-
-/// Keep ASCII words and statement structure; replace strings, identifiers, and
-/// ordinary comments with spaces so keywords inside them cannot trigger the
-/// guard. Dialect rules prevent comment or escape mismatches across engines.
-fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
-    let bytes = sql.as_bytes();
-    let mut out = String::with_capacity(sql.len());
-    let mut i = 0;
-    let mut exec_comment_depth = 0usize;
-    let is_mysql = matches!(engine, Engine::Mysql | Engine::Mariadb);
-    let is_postgres = engine == Engine::Postgres;
-    let bracket_idents = matches!(engine, Engine::SqlServer | Engine::Sqlite | Engine::D1);
-    let backtick_idents = matches!(
-        engine,
-        Engine::Mysql | Engine::Mariadb | Engine::Sqlite | Engine::D1
-    );
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'-' if bytes.get(i + 1) == Some(&b'-')
-                && (!is_mysql || bytes.get(i + 2).is_some_and(u8::is_ascii_whitespace)) =>
-            {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                out.push('\n');
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let mariadb_exec_comment = engine == Engine::Mariadb
-                    && bytes.get(i + 2) == Some(&b'M')
-                    && bytes.get(i + 3) == Some(&b'!');
-                if is_mysql && (bytes.get(i + 2) == Some(&b'!') || mariadb_exec_comment) {
-                    // MySQL executes `/*!40101 ... */`; MariaDB also executes `/*M!100100 ... */`.
-                    i += if mariadb_exec_comment { 4 } else { 3 };
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    exec_comment_depth += 1;
-                    out.push(' ');
-                } else {
-                    i += 2;
-                    let mut depth = 1usize;
-                    while i < bytes.len() && depth > 0 {
-                        if is_postgres && bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                            depth += 1;
-                            i += 2;
-                        } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                            depth -= 1;
-                            i += 2;
-                        } else {
-                            i += 1;
-                        }
-                    }
-                    out.push(' ');
-                }
-            }
-            b'*' if exec_comment_depth > 0 && bytes.get(i + 1) == Some(&b'/') => {
-                exec_comment_depth -= 1;
-                i += 2;
-                out.push(' ');
-            }
-            b'#' if is_mysql => {
-                i += 1;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                out.push('\n');
-            }
-            b'e' | b'E'
-                if is_postgres
-                    && bytes.get(i + 1) == Some(&b'\'')
-                    && (i == 0
-                        || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')) =>
-            {
-                i += 2;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
-                    } else if bytes[i] == b'\'' {
-                        if bytes.get(i + 1) == Some(&b'\'') {
-                            i += 2;
-                        } else {
-                            i += 1;
-                            break;
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-            }
-            quote @ (b'\'' | b'"') => {
-                i += 1;
-                while i < bytes.len() {
-                    if is_mysql && quote == b'\'' && bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
-                    } else if bytes[i] == quote {
-                        if bytes.get(i + 1) == Some(&quote) {
-                            i += 2;
-                        } else {
-                            i += 1;
-                            break;
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-            }
-            b'`' if backtick_idents => {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'`' {
-                        if bytes.get(i + 1) == Some(&b'`') {
-                            i += 2;
-                        } else {
-                            i += 1;
-                            break;
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-            }
-            b'[' if bracket_idents => {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b']' {
-                        if bytes.get(i + 1) == Some(&b']') {
-                            i += 2;
-                        } else {
-                            i += 1;
-                            break;
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-            }
-            b'$' if is_postgres
-                && (i == 0
-                    || (bytes[i - 1].is_ascii()
-                        && !bytes[i - 1].is_ascii_alphanumeric()
-                        && bytes[i - 1] != b'_'
-                        && bytes[i - 1] != b'$')) =>
-            {
-                if let Some((tag, after_tag)) = dollar_quote_tag(bytes, i) {
-                    let closing = format!("${tag}$");
-                    if let Some(relative_end) = sql[after_tag..].find(&closing) {
-                        i = after_tag + relative_end + closing.len();
-                        out.push(' ');
-                    } else {
-                        i += 1;
-                        out.push(' ');
-                    }
-                } else {
-                    i += 1;
-                    out.push(' ');
-                }
-            }
-            b'q' | b'Q'
-                if engine == Engine::Oracle
-                    && bytes.get(i + 1) == Some(&b'\'')
-                    && (i == 0
-                        || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')) =>
-            {
-                i = oracle_q_quote_end(bytes, i).unwrap_or(bytes.len());
-                out.push(' ');
-            }
-            b';' | b'(' | b')' | b'\n' | b'\r' | b'\t' | b' ' => {
-                out.push(bytes[i] as char);
-                i += 1;
-            }
-            byte if byte.is_ascii_alphanumeric() || byte == b'_' => {
-                out.push(byte.to_ascii_lowercase() as char);
-                i += 1;
-            }
-            _ => {
-                i += 1;
-                out.push(' ');
-            }
-        }
-    }
-
-    out
-}
-
-fn oracle_q_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let closing = match *bytes.get(start + 2)? {
-        b'[' => b']',
-        b'{' => b'}',
-        b'<' => b'>',
-        b'(' => b')',
-        other => other,
-    };
-    let mut i = start + 3;
-    while i < bytes.len() {
-        if bytes[i] == closing && bytes.get(i + 1) == Some(&b'\'') {
-            return Some(i + 2);
-        }
-        i += 1;
-    }
-    Some(bytes.len())
-}
-
-fn dollar_quote_tag(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
-    let mut end = start + 1;
-    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-        end += 1;
-    }
-    if bytes.get(end) != Some(&b'$') {
-        return None;
-    }
-    if end > start + 1
-        && !(bytes[start + 1].is_ascii_alphabetic()
-            || bytes[start + 1] == b'_'
-            || !bytes[start + 1].is_ascii())
-    {
-        return None;
-    }
-    let tag = std::str::from_utf8(&bytes[start + 1..end]).ok()?;
-    Some((tag, end + 1))
 }
 
 #[cfg(test)]

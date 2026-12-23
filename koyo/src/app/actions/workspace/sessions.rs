@@ -78,6 +78,14 @@ impl KoyoApp {
     pub(crate) fn disconnect_session(&mut self, session_id: Uuid) {
         self.workspace.catalog_generations.remove(&session_id);
         self.workspace.session_transactions.remove(&session_id);
+        if self
+            .workspace
+            .sql_runner
+            .as_ref()
+            .is_some_and(|dialog| dialog.session_id == session_id)
+        {
+            self.workspace.sql_runner = None;
+        }
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
             if let Err(error) = database::disconnect(&manager, session_id).await {
@@ -573,23 +581,27 @@ impl KoyoApp {
     }
 
     pub(crate) fn session_is_busy(&self, session_id: Uuid) -> bool {
-        self.workspace.tabs.iter().any(|tab| {
-            tab.connection
-                .as_ref()
-                .is_some_and(|connection| connection.session_id == session_id)
-                && (tab.catalog_loading
-                    || tab
-                        .body
-                        .table()
-                        .is_some_and(|table| table.foreign_keys_loading)
-                    || match &tab.body {
-                        TabBody::Query(query) => query.running || query.cancelling,
-                        TabBody::Table(table) => {
-                            table.loading || table.cancelling || table.exporting
-                        }
-                        TabBody::Erd(erd) => erd.loading,
-                    })
-        })
+        self.workspace
+            .sql_runner
+            .as_ref()
+            .is_some_and(|dialog| dialog.running && dialog.session_id == session_id)
+            || self.workspace.tabs.iter().any(|tab| {
+                tab.connection
+                    .as_ref()
+                    .is_some_and(|connection| connection.session_id == session_id)
+                    && (tab.catalog_loading
+                        || tab
+                            .body
+                            .table()
+                            .is_some_and(|table| table.foreign_keys_loading)
+                        || match &tab.body {
+                            TabBody::Query(query) => query.running || query.cancelling,
+                            TabBody::Table(table) => {
+                                table.loading || table.cancelling || table.exporting
+                            }
+                            TabBody::Erd(erd) => erd.loading,
+                        })
+            })
     }
 
     fn session_is_tracked(&self, session_id: Uuid) -> bool {

@@ -25,6 +25,7 @@ use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
     NotificationPreferences, QueryHistoryEntry, SettingsSection, StateSaveQueue,
 };
+use super::sql_files::{SqlRunAction, SqlScriptFile};
 use super::theme::ThemeChoice;
 use super::updates::UpdateState;
 use tokio::runtime::Runtime;
@@ -466,6 +467,76 @@ pub(crate) struct QueryParameterField {
     pub(crate) raw: bool,
 }
 
+/// A one-shot SQL file runner attached to one live connection. Nothing here is
+/// persisted: closing discards the selection and any result.
+pub(crate) struct SqlRunnerDialog {
+    pub(crate) tab_id: u64,
+    pub(crate) session_id: Uuid,
+    pub(crate) profile_name: String,
+    pub(crate) engine: Engine,
+    pub(crate) files: Vec<SqlScriptFile>,
+    pub(crate) selected: Option<usize>,
+    pub(crate) running: bool,
+    pub(crate) cancelling: bool,
+    pub(crate) operation_id: Option<Uuid>,
+    pub(crate) transaction_enabled: bool,
+    pub(crate) run_action: Option<SqlRunAction>,
+    /// Dialog file indices that make up the current run, in execution order.
+    pub(crate) run_map: Vec<usize>,
+    pub(crate) run_generation: u64,
+    pub(crate) summary: Option<SqlRunSummary>,
+    pub(crate) error: String,
+    pub(crate) notice: String,
+    pub(crate) focus: FocusHandle,
+}
+
+pub(crate) struct SqlRunSummary {
+    pub(crate) action: SqlRunAction,
+    pub(crate) duration_ms: u128,
+    pub(crate) statements: usize,
+    pub(crate) affected_rows: u64,
+    pub(crate) transaction_used: bool,
+    pub(crate) rolled_back: bool,
+    pub(crate) partial: bool,
+    pub(crate) transaction_open: bool,
+    pub(crate) failure_file: Option<String>,
+    pub(crate) failure_statement: Option<usize>,
+    pub(crate) failure_line: Option<usize>,
+    pub(crate) failure_message: Option<String>,
+    pub(crate) cancelled: bool,
+}
+
+impl SqlRunnerDialog {
+    pub(crate) fn new(
+        tab_id: u64,
+        session_id: Uuid,
+        profile_name: String,
+        engine: Engine,
+        focus: FocusHandle,
+    ) -> Self {
+        let transaction_enabled = koyo_core::sql_script::supports_transactional_script(engine);
+        Self {
+            tab_id,
+            session_id,
+            profile_name,
+            engine,
+            files: Vec::new(),
+            selected: None,
+            running: false,
+            cancelling: false,
+            operation_id: None,
+            transaction_enabled,
+            run_action: None,
+            run_map: Vec::new(),
+            run_generation: 0,
+            summary: None,
+            error: String::new(),
+            notice: String::new(),
+            focus,
+        }
+    }
+}
+
 pub(crate) struct TableExportDialog {
     pub(crate) tab_id: u64,
     pub(crate) title: SharedString,
@@ -578,6 +649,8 @@ pub(crate) struct WorkspaceState {
     pub(crate) confirm: Option<ConfirmState>,
     pub(crate) parameters: Option<QueryParametersDialog>,
     pub(crate) export: Option<TableExportDialog>,
+    pub(crate) sql_runner: Option<SqlRunnerDialog>,
+    pub(crate) sql_runner_focus: FocusHandle,
     pub(crate) quick_open: Option<QuickOpen>,
     pub(crate) next_tab_id: u64,
     pub(crate) allow_close: bool,
