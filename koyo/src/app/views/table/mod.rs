@@ -293,10 +293,8 @@ pub(super) fn render(
             )
         });
 
-    // Keep Cancel mounted when idle. Loading is often shorter than one
-    // animation frame; toggling the button in and out is what flickers. It is
-    // invisible unless a load is running so it cannot be confused with
-    // Discard, which clears staged edits.
+    // Render loading feedback and Cancel only while a load is running so the
+    // idle toolbar does not reserve a gap next to Discard.
     actions = actions
         .when(loading, |this| {
             this.child(
@@ -308,26 +306,24 @@ pub(super) fn render(
                     .h(px(20.0))
                     .child(Spinner::new().with_size(Size::Small).color(palette.muted)),
             )
-        })
-        .child(if cancel_supported {
-            Button::new(("cancel-table", tab_id))
-                .secondary()
-                .compact()
-                .icon(IconName::Square)
-                .label("Cancel")
-                .disabled(cancelling)
-                .when(!loading, |this| this.invisible())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.cancel_task(tab_id, true, cx);
-                }))
-                .into_any_element()
-        } else {
-            div()
-                .text_xs()
-                .text_color(palette.warning)
-                .when(!loading, |this| this.invisible())
-                .child("Oracle beta cannot cancel")
-                .into_any_element()
+            .child(if cancel_supported {
+                Button::new(("cancel-table", tab_id))
+                    .secondary()
+                    .compact()
+                    .icon(IconName::Square)
+                    .label("Cancel")
+                    .disabled(cancelling)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.cancel_task(tab_id, true, cx);
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .text_xs()
+                    .text_color(palette.warning)
+                    .child("Oracle beta cannot cancel")
+                    .into_any_element()
+            })
         })
         .child(
             Button::new(("discard-changes", tab_id))
