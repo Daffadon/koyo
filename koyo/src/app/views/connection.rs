@@ -9,7 +9,7 @@ use gpui_kit::*;
 use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
 use koyo_core::models::Engine;
 
-use super::widgets::button_tooltip;
+use super::widgets::{button_tooltip, input_box, search_input};
 use crate::app::{ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label};
 
 const ENGINES: [Engine; 7] = [
@@ -57,13 +57,15 @@ fn connection_field(
     input: &Entity<InputState>,
     disabled: bool,
     error: Option<&str>,
+    palette: &Palette,
 ) -> Field {
-    connection_field_shell(label, error).child(
+    connection_field_shell(label, error).child(input_box(
         Input::new(input)
             .aria_label(label)
             .w_full()
             .disabled(disabled),
-    )
+        palette,
+    ))
 }
 
 pub(super) fn render_dialog(
@@ -161,18 +163,11 @@ pub(super) fn render_dialog(
                         .text_color(palette.muted)
                         .child("Search saved connections"),
                 )
-                .child(
-                    Input::new(&app.workspace.profile_filter)
-                        .aria_label("Search saved connections")
-                        .w_full()
-                        .cleanable(true)
-                        .with_size(Size::Small)
-                        .prefix(
-                            Icon::new(IconName::Search)
-                                .with_size(Size::Small)
-                                .text_color(palette.muted),
-                        ),
-                ),
+                .child(search_input(
+                    &app.workspace.profile_filter,
+                    "Search saved connections",
+                    palette,
+                )),
         )
         .child(
             v_flex()
@@ -377,6 +372,7 @@ pub(super) fn render_dialog(
                 &dialog.name,
                 busy,
                 dialog.field_error(ConnectionField::Name),
+                palette,
             ))
             .when(
                 dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),
@@ -387,6 +383,7 @@ pub(super) fn render_dialog(
                             &dialog.url,
                             busy,
                             dialog.field_error(ConnectionField::Url),
+                            palette,
                         )
                         .description(
                             "Paste a postgres://, mysql://, mariadb://, sqlserver://, or oracle:// URL. It overrides the fields below.",
@@ -404,12 +401,13 @@ pub(super) fn render_dialog(
                         h_flex()
                             .gap_2()
                             .child(
-                                div().flex_1().min_w(px(0.0)).child(
+                                div().flex_1().min_w(px(0.0)).child(input_box(
                                     Input::new(&dialog.sqlite_path)
                                         .aria_label("Database file")
                                         .w_full()
                                         .disabled(busy),
-                                ),
+                                    palette,
+                                )),
                             )
                             .child(
                                 Button::new("browse-sqlite")
@@ -429,12 +427,14 @@ pub(super) fn render_dialog(
                     &dialog.host,
                     busy,
                     dialog.field_error(ConnectionField::Host),
+                    palette,
                 ))
                 .child(connection_field(
                     "Database ID",
                     &dialog.database,
                     busy,
                     dialog.field_error(ConnectionField::Database),
+                    palette,
                 ))
                 .child(
                     connection_field_shell(
@@ -444,12 +444,13 @@ pub(super) fn render_dialog(
                     .description(
                         "Needs D1 read and edit permission. Stored in the operating-system credential store.",
                     )
-                    .child(
+                    .child(input_box(
                         Input::new(&dialog.password)
                             .aria_label("API token")
                             .w_full()
                             .disabled(busy),
-                    ),
+                        palette,
+                    )),
                 )
                 .child(div().text_xs().text_color(palette.warning).child(
                     "D1 tables open read-only. Run INSERT, UPDATE, and DELETE from the SQL tab.",
@@ -467,12 +468,14 @@ pub(super) fn render_dialog(
                             &dialog.host,
                             busy,
                             dialog.field_error(ConnectionField::Host),
+                            palette,
                         )))
                         .child(div().w(px(120.0)).child(connection_field(
                             "Port",
                             &dialog.port,
                             busy,
                             dialog.field_error(ConnectionField::Port),
+                            palette,
                         ))),
                 )
                 .child(
@@ -488,12 +491,14 @@ pub(super) fn render_dialog(
                             &dialog.database,
                             busy,
                             dialog.field_error(ConnectionField::Database),
+                            palette,
                         )))
                         .child(div().flex_1().min_w(px(0.0)).child(connection_field(
                             "Username",
                             &dialog.username,
                             busy,
                             dialog.field_error(ConnectionField::Username),
+                            palette,
                         ))),
                 )
                 .child(
@@ -506,12 +511,13 @@ pub(super) fn render_dialog(
                     } else {
                         "Can be blank for passwordless authentication."
                     })
-                    .child(
+                    .child(input_box(
                         Input::new(&dialog.password)
                             .aria_label("Password")
                             .w_full()
                             .disabled(busy),
-                    ),
+                        palette,
+                    )),
                 )
                 .child(
                     Checkbox::new("disable-tls")

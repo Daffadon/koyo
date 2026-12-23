@@ -1,11 +1,10 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Disableable, IconName, Sizable};
+use gpui_kit::component::{Disableable, IconName};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::super::widgets::button_tooltip;
+use super::super::widgets::{button_tooltip, search_input};
 use crate::app::*;
 
 pub(super) fn render_filter_bar(
@@ -52,16 +51,8 @@ pub(super) fn render_filter_bar(
                         }
                     }))
                     .child(
-                        Input::new(&table.filter_input)
-                            .aria_label("Filter table rows")
-                            .w_full()
-                            .disabled(locked)
-                            .cleanable(true)
-                            .prefix(
-                                gpui_kit::component::Icon::new(IconName::Search)
-                                    .with_size(gpui_kit::component::Size::Small)
-                                    .text_color(palette.muted),
-                            ),
+                        search_input(&table.filter_input, "Filter table rows", palette)
+                            .disabled(locked),
                     ),
             )
             .child(

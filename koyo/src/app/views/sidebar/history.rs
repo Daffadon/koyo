@@ -3,8 +3,6 @@ use super::super::widgets::{control_focus, is_activation_key};
 use super::*;
 use crate::app::{QueryHistoryEntry, unix_seconds};
 use gpui_kit::InteractiveElement;
-use gpui_kit::component::Icon;
-use gpui_kit::component::input::Input;
 
 const HISTORY_ROW_HEIGHT: f32 = 40.0;
 const HISTORY_OVERSCAN: usize = 4;
@@ -266,20 +264,11 @@ impl KoyoApp {
                             )),
                     )
                     .when(!collapsed, |this| {
-                        this.child(
-                            div().px_3().pb_2().child(
-                                Input::new(&self.settings.history_filter)
-                                    .aria_label("Search history")
-                                    .w_full()
-                                    .cleanable(true)
-                                    .with_size(Size::Small)
-                                    .prefix(
-                                        Icon::new(IconName::Search)
-                                            .with_size(Size::Small)
-                                            .text_color(palette.muted),
-                                    ),
-                            ),
-                        )
+                        this.child(div().px_3().pb_2().child(widgets::search_input(
+                            &self.settings.history_filter,
+                            "Search history",
+                            palette,
+                        )))
                         .child(history_body)
                     })
                     .into_any_element(),

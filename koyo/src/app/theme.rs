@@ -83,6 +83,8 @@ pub(crate) struct Palette {
     pub foreground: gpui_kit::Hsla,
     pub muted: gpui_kit::Hsla,
     pub border: gpui_kit::Hsla,
+    pub input_bg: gpui_kit::Hsla,
+    pub input_border: gpui_kit::Hsla,
     pub sidebar: gpui_kit::Hsla,
     pub sidebar_border: gpui_kit::Hsla,
     pub panel: gpui_kit::Hsla,
@@ -108,6 +110,12 @@ pub(crate) fn palette(choice: ThemeChoice, cx: &App) -> Palette {
         foreground: theme.foreground,
         muted: theme.muted_foreground,
         border: theme.border,
+        input_bg: match choice {
+            ThemeChoice::Dark => tone(0x0E1016),
+            ThemeChoice::Light => tone(0xFCFBFF),
+            ThemeChoice::Kimi => tone(0x0A0E1E),
+        },
+        input_border: theme.input,
         sidebar: theme.sidebar,
         sidebar_border: theme.sidebar_border,
         panel: theme.secondary,
@@ -226,8 +234,8 @@ fn apply_dark(theme: &mut Theme) {
     colors.primary_foreground = tone(0x04122E);
     colors.accent = tone(0x1E1830);
     colors.accent_foreground = tone(0xF3D9FF);
-    colors.input = tone(0x707070);
-    colors.ring = tone(0xA78BFA);
+    colors.input = tone(0x252B3A);
+    colors.ring = tone(0x5FE7FF);
     colors.caret = tone(0x5FE7FF);
 
     colors.button = tone(0x141414);
@@ -343,8 +351,8 @@ fn apply_light(theme: &mut Theme) {
     colors.primary_foreground = tone(0xFFFFFF);
     colors.accent = tone(0xDCE6FF);
     colors.accent_foreground = tone(0x183B86);
-    colors.input = tone(0x77739A);
-    colors.ring = tone(0x6B5CE7);
+    colors.input = tone(0xD2CDE6);
+    colors.ring = tone(0x2E55C7);
     colors.caret = tone(0x2E55C7);
 
     colors.button = tone(0xECE9F7);
@@ -460,8 +468,8 @@ fn apply_kimi(theme: &mut Theme) {
     colors.primary_foreground = tone(0x071426);
     colors.accent = tone(0x2B235C);
     colors.accent_foreground = tone(0xF1E9FF);
-    colors.input = tone(0x6F78A8);
-    colors.ring = tone(0xB48AD3);
+    colors.input = tone(0x2A3150);
+    colors.ring = tone(0x7FD1F2);
     colors.caret = tone(0x7FD1F2);
 
     colors.button = tone(0x0B1020);
