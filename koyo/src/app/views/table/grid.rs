@@ -377,8 +377,9 @@ fn render_data_row(
             this.bg(palette.danger.opacity(0.1))
                 .text_color(palette.danger)
         })
-        .when(!deleted && (selected || update_values.is_some()), |this| {
-            this.bg(palette.accent_soft)
+        .when(!deleted && selected, |this| this.bg(palette.accent_soft))
+        .when(!deleted && !selected && update_values.is_some(), |this| {
+            this.bg(palette.warning.opacity(0.06))
         })
         .when(!deleted && !selected && update_values.is_none(), |this| {
             // Quiet row wash; the stronger cell hover still wins over it.
@@ -387,6 +388,7 @@ fn render_data_row(
         .child(div().w(px(ROW_RAIL_WIDTH)).flex_shrink_0());
 
     for (column_index, column) in page.columns.iter().enumerate() {
+        let edited = update_values.is_some_and(|values| values.contains_key(&column.name));
         let value = update_values
             .and_then(|values| values.get(&column.name).cloned())
             .unwrap_or_else(|| row.values.get(column_index).cloned().flatten());
@@ -417,10 +419,15 @@ fn render_data_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .aria_label(format!(
-                    "Table cell row {} column {}",
+                    "{} cell row {} column {}",
+                    if edited { "Edited" } else { "Table" },
                     row_index + 1,
                     column_index + 1
                 ))
+                .when(edited, |this| {
+                    this.bg(palette.warning.opacity(0.18))
+                        .border_color(palette.warning.opacity(0.55))
+                })
                 .when(can_edit, |this| {
                     this.cursor_pointer()
                         .hover(|style| style.bg(palette.panel_alt))
