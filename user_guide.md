@@ -447,7 +447,7 @@ Lists live connections without a visible tab. **Disconnect unused** closes them.
 
 ### Agent Bridge
 
-Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed (`list_tables`, `list_columns`, `list_indexes`, `list_foreign_keys`), generate or regenerate the bearer token, and copy the endpoint and token. Tool and token changes apply immediately while the bridge is running.
+Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`), generate or regenerate the bearer token, and copy the endpoint and token. Tool and token changes apply immediately while the bridge is running.
 
 ### About
 
@@ -491,7 +491,7 @@ The output-token cap is not a user setting. Koyo derives it from the selected mo
 
 Provider names are case-insensitive. Cloud providers use their fixed endpoints by default; only `ollama` exposes a configurable `base_url` for new configurations.
 
-Schema metadata is not attached by default. The assistant gets it on demand through read-only tools: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`, scoped to the active connection. Only the tool results requested for the current question are sent back to the provider. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read row data. Generated SQL must still be run through the normal editor and confirmation flow.
+Schema metadata is not attached by default. The assistant gets it on demand through read-only tools: `list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, and `list_foreign_keys`, scoped to the active connection. Only the tool results requested for the current question are sent back to the provider. Rows, credentials, hosts, and file paths are not sent. The assistant cannot execute SQL or read row data. Generated SQL must still be run through the normal editor and confirmation flow.
 
 ### Agent Bridge (MCP)
 
@@ -501,7 +501,7 @@ Agent Bridge is a separate, off-by-default feature for editors and coding agents
 
 1. Open **Settings → Agent Bridge**.
 2. Check **Enable Agent Bridge**.
-3. Choose which tools are exposed: `list_tables`, `list_columns`, `list_indexes`, and `list_foreign_keys`. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
+3. Choose which tools are exposed: `list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, and `list_foreign_keys`. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
 4. Click **Generate token** (or **Generate new token** to rotate it). Enabling the bridge with no token generates one automatically. Copy the endpoint and token.
 
 The endpoint is usually `http://127.0.0.1:47810/mcp`. If port 47810 is busy, Koyo falls back to another loopback port and shows the real endpoint in Settings. The token is stored encrypted in `state.enc`; rotating it immediately invalidates clients using the old one.

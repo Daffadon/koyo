@@ -514,7 +514,9 @@ mod tests {
             agent_bridge_token: "bridge-token".into(),
             agent_bridge_tools: AgentBridgeTools {
                 list_tables: true,
+                list_objects: true,
                 list_columns: false,
+                list_constraints: true,
                 list_indexes: true,
                 list_foreign_keys: false,
             },
@@ -569,7 +571,9 @@ mod tests {
         assert!(decoded.agent_bridge_enabled);
         assert_eq!(decoded.agent_bridge_token, "bridge-token");
         assert!(decoded.agent_bridge_tools.list_tables);
+        assert!(decoded.agent_bridge_tools.list_objects);
         assert!(!decoded.agent_bridge_tools.list_columns);
+        assert!(decoded.agent_bridge_tools.list_constraints);
         assert!(decoded.agent_bridge_tools.list_indexes);
         assert!(!decoded.agent_bridge_tools.list_foreign_keys);
         assert_eq!(decoded.workspace.secondary.len(), 1);
@@ -611,7 +615,7 @@ mod tests {
         assert!(!state.agent_bridge_enabled);
         assert!(state.agent_bridge_token.is_empty());
         assert_eq!(state.agent_bridge_tools, AgentBridgeTools::default());
-        assert_eq!(state.agent_bridge_tools.enabled_count(), 4);
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 6);
     }
 
     #[test]

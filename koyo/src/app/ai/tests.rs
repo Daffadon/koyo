@@ -559,6 +559,74 @@ async fn tool_registry_validates_typed_arguments() {
     assert_eq!(unknown, "Unknown tool `drop_database`.");
 }
 
+#[tokio::test]
+async fn list_objects_filters_schema_and_kind() {
+    let context = AiToolContext {
+        engine: Some(Engine::Postgres),
+        database: "shop".into(),
+        tables: vec![TableSummary {
+            schema: "public".into(),
+            name: "users".into(),
+            editable: true,
+        }],
+        objects: vec![
+            SchemaObject {
+                schema: "public".into(),
+                name: "active_users".into(),
+                kind: SchemaObjectKind::View,
+            },
+            SchemaObject {
+                schema: "public".into(),
+                name: "audit".into(),
+                kind: SchemaObjectKind::Function,
+            },
+            SchemaObject {
+                schema: "upstream".into(),
+                name: "touch_updated".into(),
+                kind: SchemaObjectKind::Trigger,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let all = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({}), &context)
+        .await
+        .expect("all objects");
+    let objects = all["objects"].as_array().expect("objects array");
+    assert_eq!(objects.len(), 4);
+    assert!(objects.iter().any(|object| {
+        object["schema"] == "public" && object["name"] == "users" && object["kind"] == "table"
+    }));
+    assert!(objects.iter().any(|object| object["kind"] == "view"));
+    assert!(objects.iter().any(|object| object["kind"] == "function"));
+    assert!(objects.iter().any(|object| object["kind"] == "trigger"));
+
+    let functions = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({ "kind": "functions" }), &context)
+        .await
+        .expect("functions");
+    assert_eq!(
+        functions["objects"].as_array().map(Vec::len),
+        Some(1),
+        "{functions}"
+    );
+    assert_eq!(functions["objects"][0]["name"], "audit");
+
+    let schema = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({ "schema": "UPSTREAM" }), &context)
+        .await
+        .expect("schema filter");
+    assert_eq!(schema["objects"].as_array().map(Vec::len), Some(1));
+    assert_eq!(schema["objects"][0]["name"], "touch_updated");
+
+    let invalid = AiToolKind::ListObjects
+        .execute_value(serde_json::json!({ "kind": "sequence" }), &context)
+        .await
+        .expect_err("invalid kind");
+    assert!(invalid.contains("Unknown object kind"), "{invalid}");
+}
+
 #[test]
 fn tool_registry_specs_match_kinds() {
     let specs = tool_specs();
@@ -575,7 +643,9 @@ fn tool_registry_specs_match_kinds() {
 fn tool_calls_are_encoded_in_provider_requests() {
     let tools = tool_specs();
     assert!(tools.iter().any(|tool| tool.name == "list_tables"));
+    assert!(tools.iter().any(|tool| tool.name == "list_objects"));
     assert!(tools.iter().any(|tool| tool.name == "list_columns"));
+    assert!(tools.iter().any(|tool| tool.name == "list_constraints"));
     assert!(tools.iter().any(|tool| tool.name == "list_indexes"));
     assert!(tools.iter().any(|tool| tool.name == "list_foreign_keys"));
 

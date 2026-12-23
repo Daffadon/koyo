@@ -35,7 +35,9 @@ pub(crate) fn generate_bridge_token() -> String {
 #[serde(default)]
 pub(crate) struct AgentBridgeTools {
     pub(crate) list_tables: bool,
+    pub(crate) list_objects: bool,
     pub(crate) list_columns: bool,
+    pub(crate) list_constraints: bool,
     pub(crate) list_indexes: bool,
     pub(crate) list_foreign_keys: bool,
 }
@@ -44,7 +46,9 @@ impl Default for AgentBridgeTools {
     fn default() -> Self {
         Self {
             list_tables: true,
+            list_objects: true,
             list_columns: true,
+            list_constraints: true,
             list_indexes: true,
             list_foreign_keys: true,
         }
@@ -55,7 +59,9 @@ impl AgentBridgeTools {
     pub(crate) fn allows(self, tool: AgentBridgeTool) -> bool {
         match tool {
             AgentBridgeTool::ListTables => self.list_tables,
+            AgentBridgeTool::ListObjects => self.list_objects,
             AgentBridgeTool::ListColumns => self.list_columns,
+            AgentBridgeTool::ListConstraints => self.list_constraints,
             AgentBridgeTool::ListIndexes => self.list_indexes,
             AgentBridgeTool::ListForeignKeys => self.list_foreign_keys,
         }
@@ -64,7 +70,9 @@ impl AgentBridgeTools {
     pub(crate) fn set(&mut self, tool: AgentBridgeTool, enabled: bool) -> bool {
         let slot = match tool {
             AgentBridgeTool::ListTables => &mut self.list_tables,
+            AgentBridgeTool::ListObjects => &mut self.list_objects,
             AgentBridgeTool::ListColumns => &mut self.list_columns,
+            AgentBridgeTool::ListConstraints => &mut self.list_constraints,
             AgentBridgeTool::ListIndexes => &mut self.list_indexes,
             AgentBridgeTool::ListForeignKeys => &mut self.list_foreign_keys,
         };
@@ -687,7 +695,7 @@ fn initialize_result(params: &Value) -> Value {
         "protocolVersion": protocol_version,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "koyo", "version": VERSION},
-        "instructions": "Read-only schema metadata for the active connection in Koyo. Call the tools to inspect tables, views, columns, indexes, and foreign keys. Rows, credentials, and hosts are never returned, and SQL cannot be executed through this bridge. Write SQL for the user to run in Koyo.",
+        "instructions": "Read-only schema metadata for the active connection in Koyo. Call the tools to inspect tables, views, functions, triggers, columns, indexes, foreign keys, and constraints. Rows, credentials, and hosts are never returned, and SQL cannot be executed through this bridge. Write SQL for the user to run in Koyo.",
     })
 }
 
@@ -846,7 +854,9 @@ mod tests {
             names,
             [
                 "list_tables",
+                "list_objects",
                 "list_columns",
+                "list_constraints",
                 "list_indexes",
                 "list_foreign_keys"
             ]
@@ -953,14 +963,16 @@ mod tests {
     #[test]
     fn bridge_tool_switches_toggle_and_count() {
         let mut tools = AgentBridgeTools::default();
-        assert_eq!(tools.enabled_count(), 4);
+        assert_eq!(tools.enabled_count(), 6);
         assert!(tools.allows(AgentBridgeTool::ListColumns));
 
         assert!(tools.set(AgentBridgeTool::ListColumns, false));
         assert!(!tools.set(AgentBridgeTool::ListColumns, false));
-        assert_eq!(tools.enabled_count(), 3);
+        assert_eq!(tools.enabled_count(), 5);
         assert!(!tools.allows(AgentBridgeTool::ListColumns));
         assert!(tools.allows(AgentBridgeTool::ListTables));
+        assert!(tools.allows(AgentBridgeTool::ListObjects));
+        assert!(tools.allows(AgentBridgeTool::ListConstraints));
     }
 
     #[tokio::test]
@@ -968,7 +980,9 @@ mod tests {
         let context = test_context();
         let tools = AgentBridgeTools {
             list_tables: true,
+            list_objects: false,
             list_columns: false,
+            list_constraints: false,
             list_indexes: false,
             list_foreign_keys: false,
         };
@@ -1006,7 +1020,9 @@ mod tests {
 
         let none = AgentBridgeTools {
             list_tables: false,
+            list_objects: false,
             list_columns: false,
+            list_constraints: false,
             list_indexes: false,
             list_foreign_keys: false,
         };
@@ -1113,7 +1129,7 @@ mod tests {
         assert!(tools.starts_with("HTTP/1.1 200"));
         let (_, body) = split_http_response(&tools);
         let payload: Value = serde_json::from_str(body).expect("json response");
-        assert_eq!(payload["result"]["tools"].as_array().map(Vec::len), Some(4));
+        assert_eq!(payload["result"]["tools"].as_array().map(Vec::len), Some(6));
 
         server.set_token("rotated-token".into());
         let old_token = raw_request(
