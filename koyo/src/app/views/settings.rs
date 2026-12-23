@@ -10,8 +10,9 @@ use gpui_kit::*;
 use super::widgets::{SETTINGS_FOCUS_SCOPE, control_focus, is_activation_key};
 use crate::app::actions::settings::NotificationPreference;
 use crate::app::{
-    AgentBridgeTool, KoyoApp, Palette, SHORTCUTS, SettingsSection, ThemeChoice, VERSION,
-    config_path, display_keys, executable_checksum, keys_for, log_path,
+    AgentBridgeTool, AgentBridgeTools, BridgeConnectionTool, KoyoApp, Palette, SHORTCUTS,
+    SettingsSection, ThemeChoice, VERSION, config_path, display_keys, executable_checksum,
+    keys_for, log_path,
 };
 
 fn preference_row(
@@ -485,13 +486,15 @@ fn copyable_value_row(
         .into_any_element()
 }
 
-fn bridge_tool_row(
-    tool: AgentBridgeTool,
+fn bridge_tool_row_content(
+    name: &'static str,
+    detail: &'static str,
+    dangerous: bool,
     checked: bool,
     palette: &Palette,
     cx: &mut Context<KoyoApp>,
+    on_change: impl Fn(&mut KoyoApp, bool, &mut Context<KoyoApp>) + 'static,
 ) -> AnyElement {
-    let danger = tool.danger_warning();
     v_flex()
         .gap_1()
         .child(
@@ -499,15 +502,15 @@ fn bridge_tool_row(
                 .items_center()
                 .gap_2()
                 .child(
-                    Checkbox::new(tool.name())
+                    Checkbox::new(name)
                         .checked(checked)
-                        .label(tool.name())
-                        .accessibility_label(tool.name())
+                        .label(name)
+                        .accessibility_label(name)
                         .on_change(cx.listener(move |this, checked, _, cx| {
-                            this.set_agent_bridge_tool(tool, *checked, cx);
+                            on_change(this, *checked, cx);
                         })),
                 )
-                .when(danger.is_some(), |this| {
+                .when(dangerous, |this| {
                     this.child(
                         div()
                             .px(px(6.0))
@@ -524,18 +527,76 @@ fn bridge_tool_row(
         .child(
             div()
                 .text_xs()
-                .text_color(if danger.is_some() {
+                .text_color(if dangerous {
                     palette.danger
                 } else {
                     palette.muted
                 })
-                .child(tool.detail()),
+                .child(detail),
         )
         .into_any_element()
 }
 
+fn bridge_tool_row(
+    tool: AgentBridgeTool,
+    checked: bool,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    bridge_tool_row_content(
+        tool.name(),
+        tool.detail(),
+        tool.dangerous(),
+        checked,
+        palette,
+        cx,
+        move |this, checked, cx| this.set_agent_bridge_tool(tool, checked, cx),
+    )
+}
+
+fn bridge_connection_tool_row(
+    tool: BridgeConnectionTool,
+    checked: bool,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    bridge_tool_row_content(
+        tool.name(),
+        tool.detail(),
+        tool.dangerous(),
+        checked,
+        palette,
+        cx,
+        move |this, checked, cx| this.set_agent_bridge_connection_tool(tool, checked, cx),
+    )
+}
+
 fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> AnyElement {
     let bridge = &app.agent_bridge;
+    let non_dangerous_tools = AgentBridgeTool::ALL
+        .into_iter()
+        .filter(|tool| !tool.dangerous())
+        .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx))
+        .collect::<Vec<_>>();
+    let non_dangerous_connections = BridgeConnectionTool::ALL
+        .into_iter()
+        .filter(|tool| !tool.dangerous())
+        .map(|tool| {
+            bridge_connection_tool_row(tool, bridge.tools.allows_connection(tool), palette, cx)
+        })
+        .collect::<Vec<_>>();
+    let dangerous_tools = AgentBridgeTool::ALL
+        .into_iter()
+        .filter(|tool| tool.dangerous())
+        .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx))
+        .collect::<Vec<_>>();
+    let dangerous_connections = BridgeConnectionTool::ALL
+        .into_iter()
+        .filter(|tool| tool.dangerous())
+        .map(|tool| {
+            bridge_connection_tool_row(tool, bridge.tools.allows_connection(tool), palette, cx)
+        })
+        .collect::<Vec<_>>();
     v_flex()
         .gap_4()
         .child(
@@ -551,7 +612,7 @@ fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>
                         })),
                 )
                 .child(div().text_xs().text_color(palette.muted).child(
-                    "Off by default. Runs a loopback-only MCP server for the active connection using the tools and token below. Read-only schema tools are on by default; dangerous tools that read rows or run SQL are off and require confirmation to enable.",
+                    "Off by default. Runs a loopback-only MCP server for the active connection using the tools and token below. Read-only schema and connection-search tools are on by default; dangerous tools that read rows, run SQL, or connect and disconnect saved profiles are off and require confirmation to enable.",
                 )),
         )
         .when(!bridge.enabled && bridge.error.is_none(), |this| {
@@ -575,18 +636,14 @@ fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>
                         .child(format!(
                             "Exposed tools ({} of {})",
                             bridge.tools.enabled_count(),
-                            AgentBridgeTool::ALL.len()
+                            AgentBridgeTools::total_count()
                         )),
                 )
                 .child(div().text_xs().text_color(palette.muted).child(
                     "Unchecked tools are hidden from tools/list and rejected by tools/call. Changes apply to the running bridge immediately. Dangerous tools require confirmation before enabling.",
                 ))
-                .children(
-                    AgentBridgeTool::ALL
-                        .into_iter()
-                        .filter(|tool| !tool.dangerous())
-                        .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx)),
-                )
+                .children(non_dangerous_tools)
+                .children(non_dangerous_connections)
                 .child(
                     div()
                         .text_sm()
@@ -594,25 +651,15 @@ fn agent_bridge_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>
                         .text_color(palette.danger)
                         .child(format!(
                             "Dangerous tools ({} of {})",
-                            AgentBridgeTool::ALL
-                                .into_iter()
-                                .filter(|tool| tool.dangerous() && bridge.tools.allows(*tool))
-                                .count(),
-                            AgentBridgeTool::ALL
-                                .into_iter()
-                                .filter(|tool| tool.dangerous())
-                                .count()
+                            bridge.tools.dangerous_enabled_count(),
+                            AgentBridgeTools::dangerous_count()
                         )),
                 )
                 .child(div().text_xs().text_color(palette.muted).child(
-                    "Off by default. These tools read row data or run SQL against the active connection. Enabling one asks for confirmation.",
+                    "Off by default. These tools read row data, run SQL, or open and close saved connections. Enabling one asks for confirmation.",
                 ))
-                .children(
-                    AgentBridgeTool::ALL
-                        .into_iter()
-                        .filter(|tool| tool.dangerous())
-                        .map(|tool| bridge_tool_row(tool, bridge.tools.allows(tool), palette, cx)),
-                ),
+                .children(dangerous_tools)
+                .children(dangerous_connections),
         )
         .child(
             v_flex()

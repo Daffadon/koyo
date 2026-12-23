@@ -767,6 +767,41 @@ impl KoyoApp {
         cx.notify();
     }
 
+    /// Disconnect a saved profile on behalf of the MCP Agent Bridge. The bridge
+    /// cannot answer a UI confirmation, so busy connections are refused and
+    /// idle connections close immediately.
+    pub(crate) fn disconnect_profile_for_bridge(
+        &mut self,
+        profile_id: Uuid,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
+        if self.workspace.tabs.iter().any(|tab| {
+            tab.connecting
+                && tab
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.id == profile_id)
+        }) {
+            return Err(
+                "Connection is still starting. Wait for it to finish before disconnecting.".into(),
+            );
+        }
+        if self.profile_session_ids(profile_id).is_empty() {
+            return Ok(false);
+        }
+        if self.profile_needs_disconnect_confirm(profile_id) {
+            return Err("Connection has running work, staged edits, an export, or an open transaction. Finish or cancel it in Koyo before disconnecting.".into());
+        }
+        self.disconnect_profile(
+            profile_id,
+            "Disconnected by agent.",
+            DisconnectReason::Manual,
+            false,
+            cx,
+        );
+        Ok(true)
+    }
+
     /// Disconnect every tab and parked session for a profile.
     pub(crate) fn request_disconnect_profile(
         &mut self,

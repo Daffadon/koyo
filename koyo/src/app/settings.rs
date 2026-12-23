@@ -62,7 +62,7 @@ impl SettingsSection {
             Self::Shortcuts => "Bind every Koyo action to your own keys.",
             Self::Notifications => "Choose which events show a toast.",
             Self::Connections => "Review connections kept open without a tab.",
-            Self::AgentBridge => "Expose read-only schema metadata to local MCP agents.",
+            Self::AgentBridge => "Expose schema metadata and connection tools to local MCP agents.",
             Self::About => "Version, executable checksum, and local log location.",
         }
     }
@@ -522,6 +522,9 @@ mod tests {
                 get_table_data: true,
                 run_query: false,
                 execute_mutation: true,
+                search_connections: true,
+                connect_connection: true,
+                disconnect_connection: false,
             },
             workspace: WorkspaceSnapshot {
                 split: Some("horizontal".into()),
@@ -582,6 +585,9 @@ mod tests {
         assert!(decoded.agent_bridge_tools.get_table_data);
         assert!(!decoded.agent_bridge_tools.run_query);
         assert!(decoded.agent_bridge_tools.execute_mutation);
+        assert!(decoded.agent_bridge_tools.search_connections);
+        assert!(decoded.agent_bridge_tools.connect_connection);
+        assert!(!decoded.agent_bridge_tools.disconnect_connection);
         assert_eq!(decoded.workspace.secondary.len(), 1);
         assert!(decoded.workspace.focus_secondary);
     }
@@ -621,7 +627,10 @@ mod tests {
         assert!(!state.agent_bridge_enabled);
         assert!(state.agent_bridge_token.is_empty());
         assert_eq!(state.agent_bridge_tools, AgentBridgeTools::default());
-        assert_eq!(state.agent_bridge_tools.enabled_count(), 6);
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 7);
+        assert!(state.agent_bridge_tools.search_connections);
+        assert!(!state.agent_bridge_tools.connect_connection);
+        assert!(!state.agent_bridge_tools.disconnect_connection);
     }
 
     #[test]
@@ -639,7 +648,10 @@ mod tests {
             }"#,
         )
         .expect("legacy bridge tools decode");
-        assert_eq!(state.agent_bridge_tools.enabled_count(), 6);
+        assert_eq!(state.agent_bridge_tools.enabled_count(), 7);
+        assert!(state.agent_bridge_tools.search_connections);
+        assert!(!state.agent_bridge_tools.connect_connection);
+        assert!(!state.agent_bridge_tools.disconnect_connection);
         assert!(!state.agent_bridge_tools.get_table_data);
         assert!(!state.agent_bridge_tools.run_query);
         assert!(!state.agent_bridge_tools.execute_mutation);

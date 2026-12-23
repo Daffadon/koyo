@@ -15,6 +15,95 @@ use super::workspace::same_connection_target;
 use crate::app::*;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
+const BRIDGE_CONNECTION_SEARCH_LIMIT: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnectOrigin {
+    Direct,
+    Dialog,
+    Bridge,
+}
+
+impl ConnectOrigin {
+    fn is_dialog(self) -> bool {
+        self == Self::Dialog
+    }
+
+    fn adopts_sidebar(self) -> bool {
+        matches!(self, Self::Dialog | Self::Bridge)
+    }
+
+    fn opens_background_tab(self) -> bool {
+        matches!(self, Self::Dialog | Self::Bridge)
+    }
+}
+
+type ConnectCompletion =
+    tokio::sync::oneshot::Sender<Result<koyo_core::models::ConnectionInfo, String>>;
+
+fn complete_connect(
+    completion: &mut Option<ConnectCompletion>,
+    result: Result<koyo_core::models::ConnectionInfo, String>,
+) {
+    if let Some(sender) = completion.take() {
+        let _ = sender.send(result);
+    }
+}
+
+pub(crate) fn connection_matches_query(
+    profile: &koyo_core::models::ConnectionProfile,
+    query: &str,
+) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    profile.name.to_lowercase().contains(&query)
+        || engine_name(profile.engine).to_lowercase().contains(&query)
+        || profile.database.to_lowercase().contains(&query)
+}
+
+pub(crate) fn resolve_saved_connection<'a>(
+    profiles: &'a [koyo_core::models::ConnectionProfile],
+    profile_id: Option<&str>,
+    name: Option<&str>,
+) -> Result<&'a koyo_core::models::ConnectionProfile, String> {
+    let profile_id = profile_id.map(str::trim).filter(|value| !value.is_empty());
+    let name = name.map(str::trim).filter(|value| !value.is_empty());
+    match (profile_id, name) {
+        (Some(_), Some(_)) => Err("Provide either `profile_id` or `name`, not both.".into()),
+        (None, None) => {
+            Err("Provide `profile_id` or `name`. Call search_connections first.".into())
+        }
+        (Some(raw_id), None) => {
+            let id = Uuid::parse_str(raw_id).map_err(|_| {
+                "`profile_id` must be a saved connection id from search_connections.".to_string()
+            })?;
+            profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .ok_or_else(|| {
+                    "No saved connection has that `profile_id`. Call search_connections first."
+                        .into()
+                })
+        }
+        (None, Some(name)) => {
+            let matches = profiles
+                .iter()
+                .filter(|profile| profile.name.eq_ignore_ascii_case(name))
+                .collect::<Vec<_>>();
+            match matches.len() {
+                0 => Err(format!(
+                    "No saved connection named `{name}`. Call search_connections."
+                )),
+                1 => Ok(matches[0]),
+                _ => Err(format!(
+                    "Multiple saved connections are named `{name}`. Call search_connections and pass `profile_id`."
+                )),
+            }
+        }
+    }
+}
 
 pub(crate) async fn connect_with_timeout(
     manager: &koyo_core::SessionManager,
@@ -82,7 +171,7 @@ impl KoyoApp {
         &self,
         profile: &koyo_core::models::ConnectionProfile,
         target: Option<u64>,
-        from_dialog: bool,
+        adopt_sidebar: bool,
     ) -> ConnectPlan {
         let target_tab = target
             .and_then(|id| self.tab_index(id))
@@ -94,7 +183,7 @@ impl KoyoApp {
                     .map(|profile| profile.id),
                 connected: self.workspace.tabs[index].connection.is_some(),
             });
-        plan_connect_target(profile.id, target, target_tab, from_dialog)
+        plan_connect_target(profile.id, target, target_tab, adopt_sidebar)
     }
 
     pub(crate) fn connect_profile(
@@ -105,32 +194,146 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let origin = if from_dialog {
+            ConnectOrigin::Dialog
+        } else {
+            ConnectOrigin::Direct
+        };
+        self.connect_profile_with_origin(profile_id, target, origin, None, window, cx);
+    }
+
+    /// Connect on behalf of the MCP Agent Bridge. The connection becomes a
+    /// background tab owned by the explorer, and the caller awaits completion.
+    pub(crate) fn connect_profile_for_bridge(
+        &mut self,
+        profile_id: Uuid,
+        completion: ConnectCompletion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.connect_profile_with_origin(
+            profile_id,
+            None,
+            ConnectOrigin::Bridge,
+            Some(completion),
+            window,
+            cx,
+        );
+    }
+
+    fn connect_profile_with_origin(
+        &mut self,
+        profile_id: Uuid,
+        target: Option<u64>,
+        origin: ConnectOrigin,
+        mut completion: Option<ConnectCompletion>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from_dialog = origin.is_dialog();
         let Some(profile) = self
             .profiles
             .iter()
             .find(|profile| profile.id == profile_id)
             .cloned()
         else {
-            if let Some(dialog) = self.workspace.dialog.as_mut() {
+            if from_dialog && let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = "Connection profile no longer exists.".into();
             }
+            complete_connect(
+                &mut completion,
+                Err("Connection profile no longer exists.".into()),
+            );
             cx.notify();
             return;
         };
+
+        if origin == ConnectOrigin::Bridge {
+            // The bridge may call connect repeatedly. Reuse a live tab or wake
+            // a parked session instead of stacking hidden background tabs.
+            let live = self.workspace.tabs.iter().find_map(|tab| {
+                tab.connection
+                    .as_ref()
+                    .filter(|connection| {
+                        connection.profile.id == profile.id
+                            && same_connection_target(&connection.profile, &profile)
+                    })
+                    .map(|connection| (tab.id, connection.clone()))
+            });
+            if let Some((tab_id, connection)) = live {
+                self.workspace.sidebar_tab = Some(tab_id);
+                let loading = self.workspace.tabs.iter().any(|tab| {
+                    tab.catalog_loading
+                        && tab
+                            .connection
+                            .as_ref()
+                            .is_some_and(|current| current.session_id == connection.session_id)
+                });
+                let empty = self
+                    .tab_index(tab_id)
+                    .is_some_and(|index| self.workspace.tabs[index].catalog.tables.is_empty());
+                if empty && !loading {
+                    self.load_tables(tab_id, cx);
+                }
+                self.persist_state(cx);
+                cx.notify();
+                complete_connect(&mut completion, Ok(connection));
+                return;
+            }
+            if self.profile_is_connecting(&profile) {
+                complete_connect(
+                    &mut completion,
+                    Err(
+                        "A connection for this profile is already starting. Wait for it to finish."
+                            .into(),
+                    ),
+                );
+                return;
+            }
+            if let Some(index) = self.workspace.parked_connections.iter().position(|parked| {
+                parked.profile.id == profile.id && same_connection_target(&parked.profile, &profile)
+            }) {
+                let parked = self.workspace.parked_connections.remove(index);
+                let catalog = Arc::clone(&parked.catalog);
+                let connection = parked.connection.clone();
+                let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
+                tab.connection = Some(parked.connection);
+                tab.catalog = Arc::clone(&catalog);
+                if let TabBody::Query(query) = &mut tab.body {
+                    query.completion.borrow_mut().replace(
+                        &catalog.tables,
+                        &catalog.schema_objects,
+                        &catalog.columns,
+                    );
+                }
+                let tab_id = tab.id;
+                self.workspace.tabs.push(tab);
+                self.workspace.sidebar_tab = Some(tab_id);
+                if catalog.tables.is_empty() {
+                    self.load_tables(tab_id, cx);
+                }
+                self.persist_state(cx);
+                cx.notify();
+                complete_connect(&mut completion, Ok(connection));
+                return;
+            }
+        }
 
         // Live tabs are pinned to the connection they opened. Empty or
         // disconnected tabs may be retargeted in place. A brand-new connection
         // from the dialog becomes a background tab: the explorer shows it
         // without forcing an editor open.
-        let plan = self.plan_connect(&profile, target, from_dialog);
+        let plan = self.plan_connect(&profile, target, origin.adopts_sidebar());
         let adopt_sidebar = plan.adopt_sidebar;
+        let bridge_new_tab = origin == ConnectOrigin::Bridge && matches!(plan.tab, ConnectTab::New);
+        let previous_sidebar = self.workspace.sidebar_tab;
         let tab_id = match plan.tab {
             ConnectTab::Existing(id) => id,
             ConnectTab::New => {
                 let tab = self.make_query_tab(Some(profile.clone()), window, cx);
                 let id = tab.id;
-                if from_dialog && target.is_none() {
+                if origin.opens_background_tab() && target.is_none() {
                     self.workspace.tabs.push(tab);
                     self.workspace.sidebar_tab = Some(id);
                     id
@@ -140,13 +343,21 @@ impl KoyoApp {
             }
         };
         let Some(index) = self.tab_index(tab_id) else {
+            complete_connect(
+                &mut completion,
+                Err("Connection tab was closed before connecting.".into()),
+            );
             return;
         };
         if self.workspace.tabs[index].connecting {
-            if let Some(dialog) = self.workspace.dialog.as_mut() {
+            if from_dialog && let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.busy = false;
                 dialog.error = "This tab is already connecting. Wait for it to finish.".into();
             }
+            complete_connect(
+                &mut completion,
+                Err("This connection is already starting. Wait for it to finish.".into()),
+            );
             cx.notify();
             return;
         }
@@ -214,6 +425,7 @@ impl KoyoApp {
             }
             self.persist_state(cx);
             cx.notify();
+            complete_connect(&mut completion, Ok(connection));
             return;
         }
 
@@ -233,6 +445,13 @@ impl KoyoApp {
                     "A connection for this profile is already starting. This tab will join it."
                         .into();
             }
+            complete_connect(
+                &mut completion,
+                Err(
+                    "A connection for this profile is already starting. Wait for it to finish."
+                        .into(),
+                ),
+            );
             cx.notify();
             return;
         }
@@ -249,7 +468,7 @@ impl KoyoApp {
         } else {
             "Connecting...".to_string()
         };
-        if let Some(dialog) = self.workspace.dialog.as_mut() {
+        if from_dialog && let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = true;
             dialog.attempt_tab = Some(tab_id);
             dialog.error.clear();
@@ -282,6 +501,10 @@ impl KoyoApp {
                     if let Ok(info) = &result {
                         this.disconnect_session(info.session_id);
                     }
+                    complete_connect(
+                        &mut completion,
+                        Err("Connection tab was closed before connecting.".into()),
+                    );
                     return;
                 };
                 // A cancelled attempt may finish after the user has started a
@@ -290,6 +513,10 @@ impl KoyoApp {
                     if let Ok(info) = &result {
                         this.disconnect_session(info.session_id);
                     }
+                    complete_connect(
+                        &mut completion,
+                        Err("Connection attempt was superseded or cancelled.".into()),
+                    );
                     return;
                 }
                 match result {
@@ -302,6 +529,10 @@ impl KoyoApp {
                         );
                         if !this.workspace.tabs[index].connecting {
                             this.disconnect_session(info.session_id);
+                            complete_connect(
+                                &mut completion,
+                                Err("Connection attempt was cancelled.".into()),
+                            );
                             return;
                         }
                         let previous_connection = this.workspace.tabs[index].connection.replace(info.clone());
@@ -427,6 +658,7 @@ impl KoyoApp {
                         {
                             this.workspace.dialog = None;
                         }
+                        complete_connect(&mut completion, Ok(info.clone()));
                     }
                     Err(error) => {
                         log::error!("connection to profile {profile_id} failed: {error}");
@@ -474,9 +706,10 @@ impl KoyoApp {
                                 query.definition_kind = None;
                             }
                         }
-                        if this.workspace.dialog
-                            .as_ref()
-                            .is_some_and(|dialog| dialog.attempt_tab == Some(tab_id))
+                        if from_dialog
+                            && this.workspace.dialog
+                                .as_ref()
+                                .is_some_and(|dialog| dialog.attempt_tab == Some(tab_id))
                             && let Some(dialog) = this.workspace.dialog.as_mut()
                         {
                             dialog.busy = false;
@@ -485,6 +718,20 @@ impl KoyoApp {
                             dialog.error = error.clone();
                         }
                         this.workspace.status = error.clone();
+                        if bridge_new_tab
+                            && let Some(index) = this.tab_index(tab_id)
+                        {
+                            let attached_to_pane = this.workspace.primary_tabs.contains(&tab_id)
+                                || this.workspace.secondary_tabs.contains(&tab_id);
+                            if !attached_to_pane
+                                && this.workspace.tabs[index].connection.is_none()
+                            {
+                                this.workspace.tabs.remove(index);
+                                if this.workspace.sidebar_tab == Some(tab_id) {
+                                    this.workspace.sidebar_tab = previous_sidebar;
+                                }
+                            }
+                        }
                         if !from_dialog {
                             this.push_toast(
                                 ToastCategory::Connections,
@@ -497,12 +744,14 @@ impl KoyoApp {
                                 cx,
                             );
                         }
+                        complete_connect(&mut completion, Err(error));
                     }
                 }
                 cx.notify();
             },
         );
-        if let Some(dialog) = self.workspace.dialog.as_mut()
+        if from_dialog
+            && let Some(dialog) = self.workspace.dialog.as_mut()
             && dialog.attempt_tab == Some(tab_id)
         {
             dialog.attempt_abort = Some(attempt_abort);
@@ -601,6 +850,45 @@ impl KoyoApp {
         cx.notify();
     }
 
+    pub(crate) fn bridge_search_connections(&self, query: &str) -> serde_json::Value {
+        let active = self
+            .sidebar_index()
+            .or_else(|| self.focused_index())
+            .and_then(|index| self.workspace.tabs.get(index))
+            .and_then(|tab| tab.connection.as_ref())
+            .map(|connection| connection.profile.id);
+        let matches = self
+            .profiles
+            .iter()
+            .filter(|profile| connection_matches_query(profile, query))
+            .collect::<Vec<_>>();
+        let truncated = matches.len() > BRIDGE_CONNECTION_SEARCH_LIMIT;
+        let connections = matches
+            .into_iter()
+            .take(BRIDGE_CONNECTION_SEARCH_LIMIT)
+            .map(|profile| {
+                serde_json::json!({
+                    "profile_id": profile.id.to_string(),
+                    "name": profile.name,
+                    "engine": engine_name(profile.engine),
+                    "database": profile.database,
+                    "connected": self.profile_is_connected(profile),
+                    "connecting": self.profile_is_connecting(profile),
+                    "active": active == Some(profile.id),
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({"connections": connections, "truncated": truncated})
+    }
+
+    pub(crate) fn resolve_bridge_profile(
+        &self,
+        profile_id: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<koyo_core::models::ConnectionProfile, String> {
+        resolve_saved_connection(&self.profiles, profile_id, name).cloned()
+    }
+
     pub(crate) fn close_tabs_for_profile(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ids = self
             .workspace
@@ -632,5 +920,98 @@ impl KoyoApp {
             self.disconnect_session(session_id);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConnectOrigin, connection_matches_query, resolve_saved_connection};
+    use koyo_core::models::{ConnectionProfile, Engine, SslMode};
+    use uuid::Uuid;
+
+    fn profile(name: &str, engine: Engine, database: &str, host: &str) -> ConnectionProfile {
+        ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            engine,
+            host: host.into(),
+            port: 5432,
+            database: database.into(),
+            username: "koyo".into(),
+            ssl_mode: SslMode::VerifyFull,
+            sqlite_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn bridge_search_matches_display_fields_only() {
+        let local = profile("Local app", Engine::Postgres, "shop", "db.internal");
+        assert!(connection_matches_query(&local, ""));
+        assert!(connection_matches_query(&local, "LOCAL"));
+        assert!(connection_matches_query(&local, "postgres"));
+        assert!(connection_matches_query(&local, "shop"));
+        assert!(!connection_matches_query(&local, "db.internal"));
+        assert!(!connection_matches_query(&local, "koyo"));
+    }
+
+    #[test]
+    fn bridge_resolve_accepts_id_or_unique_name() {
+        let first = profile("Local", Engine::Postgres, "shop", "localhost");
+        let second = profile("Analytics", Engine::Sqlite, "", "");
+        let profiles = vec![first.clone(), second.clone()];
+
+        let by_id = resolve_saved_connection(&profiles, Some(&first.id.to_string()), None)
+            .expect("resolve by id");
+        assert_eq!(by_id.id, first.id);
+        let by_name =
+            resolve_saved_connection(&profiles, None, Some("analytics")).expect("resolve by name");
+        assert_eq!(by_name.id, second.id);
+    }
+
+    #[test]
+    fn bridge_resolve_rejects_ambiguous_or_missing_selectors() {
+        let first = profile("Shared", Engine::Postgres, "shop", "localhost");
+        let second = profile("shared", Engine::Mysql, "shop", "localhost");
+        let profiles = vec![first.clone(), second];
+
+        assert!(
+            resolve_saved_connection(&profiles, Some(&first.id.to_string()), Some("Shared"))
+                .expect_err("both selectors")
+                .contains("not both")
+        );
+        assert!(
+            resolve_saved_connection(&profiles, None, None)
+                .expect_err("no selector")
+                .contains("search_connections")
+        );
+        assert!(
+            resolve_saved_connection(&profiles, Some("not-a-uuid"), None)
+                .expect_err("bad id")
+                .contains("profile_id")
+        );
+        assert!(
+            resolve_saved_connection(&profiles, Some(&Uuid::new_v4().to_string()), None)
+                .expect_err("unknown id")
+                .contains("No saved connection")
+        );
+        assert!(
+            resolve_saved_connection(&profiles, None, Some("Shared"))
+                .expect_err("ambiguous name")
+                .contains("Multiple")
+        );
+        assert!(
+            resolve_saved_connection(&profiles, None, Some("Missing"))
+                .expect_err("unknown name")
+                .contains("No saved connection")
+        );
+    }
+
+    #[test]
+    fn bridge_origin_uses_a_background_explorer_tab() {
+        assert!(ConnectOrigin::Bridge.adopts_sidebar());
+        assert!(ConnectOrigin::Bridge.opens_background_tab());
+        assert!(!ConnectOrigin::Bridge.is_dialog());
+        assert!(ConnectOrigin::Dialog.adopts_sidebar());
+        assert!(!ConnectOrigin::Direct.adopts_sidebar());
     }
 }

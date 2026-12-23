@@ -462,7 +462,7 @@ Lists live connections without a visible tab. **Disconnect unused** closes them.
 
 ### Agent Bridge
 
-Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed, generate or regenerate the bearer token, and copy the endpoint and token. Read-only schema tools (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`) are on by default. Dangerous tools (`get_table_data`, `run_query`, `execute_mutation`) are off by default and ask for confirmation before enabling. Tool and token changes apply immediately while the bridge is running.
+Off by default. Turn the loopback MCP endpoint on or off, choose which tools are exposed, generate or regenerate the bearer token, and copy the endpoint and token. Read-only schema and connection-search tools (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`, `search_connections`) are on by default. Dangerous tools (`get_table_data`, `run_query`, `execute_mutation`, `connect_connection`, `disconnect_connection`) are off by default and ask for confirmation before enabling. Tool and token changes apply immediately while the bridge is running.
 
 ### About
 
@@ -510,13 +510,13 @@ Schema metadata is not attached by default. The assistant gets it on demand thro
 
 ### Agent Bridge (MCP)
 
-Agent Bridge is a separate, off-by-default feature for editors and coding agents that speak the Model Context Protocol (MCP). Koyo runs an MCP Streamable HTTP server on loopback and exposes read-only schema tools for the active connection, plus optional dangerous data and SQL tools that are off by default.
+Agent Bridge is a separate, off-by-default feature for editors and coding agents that speak the Model Context Protocol (MCP). Koyo runs an MCP Streamable HTTP server on loopback and exposes read-only schema tools for the active connection, saved-connection search, plus optional dangerous data, SQL, and connection tools that are off by default.
 
 #### Set up the bridge
 
 1. Open **Settings → Agent Bridge**.
 2. Check **Enable Agent Bridge**.
-3. Choose which tools are exposed. Read-only schema tools (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`) are on by default. Dangerous tools (`get_table_data`, `run_query`, `execute_mutation`) are off by default; each asks for confirmation before it is enabled. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
+3. Choose which tools are exposed. Read-only schema and connection-search tools (`list_tables`, `list_objects`, `list_columns`, `list_constraints`, `list_indexes`, `list_foreign_keys`, `search_connections`) are on by default. Dangerous tools (`get_table_data`, `run_query`, `execute_mutation`, `connect_connection`, `disconnect_connection`) are off by default; each asks for confirmation before it is enabled. Disabled tools are hidden from `tools/list` and rejected by `tools/call`. Changes apply to the running bridge immediately.
 4. Click **Generate token** (or **Generate new token** to rotate it). Enabling the bridge with no token generates one automatically. Copy the endpoint and token.
 
 The endpoint is usually `http://127.0.0.1:47810/mcp`. If port 47810 is busy, Koyo falls back to another loopback port and shows the real endpoint in Settings. The token is stored encrypted in `state.enc`; rotating it immediately invalidates clients using the old one.
@@ -568,8 +568,9 @@ A successful response lists the enabled tools. `401` means the token is missing,
 
 #### How agents use it
 
-- Tools are scoped to the active connection and read fresh for each request, so switching tabs changes what agents see. `tools/list` works without a connection, but schema tool calls return a "No active database connection" error until a connection tab is open.
-- With only the default schema tools enabled, rows, credentials, hosts, and file paths are never returned and SQL cannot be executed. If you enable dangerous tools, the agent can read rows (`get_table_data`), run screened read-only SQL (`run_query`), or execute and commit mutations and DDL (`execute_mutation`). Dangerous tools stay off and require confirmation each time you enable them. `execute_mutation` rejects unfiltered `UPDATE` and `DELETE` unless `allow_unfiltered` is set, and rejects transaction control statements.
+- Schema tools are scoped to the active connection and read fresh for each request, so switching tabs changes what agents see. `tools/list` and `search_connections` work without a connection. `connect_connection` opens a saved profile by `profile_id` or unique `name` (using stored credentials), reuses a live or parked session when one exists, makes it the active connection, and waits for its schema catalog so the next schema call has data. Schema tool calls return a "No active database connection" error until a connection is active.
+- `disconnect_connection` closes all tabs and idle sessions for a saved profile. It refuses while a query or export is running, edits are staged, or a transaction is open, because an MCP client cannot answer Koyo's confirmation prompt. `search_connections` returns profile ids, names, engines, databases, and connection status; hosts, credentials, usernames, and SQLite file paths are never returned.
+- With only the default schema and connection-search tools enabled, rows, credentials, hosts, and file paths are never returned and SQL cannot be executed. If you enable dangerous tools, the agent can read rows (`get_table_data`), run screened read-only SQL (`run_query`), execute and commit mutations and DDL (`execute_mutation`), connect saved profiles (`connect_connection`), or disconnect idle saved profiles (`disconnect_connection`). Dangerous tools stay off and require confirmation each time you enable them. `execute_mutation` rejects unfiltered `UPDATE` and `DELETE` unless `allow_unfiltered` is set, and rejects transaction control statements.
 - Requests with a browser `Origin` header or a non-loopback `Host` header are rejected. The listener binds only to `127.0.0.1` and stops immediately when the switch is turned off.
 - The agent must be able to reach Koyo's loopback interface. For example, an agent running inside WSL may not reach Koyo running on Windows without extra forwarding, and non-loopback `Host` headers are rejected.
 
@@ -623,7 +624,7 @@ All bindings can be changed in Settings → Shortcuts.
 - If the credential store is unavailable, Koyo disables persistence instead of writing plaintext.
 - The AI provider receives only the schema metadata returned by tools called for the current question.
 - The AI provider URL must use HTTPS except for loopback addresses.
-- Agent Bridge is off by default, binds only to `127.0.0.1`, requires a bearer token you generate and store encrypted in `state.enc`, and exposes only the tools you enable. Dangerous tools that read rows or run SQL are off by default and require confirmation to enable.
+- Agent Bridge is off by default, binds only to `127.0.0.1`, requires a bearer token you generate and store encrypted in `state.enc`, and exposes only the tools you enable. Dangerous tools that read rows, run SQL, or connect and disconnect saved profiles are off by default and require confirmation to enable. Enabling `connect_connection` lets a trusted MCP client open saved connections using stored credentials; enabling `disconnect_connection` lets it close idle connections.
 
 ---
 
