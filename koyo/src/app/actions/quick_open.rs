@@ -48,6 +48,14 @@ fn quick_open_matches_item(item: &QuickOpenItem, query: &str) -> bool {
         || item.kind_label().contains(query)
 }
 
+fn quick_open_reveal_keys(schema: &str, kind: SchemaObjectKind) -> [String; 3] {
+    [
+        "Schemas".to_string(),
+        schema.to_string(),
+        format!("{schema}/{kind:?}"),
+    ]
+}
+
 fn quick_open_items(catalog: &CatalogSnapshot) -> Vec<QuickOpenItem> {
     let mut items: BTreeMap<(String, String, u8), QuickOpenItem> = BTreeMap::new();
     for object in &catalog.schema_objects {
@@ -187,6 +195,7 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reveal_quick_open_in_sidebar(&item.schema, item.kind, window, cx);
         match item.kind {
             SchemaObjectKind::Table | SchemaObjectKind::View => {
                 self.open_table(item.schema.clone(), item.name.clone(), window, cx);
@@ -201,6 +210,34 @@ impl KoyoApp {
                 );
             }
         }
+    }
+
+    fn reveal_quick_open_in_sidebar(
+        &mut self,
+        schema: &str,
+        kind: SchemaObjectKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.sidebar_index() {
+            let expanded = &mut self.workspace.tabs[index].expanded;
+            for key in quick_open_reveal_keys(schema, kind) {
+                expanded.insert(key);
+            }
+        }
+        if !self
+            .workspace
+            .explorer_filter
+            .read(cx)
+            .value()
+            .trim()
+            .is_empty()
+        {
+            self.workspace.explorer_filter.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+            });
+        }
+        cx.notify();
     }
 }
 
@@ -241,6 +278,42 @@ mod tests {
         assert!(quick_open_matches_item(&function, "function"));
         let trigger = item("public", "touch_updated", SchemaObjectKind::Trigger);
         assert!(quick_open_matches_item(&trigger, "trigger"));
+    }
+
+    #[test]
+    fn reveal_keys_expand_ancestors_of_every_object_kind() {
+        assert_eq!(
+            quick_open_reveal_keys("public", SchemaObjectKind::Table),
+            [
+                "Schemas".to_string(),
+                "public".to_string(),
+                "public/Table".to_string(),
+            ]
+        );
+        assert_eq!(
+            quick_open_reveal_keys("upstream_catalog", SchemaObjectKind::View),
+            [
+                "Schemas".to_string(),
+                "upstream_catalog".to_string(),
+                "upstream_catalog/View".to_string(),
+            ]
+        );
+        assert_eq!(
+            quick_open_reveal_keys("public", SchemaObjectKind::Function),
+            [
+                "Schemas".to_string(),
+                "public".to_string(),
+                "public/Function".to_string(),
+            ]
+        );
+        assert_eq!(
+            quick_open_reveal_keys("public", SchemaObjectKind::Trigger),
+            [
+                "Schemas".to_string(),
+                "public".to_string(),
+                "public/Trigger".to_string(),
+            ]
+        );
     }
 
     #[test]

@@ -78,6 +78,7 @@ impl KoyoApp {
                 results_collapsed: false,
                 pending_run: false,
                 definition_kind: None,
+                definition_target: None,
                 result_column_widths: Vec::new(),
                 result_resize_pointer_x: None,
                 result_resize_column: None,

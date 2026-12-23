@@ -66,6 +66,7 @@ impl KoyoApp {
         query.starter = String::new().into();
         query.pending_run = false;
         query.definition_kind = None;
+        query.definition_target = None;
         cx.notify();
     }
 
