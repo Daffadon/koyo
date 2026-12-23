@@ -588,7 +588,7 @@ pub(super) fn render(
                                 .compact()
                                 .icon(IconName::ChevronLeft)
                                 .accessibility_label("Previous page")
-                                .tooltip("Previous page")
+                                .tooltip("Previous page (Ctrl + Left)")
                                 .disabled(loading || !connected || offset == 0)
                                 .when(loading || !connected || offset == 0, |this| {
                                     this.text_color(palette.foreground)
@@ -608,7 +608,7 @@ pub(super) fn render(
                                 .compact()
                                 .icon(IconName::ChevronRight)
                                 .accessibility_label("Next page")
-                                .tooltip("Next page")
+                                .tooltip("Next page (Ctrl + Right)")
                                 .disabled(next_disabled)
                                 .when(next_disabled, |this| this.text_color(palette.foreground))
                                 .on_click(cx.listener(move |this, _, window, cx| {

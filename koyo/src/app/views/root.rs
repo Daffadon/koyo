@@ -10,8 +10,8 @@ use crate::app::*;
 use crate::{
     CloseTab, CompleteFilter, DeleteLine, DuplicateLine, FitDiagram, FocusErdSearch, FormatQuery,
     MoveLineDown, MoveLineUp, MoveTabLeft, MoveTabRight, NewConnection, NewTab, NextTab,
-    OpenSettings, PreviousTab, QuickOpen, RefreshTable, RunQuery, ToggleAi, ToggleComment,
-    ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
+    NextTablePage, OpenSettings, PreviousTab, PreviousTablePage, QuickOpen, RefreshTable, RunQuery,
+    ToggleAi, ToggleComment, ToggleSidebar, ZoomDiagramIn, ZoomDiagramOut,
 };
 
 const AI_DIVIDER_WIDTH: f32 = 6.0;
@@ -382,6 +382,18 @@ impl Render for KoyoApp {
                     return;
                 }
                 this.refresh_active_table(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTablePage, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.step_active_table_page(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTablePage, window, cx| {
+                if this.workspace_shortcuts_blocked() {
+                    return;
+                }
+                this.step_active_table_page(1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CompleteFilter, window, cx| {
                 if this.workspace_shortcuts_blocked() {

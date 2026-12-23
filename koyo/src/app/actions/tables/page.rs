@@ -1,5 +1,21 @@
+use koyo_core::models::TablePage;
+
 use super::diagram::fit_table_diagram_state;
 use super::*;
+
+fn page_step_target(page: &TablePage, total_rows_cache: Option<u64>, delta: i32) -> Option<u32> {
+    let limit = page.limit.max(1);
+    if delta < 0 {
+        return (page.offset > 0).then(|| page.offset.saturating_sub(limit));
+    }
+    let total_rows = page.total_rows.or(total_rows_cache).unwrap_or(0);
+    let total_pages = total_rows.div_ceil(u64::from(limit)).max(1);
+    let page_number = page.offset / limit + 1;
+    if !page.has_more || u64::from(page_number) >= total_pages {
+        return None;
+    }
+    page.offset.checked_add(limit)
+}
 
 impl KoyoApp {
     pub(crate) fn load_page(
@@ -293,6 +309,32 @@ impl KoyoApp {
                 cx.notify();
             },
         );
+    }
+
+    pub(crate) fn step_active_table_page(
+        &mut self,
+        delta: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.focused_index() else {
+            return;
+        };
+        let tab = &self.workspace.tabs[index];
+        let TabBody::Table(table) = &tab.body else {
+            return;
+        };
+        if table.mode != TableMode::Data || table.loading || tab.connection.is_none() {
+            return;
+        }
+        let Some(page) = table.page.as_ref() else {
+            return;
+        };
+        let Some(offset) = page_step_target(page, table.total_rows_cache, delta) else {
+            return;
+        };
+        let tab_id = tab.id;
+        self.request_page(tab_id, offset, window, cx);
     }
 
     pub(crate) fn request_page(
@@ -606,5 +648,48 @@ impl KoyoApp {
             table.total_rows_cache = None;
             self.load_page(tab_id, offset, filters, sort, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(offset: u32, limit: u32, total_rows: Option<u64>, has_more: bool) -> TablePage {
+        TablePage {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            offset,
+            limit,
+            total_rows,
+            has_more,
+            editable: true,
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn page_shortcuts_step_within_bounds() {
+        let first = page(0, 50, Some(130), true);
+        assert_eq!(page_step_target(&first, None, -1), None);
+        assert_eq!(page_step_target(&first, None, 1), Some(50));
+
+        let middle = page(50, 50, Some(130), true);
+        assert_eq!(page_step_target(&middle, None, -1), Some(0));
+        assert_eq!(page_step_target(&middle, None, 1), Some(100));
+
+        let last = page(100, 50, Some(130), false);
+        assert_eq!(page_step_target(&last, None, -1), Some(50));
+        assert_eq!(page_step_target(&last, None, 1), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn page_shortcuts_respect_has_more_and_total_cache() {
+        let no_more = page(50, 50, Some(130), false);
+        assert_eq!(page_step_target(&no_more, None, 1), None);
+
+        let cached = page(50, 50, None, true);
+        assert_eq!(page_step_target(&cached, Some(120), 1), Some(100));
+        let cached_last = page(100, 50, None, true);
+        assert_eq!(page_step_target(&cached_last, Some(120), 1), None);
     }
 }

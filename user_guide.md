@@ -578,6 +578,8 @@ A successful response lists the enabled tools. `401` means the token is missing,
 | Move tab left | `Ctrl/Cmd + Shift + PageUp` |
 | Move tab right | `Ctrl/Cmd + Shift + PageDown` |
 | Refresh table or diagram | `F5` |
+| Previous table page | `Ctrl + Left` |
+| Next table page | `Ctrl + Right` |
 | Toggle sidebar | `Ctrl/Cmd + B` |
 | Toggle AI panel | `Ctrl/Cmd + Alt + B` |
 | Focus ERD search | `Ctrl/Cmd + F` |
