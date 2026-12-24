@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Read;
 use std::sync::{Once, OnceLock};
+use std::thread::available_parallelism;
 
 use sha2::{Digest, Sha256};
 
@@ -12,6 +13,17 @@ static USER_AGENT: OnceLock<String> = OnceLock::new();
 pub(crate) const NAME: &str = "Koyo";
 pub(crate) const APP_ID: &str = "koyo";
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Tokio drives network I/O and timers; synchronous drivers already hand work
+/// to `spawn_blocking`. Keeping the async pool small avoids one worker stack
+/// per CPU core on many-core machines.
+const MAX_RUNTIME_WORKERS: usize = 4;
+
+pub(crate) fn runtime_worker_threads() -> usize {
+    available_parallelism()
+        .map(|count| count.get().min(MAX_RUNTIME_WORKERS))
+        .unwrap_or(2)
+}
 
 /// Log a final line and terminate without running destructors. Window teardown
 /// can block on Tokio's blocking pool (SQLite/Oracle workers) and leave
@@ -72,7 +84,14 @@ fn executable_checksum_inner() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::executable_checksum;
+    use super::{MAX_RUNTIME_WORKERS, executable_checksum, runtime_worker_threads};
+
+    #[test]
+    fn runtime_worker_threads_stays_bounded() {
+        let workers = runtime_worker_threads();
+        assert!(workers >= 1);
+        assert!(workers <= MAX_RUNTIME_WORKERS);
+    }
 
     #[test]
     fn executable_checksum_is_lowercase_hex() {

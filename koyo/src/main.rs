@@ -160,6 +160,7 @@ fn main() {
         std::env::consts::ARCH
     );
     let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(app::runtime_worker_threads())
         .enable_all()
         .build()
     {
