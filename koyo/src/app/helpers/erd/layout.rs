@@ -6,23 +6,59 @@ use super::{
     ERD_CARD_WIDTH, ERD_COLUMN_GAP, ERD_COMPONENT_GAP, ERD_HEADER_HEIGHT, ERD_MARGIN,
     ERD_MAX_COLUMN_HEIGHT, ERD_MAX_VISIBLE_COLUMNS, ERD_PACK_WIDTH, ERD_ROW_GAP, ERD_ROW_HEIGHT,
     ERD_SCHEMA_GAP, ERD_SCHEMA_PACK_WIDTH, ERD_SCHEMA_PADDING, ERD_SCHEMA_TITLE_HEIGHT,
-    ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup,
+    ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup, ErdUnique,
     TABLE_DIAGRAM_MAX_COLUMN_HEIGHT,
 };
 use crate::app::ErdGraph;
 
 fn referencing_cardinality(node: &ErdNode, column: &str) -> ErdCardinality {
-    // A single-column primary key that is also the foreign key is the usual
-    // shared-primary-key one-to-one pattern; composite keys are junctions or
-    // parent tables and stay many.
+    let Some(column) = node
+        .columns
+        .iter()
+        .find(|candidate| candidate.name.eq_ignore_ascii_case(column))
+    else {
+        return ErdCardinality::Many;
+    };
+    if column.unique == ErdUnique::Single {
+        return ErdCardinality::One;
+    }
+    // Without index metadata (for example a table diagram for a related
+    // table), a single-column primary key still identifies the shared-key
+    // one-to-one pattern. Composite keys are junctions and stay many.
     let mut primary_columns = node.columns.iter().filter(|column| column.primary_key);
     let first = primary_columns.next();
     if primary_columns.next().is_none()
-        && first.is_some_and(|primary| primary.name.eq_ignore_ascii_case(column))
+        && first.is_some_and(|primary| primary.name.eq_ignore_ascii_case(&column.name))
     {
         ErdCardinality::One
     } else {
         ErdCardinality::Many
+    }
+}
+
+fn column_unique_kind(graph: &ErdGraph, schema: &str, table: &str, column: &str) -> ErdUnique {
+    let mut composite = false;
+    for index in graph
+        .unique_indexes
+        .iter()
+        .filter(|index| index.schema == schema && index.table == table)
+    {
+        if index.columns.len() == 1 && index.columns[0].eq_ignore_ascii_case(column) {
+            return ErdUnique::Single;
+        }
+        if index.columns.len() > 1
+            && index
+                .columns
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(column))
+        {
+            composite = true;
+        }
+    }
+    if composite {
+        ErdUnique::Composite
+    } else {
+        ErdUnique::None
     }
 }
 
@@ -45,6 +81,7 @@ fn node_columns(
                     && fk.table == table
                     && fk.column.eq_ignore_ascii_case(&column.column)
             }),
+            unique: column_unique_kind(graph, schema, table, &column.column),
         })
         .collect::<Vec<_>>();
     if !result.is_empty() {
@@ -78,6 +115,7 @@ fn node_columns(
                         && other.table == table
                         && other.column.eq_ignore_ascii_case(name)
                 }),
+                unique: column_unique_kind(graph, schema, table, name),
             });
         }
     }

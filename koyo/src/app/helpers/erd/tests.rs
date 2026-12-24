@@ -29,6 +29,7 @@ fn fk(table: &str, column: &str, target_table: &str, target_column: &str) -> For
 #[test]
 fn layout_layers_connected_tables_and_marks_keys() {
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables: vec![
             ("main".into(), "orders".into()),
             ("main".into(), "users".into()),
@@ -85,6 +86,18 @@ fn layout_layers_connected_tables_and_marks_keys() {
 #[test]
 fn layout_marks_one_to_one_and_junction_relationships() {
     let graph = ErdGraph {
+        unique_indexes: vec![
+            ErdUniqueIndex {
+                schema: "main".into(),
+                table: "profiles".into(),
+                columns: vec!["user_id".into()],
+            },
+            ErdUniqueIndex {
+                schema: "main".into(),
+                table: "user_roles".into(),
+                columns: vec!["user_id".into(), "role_id".into()],
+            },
+        ],
         tables: vec![
             ("main".into(), "users".into()),
             ("main".into(), "profiles".into()),
@@ -99,13 +112,21 @@ fn layout_marks_one_to_one_and_junction_relationships() {
     };
     let columns = vec![
         column("users", "id", "integer", true),
-        column("profiles", "user_id", "integer", true),
+        column("profiles", "id", "integer", true),
+        column("profiles", "user_id", "integer", false),
         column("roles", "id", "integer", true),
         column("user_roles", "user_id", "integer", true),
         column("user_roles", "role_id", "integer", true),
     ];
 
     let layout = build_erd_layout(&graph, &columns);
+    let unique_profile_column = layout
+        .nodes
+        .iter()
+        .find(|node| node.table == "profiles")
+        .and_then(|node| node.columns.iter().find(|column| column.name == "user_id"))
+        .expect("profile user_id column");
+    assert_eq!(unique_profile_column.unique, ErdUnique::Single);
     let profiles = layout
         .nodes
         .iter()
@@ -123,6 +144,13 @@ fn layout_marks_one_to_one_and_junction_relationships() {
         .expect("profile edge");
     assert_eq!(one_to_one.from_cardinality, ErdCardinality::One);
     assert_eq!(one_to_one.to_cardinality, ErdCardinality::One);
+    let junction_columns = &layout.nodes[junction].columns;
+    assert!(
+        junction_columns
+            .iter()
+            .filter(|column| column.primary_key)
+            .all(|column| column.unique == ErdUnique::Composite)
+    );
     let junction_edges = layout
         .edges
         .iter()
@@ -140,6 +168,7 @@ fn layout_marks_one_to_one_and_junction_relationships() {
 #[test]
 fn layout_hides_extra_columns_and_keeps_self_edges_visible() {
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables: vec![("main".into(), "nodes".into())],
         foreign_keys: vec![fk("nodes", "parent_id", "nodes", "id")],
     };
@@ -163,6 +192,7 @@ fn layout_hides_extra_columns_and_keeps_self_edges_visible() {
 #[test]
 fn layout_keeps_key_columns_visible_on_wide_tables() {
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables: vec![
             ("main".into(), "orders".into()),
             ("main".into(), "users".into()),
@@ -211,6 +241,7 @@ fn layout_splits_tall_levels_into_multiple_columns() {
         columns.push(column(&table, "name", "text", false));
     }
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables,
         foreign_keys,
     };
@@ -260,6 +291,7 @@ fn table_diagram_layout_compacts_tall_related_tables() {
         }
     }
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables,
         foreign_keys,
     };
@@ -281,6 +313,7 @@ fn table_diagram_layout_compacts_tall_related_tables() {
 #[test]
 fn focus_graph_keeps_only_direct_relationships() {
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables: vec![
             ("main".into(), "users".into()),
             ("main".into(), "orders".into()),
@@ -317,6 +350,7 @@ fn focus_graph_keeps_only_direct_relationships() {
 #[test]
 fn layout_packs_disconnected_tables_into_rows() {
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables: (0..8)
             .map(|index| ("main".into(), format!("table_{index}")))
             .collect(),
@@ -359,6 +393,7 @@ fn search_matches_tables_case_insensitively() {
 #[test]
 fn layout_groups_tables_by_schema_and_keeps_cross_schema_edges() {
     let graph = ErdGraph {
+        unique_indexes: Vec::new(),
         tables: vec![
             ("public".into(), "users".into()),
             ("public".into(), "orders".into()),

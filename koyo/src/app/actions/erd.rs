@@ -7,8 +7,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use koyo_core::SessionManager;
 use koyo_core::database;
 use koyo_core::models::{ConnectionProfile, SchemaObjectKind};
+use uuid::Uuid;
 
 use super::notifications::ToastCategory;
 use crate::app::*;
@@ -16,6 +18,46 @@ use crate::app::*;
 const ERD_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const MIN_ERD_ZOOM: f32 = 0.25;
 const MAX_ERD_ZOOM: f32 = 2.5;
+
+/// Load non-primary unique indexes for the ERD's tables so single-column vs
+/// composite uniqueness can be shown and one-to-one relationships told apart
+/// from one-to-many. Best effort: index permission errors just fall back to the
+/// primary-key heuristic.
+async fn load_erd_unique_indexes(
+    manager: Arc<SessionManager>,
+    session_id: Uuid,
+    tables: &[(String, String)],
+) -> Vec<ErdUniqueIndex> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for (schema, table) in tables {
+        let manager = Arc::clone(&manager);
+        let schema = schema.clone();
+        let table = table.clone();
+        tasks.spawn(async move {
+            let indexes = database::list_indexes(&manager, session_id, &schema, &table).await;
+            (schema, table, indexes)
+        });
+    }
+    let mut unique_indexes = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        let Ok((schema, table, indexes)) = joined else {
+            continue;
+        };
+        let Ok(indexes) = indexes else {
+            continue;
+        };
+        for index in indexes {
+            if index.unique && !index.primary && !index.columns.is_empty() {
+                unique_indexes.push(ErdUniqueIndex {
+                    schema: schema.clone(),
+                    table: table.clone(),
+                    columns: index.columns,
+                });
+            }
+        }
+    }
+    unique_indexes
+}
 
 impl KoyoApp {
     pub(crate) fn make_erd_tab(
@@ -224,9 +266,23 @@ impl KoyoApp {
                     .await
                     .map_err(|_| "Loading relationships timed out.".to_string())??
                 };
+                let unique_indexes = if tables.is_empty() {
+                    Vec::new()
+                } else {
+                    match tokio::time::timeout(
+                        ERD_IO_TIMEOUT,
+                        load_erd_unique_indexes(manager, session_id, &tables),
+                    )
+                    .await
+                    {
+                        Ok(indexes) => indexes,
+                        Err(_) => Vec::new(),
+                    }
+                };
                 Ok::<_, String>(ErdGraph {
                     tables,
                     foreign_keys,
+                    unique_indexes,
                 })
             },
             move |this, cx, result| {

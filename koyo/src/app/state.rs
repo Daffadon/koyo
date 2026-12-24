@@ -19,8 +19,8 @@ use super::agent_bridge::AgentBridgeState;
 use super::ai::{AiModel, AiModelPicker, AiProvider, AiReasoning, AiThread};
 use super::completion::CompletionCatalog;
 use super::helpers::{
-    ErdLayout, QueryDiagnosis, build_erd_layout, build_table_diagram_layout, focus_erd_graph,
-    table_erd_graph,
+    ErdLayout, ErdUniqueIndex, QueryDiagnosis, build_erd_layout, build_table_diagram_layout,
+    focus_erd_graph, table_erd_graph,
 };
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
@@ -92,6 +92,8 @@ pub(crate) enum TabBody {
 pub(crate) struct ErdGraph {
     pub(crate) tables: Vec<(String, String)>,
     pub(crate) foreign_keys: Vec<ForeignKeyInfo>,
+    /// Non-primary unique indexes used for UQ badges and cardinality.
+    pub(crate) unique_indexes: Vec<ErdUniqueIndex>,
 }
 
 pub(crate) struct ErdLayoutCache {
@@ -314,7 +316,16 @@ impl TableTab {
         {
             return Rc::clone(&cache.layout);
         }
-        let graph = table_erd_graph(&self.schema, &self.table, &self.foreign_keys);
+        let mut graph = table_erd_graph(&self.schema, &self.table, &self.foreign_keys);
+        for index in &self.indexes {
+            if index.unique && !index.primary && !index.columns.is_empty() {
+                graph.unique_indexes.push(ErdUniqueIndex {
+                    schema: self.schema.clone(),
+                    table: self.table.clone(),
+                    columns: index.columns.clone(),
+                });
+            }
+        }
         let layout = Rc::new(build_table_diagram_layout(&graph, &catalog.columns));
         *self.diagram_layout_cache.borrow_mut() = Some(TableDiagramLayoutCache {
             catalog: catalog_key,

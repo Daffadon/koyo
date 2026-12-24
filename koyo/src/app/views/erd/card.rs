@@ -21,7 +21,7 @@ pub(super) fn render_column_row(
     mono: &SharedString,
 ) -> AnyElement {
     let mut badges = h_flex()
-        .w(px(34.0 * zoom))
+        .w(px(46.0 * zoom))
         .flex_shrink_0()
         .items_center()
         .gap(px(2.0 * zoom));
@@ -42,6 +42,28 @@ pub(super) fn render_column_row(
                 .text_color(palette.warning)
                 .child("FK"),
         );
+    }
+    match column.unique {
+        ErdUnique::None => {}
+        ErdUnique::Single if !column.primary_key => {
+            badges = badges.child(
+                div()
+                    .text_size(px(9.0 * zoom))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.success)
+                    .child("UQ"),
+            );
+        }
+        ErdUnique::Composite => {
+            badges = badges.child(
+                div()
+                    .text_size(px(9.0 * zoom))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.success)
+                    .child("UQ*"),
+            );
+        }
+        ErdUnique::Single => {}
     }
     let mut data_type = column.data_type.clone();
     if column.nullable {

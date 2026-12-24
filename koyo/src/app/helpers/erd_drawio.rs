@@ -1,5 +1,6 @@
 use super::{
     ERD_HEADER_HEIGHT, ERD_ROW_HEIGHT, ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode,
+    ErdUnique,
 };
 
 const TABLE_KEY_COLUMN_WIDTH: f32 = 60.0;
@@ -37,13 +38,20 @@ fn table_style(header_height: f32) -> String {
     )
 }
 
-fn column_key(column: &ErdColumn) -> &'static str {
-    match (column.primary_key, column.foreign_key) {
-        (true, true) => "PK,FK",
-        (true, false) => "PK",
-        (false, true) => "FK",
-        (false, false) => "",
+fn column_key(column: &ErdColumn) -> String {
+    let mut parts = Vec::new();
+    if column.primary_key {
+        parts.push("PK");
     }
+    if column.foreign_key {
+        parts.push("FK");
+    }
+    match column.unique {
+        ErdUnique::Single if !column.primary_key => parts.push("UQ"),
+        ErdUnique::Composite => parts.push("UQ*"),
+        _ => {}
+    }
+    parts.join(",")
 }
 
 fn column_label(column: &ErdColumn) -> String {
@@ -227,7 +235,7 @@ pub(crate) fn erd_drawio_xml(layout: &ErdLayout, title: &str) -> String {
                     header_height + row_index as f32 * row_height,
                     row_height,
                     node.width,
-                    column_key(column),
+                    &column_key(column),
                     &column_label(column),
                     column.primary_key || column.foreign_key,
                     false,
@@ -269,8 +277,10 @@ pub(crate) fn erd_drawio_xml(layout: &ErdLayout, title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::erd_drawio_xml;
-    use crate::app::{ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup};
+    use super::{column_key, erd_drawio_xml};
+    use crate::app::{
+        ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup, ErdUnique,
+    };
 
     #[test]
     fn drawio_export_contains_tables_edges_and_escapes_labels() {
@@ -292,6 +302,7 @@ mod tests {
                             nullable: false,
                             primary_key: true,
                             foreign_key: false,
+                            unique: ErdUnique::None,
                         },
                         ErdColumn {
                             name: "name".into(),
@@ -299,6 +310,7 @@ mod tests {
                             nullable: true,
                             primary_key: false,
                             foreign_key: false,
+                            unique: ErdUnique::Single,
                         },
                     ],
                 },
@@ -317,6 +329,7 @@ mod tests {
                         nullable: false,
                         primary_key: false,
                         foreign_key: true,
+                        unique: ErdUnique::Single,
                     }],
                 },
             ],
@@ -360,7 +373,8 @@ mod tests {
         assert!(xml.contains("value=\"PK\""));
         assert!(xml.contains("value=\"id : integer\""));
         assert!(xml.contains("value=\"name : text?\""));
-        assert!(xml.contains("value=\"FK\""));
+        assert!(xml.contains("value=\"UQ\""));
+        assert!(xml.contains("value=\"FK,UQ\""));
         assert!(xml.contains("value=\"user_id : integer\""));
         assert!(xml.contains("id=\"table-0-row-0-key\""));
         assert!(xml.contains("id=\"table-0-row-0-name\""));
@@ -391,6 +405,7 @@ mod tests {
                         nullable: false,
                         primary_key: true,
                         foreign_key: true,
+                        unique: ErdUnique::None,
                     },
                     ErdColumn {
                         name: "joined_at".into(),
@@ -398,6 +413,7 @@ mod tests {
                         nullable: false,
                         primary_key: false,
                         foreign_key: false,
+                        unique: ErdUnique::None,
                     },
                 ],
             }],
@@ -416,5 +432,29 @@ mod tests {
         assert!(xml.contains("id=\"table-0-row-2-name\""));
         assert!(xml.contains("y=\"84.0\""));
         assert!(!xml.contains("<b>"));
+    }
+
+    #[test]
+    fn column_key_distinguishes_single_and_composite_unique() {
+        let column = |primary_key, foreign_key, unique| ErdColumn {
+            name: "c".into(),
+            data_type: String::new(),
+            nullable: false,
+            primary_key,
+            foreign_key,
+            unique,
+        };
+        assert_eq!(column_key(&column(false, false, ErdUnique::None)), "");
+        assert_eq!(column_key(&column(false, false, ErdUnique::Single)), "UQ");
+        assert_eq!(
+            column_key(&column(false, false, ErdUnique::Composite)),
+            "UQ*"
+        );
+        assert_eq!(column_key(&column(false, true, ErdUnique::Single)), "FK,UQ");
+        assert_eq!(
+            column_key(&column(false, true, ErdUnique::Composite)),
+            "FK,UQ*"
+        );
+        assert_eq!(column_key(&column(true, true, ErdUnique::Single)), "PK,FK");
     }
 }
