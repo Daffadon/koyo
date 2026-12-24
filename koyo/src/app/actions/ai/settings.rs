@@ -6,12 +6,13 @@ use crate::app::*;
 impl KoyoApp {
     pub(crate) fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_ai_loaded(cx);
+        self.ensure_ai_widgets(window, cx);
         if !self.ai.settings_open {
             self.ai.settings_open = true;
             self.load_ai_config_input(window, cx);
             self.maybe_fetch_ai_models(cx);
         }
-        self.ai.api_key_input.update(cx, |input, cx| {
+        self.ai.widgets().api_key_input.update(cx, |input, cx| {
             input.focus(window, cx);
         });
         cx.notify();
@@ -23,6 +24,7 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ensure_ai_widgets(window, cx);
         if self.ai.settings_provider == provider {
             return;
         }
@@ -34,19 +36,26 @@ impl KoyoApp {
         self.sync_ai_model_picker(window, cx);
         let placeholder = provider.default_base_url();
         if provider.allows_custom_base_url() {
-            let current = self.ai.base_url_input.read(cx).value().trim().to_string();
+            let current = self
+                .ai
+                .widgets()
+                .base_url_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
             let use_default = current.is_empty()
                 || AiProvider::ALL
                     .iter()
                     .any(|other| other.default_base_url() == current.as_str());
-            self.ai.base_url_input.update(cx, |input, cx| {
+            self.ai.widgets().base_url_input.update(cx, |input, cx| {
                 if use_default {
                     input.set_value(placeholder, window, cx);
                 }
                 input.set_placeholder(placeholder, window, cx);
             });
         } else {
-            self.ai.base_url_input.update(cx, |input, cx| {
+            self.ai.widgets().base_url_input.update(cx, |input, cx| {
                 input.set_value(placeholder, window, cx);
                 input.set_placeholder(placeholder, window, cx);
             });
@@ -57,7 +66,14 @@ impl KoyoApp {
 
     pub(crate) fn maybe_fetch_ai_models(&mut self, cx: &mut Context<Self>) {
         let provider = self.ai.settings_provider;
-        let api_key = self.ai.api_key_input.read(cx).value().trim().to_string();
+        let api_key = self
+            .ai
+            .widgets()
+            .api_key_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let has_auth_header = AiConfig::parse(&self.ai.config_json)
             .map(|config| {
                 config.headers.keys().any(|header| {
@@ -77,13 +93,27 @@ impl KoyoApp {
 
     pub(crate) fn fetch_ai_models(&mut self, cx: &mut Context<Self>) {
         let provider = self.ai.settings_provider;
-        let base_url = self.ai.base_url_input.read(cx).value().trim().to_string();
+        let base_url = self
+            .ai
+            .widgets()
+            .base_url_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let base_url = if base_url.is_empty() {
             provider.default_base_url().to_string()
         } else {
             base_url
         };
-        let api_key = self.ai.api_key_input.read(cx).value().trim().to_string();
+        let api_key = self
+            .ai
+            .widgets()
+            .api_key_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let headers = AiConfig::parse(&self.ai.config_json)
             .map(|config| config.headers)
             .unwrap_or_default();
@@ -140,7 +170,7 @@ impl KoyoApp {
                 self.ai.models_error = error;
             }
         }
-        let picker = self.ai.model_picker.clone();
+        let picker = self.ai.widgets().model_picker.clone();
         let models = self.ai.models.clone();
         let selected = self.ai.model_draft.clone();
         let _ = cx.update_window(self.window_handle, move |_, window, cx| {
@@ -169,13 +199,15 @@ impl KoyoApp {
     }
 
     pub(crate) fn sync_ai_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picker = self.ai.model_picker.clone();
+        self.ensure_ai_widgets(window, cx);
+        let picker = self.ai.widgets().model_picker.clone();
         let models = self.ai.models.clone();
         let selected = self.ai.model_draft.clone();
         sync_model_picker(&picker, &models, &selected, window, cx);
     }
 
     pub(crate) fn cancel_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_widgets(window, cx);
         self.ai.settings_open = false;
         self.ai.models_generation = self.ai.models_generation.wrapping_add(1);
         self.ai.models_loading = false;
@@ -190,18 +222,40 @@ impl KoyoApp {
     }
 
     pub(crate) fn save_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_widgets(window, cx);
         let seed = AiConfig::parse(&self.ai.config_json)
             .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
             .expect("default AI config parses");
-        let base_url = self.ai.base_url_input.read(cx).value().trim().to_string();
+        let base_url = self
+            .ai
+            .widgets()
+            .base_url_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let base_url = if base_url.is_empty() {
             self.ai.settings_provider.default_base_url().to_string()
         } else {
             base_url
         };
-        let api_key = self.ai.api_key_input.read(cx).value().trim().to_string();
+        let api_key = self
+            .ai
+            .widgets()
+            .api_key_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let model = self.ai.model_draft.trim().to_string();
-        let system_prompt = self.ai.config_input.read(cx).value().trim().to_string();
+        let system_prompt = self
+            .ai
+            .widgets()
+            .config_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let model_info = ai::model_details(self.ai.settings_provider, &model, &self.ai.models);
         let mut max_tokens = model_info
             .max_output_tokens
@@ -278,15 +332,26 @@ impl KoyoApp {
     }
 
     pub(crate) fn load_ai_config_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_widgets(window, cx);
         let config = AiConfig::parse(&self.ai.config_json)
             .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
             .expect("default AI config parses");
         self.ai.settings_provider = config.provider;
         self.ai.settings_reasoning = config.reasoning_effort;
-        set_input(&self.ai.api_key_input, &config.api_key, window, cx);
+        set_input(
+            &self.ai.widgets().api_key_input,
+            &config.api_key,
+            window,
+            cx,
+        );
         self.ai.model_draft = config.model.clone();
-        set_input(&self.ai.base_url_input, &config.base_url, window, cx);
-        self.ai.config_input.update(cx, |input, cx| {
+        set_input(
+            &self.ai.widgets().base_url_input,
+            &config.base_url,
+            window,
+            cx,
+        );
+        self.ai.widgets().config_input.update(cx, |input, cx| {
             input.set_value(config.system_prompt, window, cx);
         });
         self.sync_ai_model_picker(window, cx);

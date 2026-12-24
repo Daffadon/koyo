@@ -24,6 +24,7 @@ pub(super) fn render(
     width: f32,
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
+    let widgets = app.ai.widgets();
     let model = app.ai.model.clone();
     let provider = app.ai.settings_provider;
 
@@ -212,7 +213,7 @@ pub(super) fn render(
             }
             menu
         });
-    let base_url_value = app.ai.base_url_input.read(cx).value().trim().to_string();
+    let base_url_value = widgets.base_url_input.read(cx).value().trim().to_string();
     let allows_custom_base_url = app.ai.settings_provider.allows_custom_base_url();
     let has_custom_base_url =
         !base_url_value.is_empty() && base_url_value != app.ai.settings_provider.default_base_url();
@@ -260,7 +261,7 @@ pub(super) fn render(
     let trigger_text = model_text.clone();
     let trigger_palette = *palette;
     let empty_palette = *palette;
-    let model_combobox = Combobox::new(&app.ai.model_picker)
+    let model_combobox = Combobox::new(&widgets.model_picker)
         .placeholder("Select or type a model")
         .search_placeholder("Search models, or type a custom model id...")
         .with_size(Size::Small)
@@ -385,7 +386,7 @@ pub(super) fn render(
                 .gap_1()
                 .child(label_text("API key", palette))
                 .child(input_box(
-                    Input::new(&app.ai.api_key_input)
+                    Input::new(&widgets.api_key_input)
                         .aria_label("AI API key")
                         .w_full(),
                     palette,
@@ -397,7 +398,7 @@ pub(super) fn render(
                     .gap_1()
                     .child(label_text("Base URL", palette))
                     .child(input_box(
-                        Input::new(&app.ai.base_url_input)
+                        Input::new(&widgets.base_url_input)
                             .aria_label("AI base URL")
                             .w_full(),
                         palette,
@@ -432,7 +433,7 @@ pub(super) fn render(
                 .gap_1()
                 .child(label_text("System prompt (optional)", palette))
                 .child(textarea_box(
-                    Textarea::new(&app.ai.config_input)
+                    Textarea::new(&widgets.config_input)
                         .aria_label("AI system prompt")
                         .w_full()
                         .h(px(120.0)),
@@ -619,7 +620,7 @@ pub(super) fn render(
                     }
                 }))
                 .child(textarea_box(
-                    Textarea::new(&app.ai.input)
+                    Textarea::new(&widgets.input)
                         .aria_label("Message the database assistant")
                         .w_full()
                         .disabled(app.ai.pending),

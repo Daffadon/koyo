@@ -1,4 +1,7 @@
 use gpui_kit::ScrollHandle;
+use gpui_kit::Window;
+use gpui_kit::component::combobox::ComboboxState;
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::prelude::*;
 
 use crate::app::*;
@@ -93,6 +96,55 @@ impl KoyoApp {
         self.ai.active_thread = active;
         self.ai.next_thread_id = next;
         cx.notify();
+    }
+
+    /// Create the composer and provider inputs the first time the sidebar or
+    /// its settings are shown. Nothing here is needed while AI stays hidden.
+    pub(crate) fn ensure_ai_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai.widgets.is_some() {
+            return;
+        }
+        let seed = AiConfig::parse(&self.ai.config_json)
+            .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
+            .expect("default AI config parses");
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Ask about your database...")
+                .submit_on_enter(true)
+                .auto_grow(1, 6)
+        });
+        let api_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("API key")
+                .default_value(seed.api_key.clone())
+        });
+        let model_picker = cx.new(|cx| {
+            ComboboxState::new(ModelListDelegate::new(Vec::new()), Vec::new(), window, cx)
+                .searchable(true)
+        });
+        let model_picker_subscription = subscribe_model_picker(&model_picker, cx);
+        let base_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(seed.provider.default_base_url())
+                .default_value(seed.base_url.clone())
+        });
+        let config_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .default_value(seed.system_prompt.clone())
+                .auto_grow(3, 10)
+        });
+        self.ai.widgets = Some(AiWidgets {
+            input,
+            api_key_input,
+            model_picker,
+            _model_picker_subscription: model_picker_subscription,
+            base_url_input,
+            config_input,
+        });
+        self.ai.settings_provider = seed.provider;
+        self.ai.settings_reasoning = seed.reasoning_effort;
+        self.ai.model_draft = seed.model;
     }
 }
 

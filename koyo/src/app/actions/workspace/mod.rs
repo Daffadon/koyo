@@ -4,10 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::combobox::ComboboxState;
-use gpui_kit::component::input::{
-    DeleteToPreviousWordStart, Enter, IndentInline, InputState, TextareaState,
-};
+use gpui_kit::component::input::{DeleteToPreviousWordStart, Enter, IndentInline, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -112,37 +109,9 @@ impl KoyoApp {
             status = error.clone();
             persistence_error = Some(error);
         }
-        let ai_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Ask about your database...")
-                .submit_on_enter(true)
-                .auto_grow(1, 6)
-        });
         let ai_seed = AiConfig::parse(&ai_config_json)
             .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
             .expect("default AI config parses");
-        let ai_api_key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("API key")
-                .default_value(ai_seed.api_key.clone())
-        });
-        let ai_model_picker = cx.new(|cx| {
-            ComboboxState::new(ModelListDelegate::new(Vec::new()), Vec::new(), window, cx)
-                .searchable(true)
-        });
-        let ai_model_subscription = subscribe_model_picker(&ai_model_picker, cx);
-        let ai_base_url_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(ai_seed.provider.default_base_url())
-                .default_value(ai_seed.base_url.clone())
-        });
-
-        let ai_config_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .default_value(ai_seed.system_prompt.clone())
-                .auto_grow(3, 10)
-        });
         let explorer_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search tables"));
         let profile_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search saved connections"));
@@ -225,6 +194,7 @@ impl KoyoApp {
             },
             ai: AiState {
                 loaded: false,
+                widgets: None,
                 open: saved.ai_open,
                 width: saved.ai_width.clamp(MIN_AI_WIDTH, MAX_AI_WIDTH),
                 resizing: false,
@@ -238,19 +208,13 @@ impl KoyoApp {
                 models_loading: false,
                 models_error: String::new(),
                 models_generation: 0,
-                api_key_input: ai_api_key_input,
                 model_draft: ai_seed.model.clone(),
-                model_picker: ai_model_picker,
-                _model_picker_subscription: ai_model_subscription,
-                base_url_input: ai_base_url_input,
                 threads: Vec::new(),
                 active_thread: 0,
                 next_thread_id: 1,
                 task: None,
                 generation: 0,
                 compacting: false,
-                input: ai_input,
-                config_input: ai_config_input,
                 pending: false,
                 error: String::new(),
                 scroll: ScrollHandle::new(),
@@ -261,6 +225,7 @@ impl KoyoApp {
         trim_history(&mut app.settings.history, app.settings.history_limit);
         if app.ai.open {
             app.ensure_ai_loaded(cx);
+            app.ensure_ai_widgets(window, cx);
         }
         app.apply_shortcut_bindings(cx);
         cx.spawn(async move |this, cx| {

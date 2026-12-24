@@ -14,6 +14,7 @@ impl KoyoApp {
             self.root_focus.focus(window, cx);
         } else {
             self.ensure_ai_loaded(cx);
+            self.ensure_ai_widgets(window, cx);
             if !self.ai.settings_open {
                 self.focus_ai_input(window, cx);
             }
@@ -150,8 +151,9 @@ impl KoyoApp {
         cx.notify();
     }
 
-    pub(crate) fn focus_ai_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai.input.update(cx, |input, cx| {
+    pub(crate) fn focus_ai_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_widgets(window, cx);
+        self.ai.widgets().input.update(cx, |input, cx| {
             input.focus(window, cx);
         });
     }

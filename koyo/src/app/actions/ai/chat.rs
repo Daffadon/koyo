@@ -10,6 +10,7 @@ use crate::app::*;
 impl KoyoApp {
     pub(crate) fn compact_ai_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_ai_loaded(cx);
+        self.ensure_ai_widgets(window, cx);
         if self.ai.pending || self.ai_messages().is_empty() {
             return;
         }
@@ -81,7 +82,8 @@ impl KoyoApp {
             return;
         }
         self.ensure_ai_loaded(cx);
-        let prompt = self.ai.input.read(cx).value().trim().to_string();
+        self.ensure_ai_widgets(window, cx);
+        let prompt = self.ai.widgets().input.read(cx).value().trim().to_string();
         if prompt.is_empty() {
             return;
         }
@@ -98,7 +100,7 @@ impl KoyoApp {
         };
         config.session_id = format!("koyo-thread-{}", self.ai.active_thread);
 
-        self.ai.input.update(cx, |input, cx| {
+        self.ai.widgets().input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
         if let Some(thread) = self.active_ai_thread_mut() {

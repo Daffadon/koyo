@@ -590,9 +590,20 @@ pub(crate) struct ConfirmState {
     pub(crate) return_focus: Option<FocusHandle>,
 }
 
+pub(crate) struct AiWidgets {
+    pub(crate) input: Entity<TextareaState>,
+    pub(crate) api_key_input: Entity<InputState>,
+    pub(crate) model_picker: Entity<AiModelPicker>,
+    pub(crate) _model_picker_subscription: gpui_kit::Subscription,
+    pub(crate) base_url_input: Entity<InputState>,
+    pub(crate) config_input: Entity<TextareaState>,
+}
+
 pub(crate) struct AiState {
     /// Conversations are loaded from disk only when the sidebar is first opened.
     pub(crate) loaded: bool,
+    /// Composer and provider inputs are created the first time the sidebar opens.
+    pub(crate) widgets: Option<AiWidgets>,
     pub(crate) open: bool,
     pub(crate) width: f32,
     pub(crate) resizing: bool,
@@ -606,23 +617,25 @@ pub(crate) struct AiState {
     pub(crate) models_loading: bool,
     pub(crate) models_error: String,
     pub(crate) models_generation: u64,
-    pub(crate) api_key_input: Entity<InputState>,
     pub(crate) model_draft: String,
-    pub(crate) model_picker: Entity<AiModelPicker>,
-    pub(crate) _model_picker_subscription: gpui_kit::Subscription,
-    pub(crate) base_url_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,
     pub(crate) next_thread_id: u64,
     pub(crate) task: Option<JoinHandle<()>>,
     pub(crate) generation: u64,
     pub(crate) compacting: bool,
-    pub(crate) input: Entity<TextareaState>,
-    pub(crate) config_input: Entity<TextareaState>,
     pub(crate) pending: bool,
     pub(crate) error: String,
     pub(crate) scroll: ScrollHandle,
     pub(crate) expanded_ai_tools: BTreeSet<(u64, usize)>,
+}
+
+impl AiState {
+    pub(crate) fn widgets(&self) -> &AiWidgets {
+        self.widgets
+            .as_ref()
+            .expect("AI widgets are created before the sidebar is used")
+    }
 }
 
 pub(crate) struct SettingsState {
