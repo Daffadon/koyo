@@ -5,10 +5,26 @@ use koyo_core::models::ColumnCatalogEntry;
 use super::{
     ERD_CARD_WIDTH, ERD_COLUMN_GAP, ERD_COMPONENT_GAP, ERD_HEADER_HEIGHT, ERD_MARGIN,
     ERD_MAX_COLUMN_HEIGHT, ERD_MAX_VISIBLE_COLUMNS, ERD_PACK_WIDTH, ERD_ROW_GAP, ERD_ROW_HEIGHT,
-    ERD_SCHEMA_GAP, ERD_SCHEMA_PACK_WIDTH, ERD_SCHEMA_PADDING, ERD_SCHEMA_TITLE_HEIGHT, ErdColumn,
-    ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup, TABLE_DIAGRAM_MAX_COLUMN_HEIGHT,
+    ERD_SCHEMA_GAP, ERD_SCHEMA_PACK_WIDTH, ERD_SCHEMA_PADDING, ERD_SCHEMA_TITLE_HEIGHT,
+    ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup,
+    TABLE_DIAGRAM_MAX_COLUMN_HEIGHT,
 };
 use crate::app::ErdGraph;
+
+fn referencing_cardinality(node: &ErdNode, column: &str) -> ErdCardinality {
+    // A single-column primary key that is also the foreign key is the usual
+    // shared-primary-key one-to-one pattern; composite keys are junctions or
+    // parent tables and stay many.
+    let mut primary_columns = node.columns.iter().filter(|column| column.primary_key);
+    let first = primary_columns.next();
+    if primary_columns.next().is_none()
+        && first.is_some_and(|primary| primary.name.eq_ignore_ascii_case(column))
+    {
+        ErdCardinality::One
+    } else {
+        ErdCardinality::Many
+    }
+}
 
 fn node_columns(
     graph: &ErdGraph,
@@ -460,18 +476,9 @@ fn build_erd_layout_with_column_height(
         let to_node = &nodes[to_index];
         let from_y = from_node.column_y(&fk.column);
         let to_y = to_node.column_y(&fk.referenced_column);
-        let (from_x, to_x, c1_x, c1_y, c2_x, c2_y, arrow_x, arrow_y) = if from_index == to_index {
+        let (from_x, to_x, c1_x, c1_y, c2_x, c2_y) = if from_index == to_index {
             let from_x = from_node.x + from_node.width;
-            (
-                from_x,
-                from_x,
-                from_x + 64.0,
-                from_y,
-                from_x + 64.0,
-                to_y,
-                -1.0,
-                0.0,
-            )
+            (from_x, from_x, from_x + 64.0, from_y, from_x + 64.0, to_y)
         } else {
             let from_center = from_node.x + from_node.width * 0.5;
             let to_center = to_node.x + to_node.width * 0.5;
@@ -489,8 +496,6 @@ fn build_erd_layout_with_column_height(
                     from_y,
                     to_x - direction * control,
                     to_y,
-                    direction,
-                    0.0,
                 )
             } else {
                 let (from_y, to_y, direction) = if to_node.y >= from_node.y {
@@ -508,15 +513,14 @@ fn build_erd_layout_with_column_height(
                     from_y + direction * control,
                     target_x,
                     to_y - direction * control,
-                    0.0,
-                    direction,
                 )
             }
         };
         edges.push(ErdEdge {
             from_node: from_index,
             to_node: to_index,
-            label: format!("{} → {}", fk.column, fk.referenced_column),
+            from_cardinality: referencing_cardinality(from_node, &fk.column),
+            to_cardinality: ErdCardinality::One,
             from_x,
             from_y,
             to_x,
@@ -525,8 +529,6 @@ fn build_erd_layout_with_column_height(
             c1_y,
             c2_x,
             c2_y,
-            arrow_x,
-            arrow_y,
         });
     }
 

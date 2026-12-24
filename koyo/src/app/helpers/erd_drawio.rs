@@ -1,4 +1,6 @@
-use super::{ERD_HEADER_HEIGHT, ERD_ROW_HEIGHT, ErdColumn, ErdEdge, ErdLayout, ErdNode};
+use super::{
+    ERD_HEADER_HEIGHT, ERD_ROW_HEIGHT, ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode,
+};
 
 const TABLE_KEY_COLUMN_WIDTH: f32 = 60.0;
 
@@ -113,10 +115,19 @@ fn push_table_row(
     xml.push_str("        </mxCell>\n");
 }
 
+fn cardinality_arrow(cardinality: ErdCardinality) -> &'static str {
+    match cardinality {
+        ErdCardinality::One => "ERone",
+        ErdCardinality::Many => "ERmany",
+    }
+}
+
 fn edge_style(layout: &ErdLayout, edge: &ErdEdge) -> String {
-    let mut style = String::from(
-        "edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6E6E6E;endArrow=block;\
-         endFill=1;fontSize=9;fontColor=#555555;",
+    let start_arrow = cardinality_arrow(edge.from_cardinality);
+    let end_arrow = cardinality_arrow(edge.to_cardinality);
+    let mut style = format!(
+        "edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6E6E6E;\
+         startArrow={start_arrow};startFill=0;endArrow={end_arrow};endFill=0;"
     );
     if let Some(node) = layout.nodes.get(edge.from_node) {
         style.push_str(&format!(
@@ -241,8 +252,7 @@ pub(crate) fn erd_drawio_xml(layout: &ErdLayout, title: &str) -> String {
     }
     for (index, edge) in layout.edges.iter().enumerate() {
         xml.push_str(&format!(
-            "        <mxCell id=\"edge-{index}\" value=\"{}\" style=\"{}\" edge=\"1\" parent=\"1\" source=\"table-{}\" target=\"table-{}\">\n",
-            escape_xml(&escape_xml(&edge.label)),
+            "        <mxCell id=\"edge-{index}\" value=\"\" style=\"{}\" edge=\"1\" parent=\"1\" source=\"table-{}\" target=\"table-{}\">\n",
             edge_style(layout, edge),
             edge.from_node,
             edge.to_node,
@@ -260,7 +270,7 @@ pub(crate) fn erd_drawio_xml(layout: &ErdLayout, title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::erd_drawio_xml;
-    use crate::app::{ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup};
+    use crate::app::{ErdCardinality, ErdColumn, ErdEdge, ErdLayout, ErdNode, ErdSchemaGroup};
 
     #[test]
     fn drawio_export_contains_tables_edges_and_escapes_labels() {
@@ -313,7 +323,8 @@ mod tests {
             edges: vec![ErdEdge {
                 from_node: 1,
                 to_node: 0,
-                label: "user_id → id".into(),
+                from_cardinality: ErdCardinality::Many,
+                to_cardinality: ErdCardinality::One,
                 from_x: 432.0,
                 from_y: 84.0,
                 to_x: 312.0,
@@ -322,8 +333,6 @@ mod tests {
                 c1_y: 84.0,
                 c2_x: 372.0,
                 c2_y: 84.0,
-                arrow_x: -1.0,
-                arrow_y: 0.0,
             }],
             groups: vec![ErdSchemaGroup {
                 schema: "main".into(),
@@ -357,7 +366,8 @@ mod tests {
         assert!(xml.contains("id=\"table-0-row-0-name\""));
         assert!(xml.contains("id=\"table-1-row-0-name\""));
         assert!(xml.contains("source=\"table-1\" target=\"table-0\""));
-        assert!(xml.contains("value=\"user_id → id\""));
+        assert!(xml.contains("startArrow=ERmany;startFill=0;endArrow=ERone;endFill=0;"));
+        assert!(!xml.contains("user_id → id"));
         assert!(xml.contains("edge=\"1\""));
         assert!(xml.ends_with("</mxfile>\n"));
     }

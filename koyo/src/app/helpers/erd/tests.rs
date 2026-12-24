@@ -73,6 +73,68 @@ fn layout_layers_connected_tables_and_marks_keys() {
         .unwrap();
     assert!(user_id.foreign_key);
     assert_eq!(layout.edges.len(), 2);
+    let edge = layout
+        .edges
+        .iter()
+        .find(|edge| edge.from_node != edge.to_node)
+        .expect("relationship edge");
+    assert_eq!(edge.from_cardinality, ErdCardinality::Many);
+    assert_eq!(edge.to_cardinality, ErdCardinality::One);
+}
+
+#[test]
+fn layout_marks_one_to_one_and_junction_relationships() {
+    let graph = ErdGraph {
+        tables: vec![
+            ("main".into(), "users".into()),
+            ("main".into(), "profiles".into()),
+            ("main".into(), "roles".into()),
+            ("main".into(), "user_roles".into()),
+        ],
+        foreign_keys: vec![
+            fk("profiles", "user_id", "users", "id"),
+            fk("user_roles", "user_id", "users", "id"),
+            fk("user_roles", "role_id", "roles", "id"),
+        ],
+    };
+    let columns = vec![
+        column("users", "id", "integer", true),
+        column("profiles", "user_id", "integer", true),
+        column("roles", "id", "integer", true),
+        column("user_roles", "user_id", "integer", true),
+        column("user_roles", "role_id", "integer", true),
+    ];
+
+    let layout = build_erd_layout(&graph, &columns);
+    let profiles = layout
+        .nodes
+        .iter()
+        .position(|node| node.table == "profiles")
+        .unwrap();
+    let junction = layout
+        .nodes
+        .iter()
+        .position(|node| node.table == "user_roles")
+        .unwrap();
+    let one_to_one = layout
+        .edges
+        .iter()
+        .find(|edge| edge.from_node == profiles)
+        .expect("profile edge");
+    assert_eq!(one_to_one.from_cardinality, ErdCardinality::One);
+    assert_eq!(one_to_one.to_cardinality, ErdCardinality::One);
+    let junction_edges = layout
+        .edges
+        .iter()
+        .filter(|edge| edge.from_node == junction)
+        .collect::<Vec<_>>();
+    assert_eq!(junction_edges.len(), 2);
+    assert!(
+        junction_edges
+            .iter()
+            .all(|edge| edge.from_cardinality == ErdCardinality::Many
+                && edge.to_cardinality == ErdCardinality::One)
+    );
 }
 
 #[test]
@@ -94,7 +156,8 @@ fn layout_hides_extra_columns_and_keeps_self_edges_visible() {
     assert_eq!(layout.edges.len(), 1);
     assert_eq!(layout.edges[0].from_x, node.x + node.width);
     assert_eq!(layout.edges[0].to_x, node.x + node.width);
-    assert_eq!(layout.edges[0].arrow_x, -1.0);
+    assert_eq!(layout.edges[0].from_cardinality, ErdCardinality::Many);
+    assert_eq!(layout.edges[0].to_cardinality, ErdCardinality::One);
 }
 
 #[test]

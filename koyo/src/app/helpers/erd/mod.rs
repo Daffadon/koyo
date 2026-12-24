@@ -55,11 +55,20 @@ impl ErdNode {
     }
 }
 
+/// Crow's-foot endpoint cardinality: the referencing side is many unless its
+/// foreign key is the table's sole primary key; the referenced side is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ErdCardinality {
+    One,
+    Many,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ErdEdge {
     pub(crate) from_node: usize,
     pub(crate) to_node: usize,
-    pub(crate) label: String,
+    pub(crate) from_cardinality: ErdCardinality,
+    pub(crate) to_cardinality: ErdCardinality,
     pub(crate) from_x: f32,
     pub(crate) from_y: f32,
     pub(crate) to_x: f32,
@@ -68,8 +77,6 @@ pub(crate) struct ErdEdge {
     pub(crate) c1_y: f32,
     pub(crate) c2_x: f32,
     pub(crate) c2_y: f32,
-    pub(crate) arrow_x: f32,
-    pub(crate) arrow_y: f32,
 }
 
 #[derive(Clone, Debug)]

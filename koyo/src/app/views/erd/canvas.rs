@@ -118,7 +118,6 @@ pub(crate) fn paint_edges(
                 (5.0 * zoom).clamp(3.5, 7.0),
             ),
         };
-        let half = arrow_size * 0.48;
         let from = screen(edge.from_x, edge.from_y);
         let to = screen(edge.to_x, edge.to_y);
         let c1 = screen(edge.c1_x, edge.c1_y);
@@ -129,17 +128,80 @@ pub(crate) fn paint_edges(
         if let Ok(path) = builder.build() {
             window.paint_path(path, line_color);
         }
-        let base_x = to.x - px(edge.arrow_x * arrow_size);
-        let base_y = to.y - px(edge.arrow_y * arrow_size);
-        let perp_x = edge.arrow_y * half;
-        let perp_y = -edge.arrow_x * half;
-        let mut arrow = PathBuilder::fill();
-        arrow.move_to(to);
-        arrow.line_to(point(base_x + px(perp_x), base_y + px(perp_y)));
-        arrow.line_to(point(base_x - px(perp_x), base_y - px(perp_y)));
-        arrow.close();
-        if let Ok(path) = arrow.build() {
-            window.paint_path(path, line_color);
+        let marker_stroke = stroke_width.max(1.0);
+        let from_guide = if same_point(from, c1) { to } else { c1 };
+        let to_guide = if same_point(to, c2) { from } else { c2 };
+        paint_cardinality_marker(
+            window,
+            from,
+            from_guide,
+            edge.from_cardinality,
+            arrow_size,
+            marker_stroke,
+            line_color,
+        );
+        paint_cardinality_marker(
+            window,
+            to,
+            to_guide,
+            edge.to_cardinality,
+            arrow_size,
+            marker_stroke,
+            line_color,
+        );
+    }
+}
+
+fn same_point(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    (f32::from(a.x) - f32::from(b.x)).abs() < 0.01 && (f32::from(a.y) - f32::from(b.y)).abs() < 0.01
+}
+
+fn paint_cardinality_marker(
+    window: &mut Window,
+    endpoint: Point<Pixels>,
+    toward: Point<Pixels>,
+    cardinality: ErdCardinality,
+    marker_size: f32,
+    stroke_width: f32,
+    color: gpui_kit::Hsla,
+) {
+    let dx = f32::from(toward.x) - f32::from(endpoint.x);
+    let dy = f32::from(toward.y) - f32::from(endpoint.y);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 0.01 {
+        return;
+    }
+    let ux = dx / length;
+    let uy = dy / length;
+    let nx = -uy;
+    let ny = ux;
+    let mut builder = PathBuilder::stroke(px(stroke_width));
+    match cardinality {
+        ErdCardinality::One => {
+            let center_x = f32::from(endpoint.x) + ux * marker_size * 0.55;
+            let center_y = f32::from(endpoint.y) + uy * marker_size * 0.55;
+            let half = marker_size * 0.55;
+            builder.move_to(point(px(center_x + nx * half), px(center_y + ny * half)));
+            builder.line_to(point(px(center_x - nx * half), px(center_y - ny * half)));
         }
+        ErdCardinality::Many => {
+            let apex_x = f32::from(endpoint.x) + ux * marker_size * 1.15;
+            let apex_y = f32::from(endpoint.y) + uy * marker_size * 1.15;
+            let spread = marker_size * 0.6;
+            for (offset_x, offset_y) in [
+                (nx * spread, ny * spread),
+                (0.0, 0.0),
+                (-nx * spread, -ny * spread),
+            ] {
+                builder.move_to(point(px(apex_x), px(apex_y)));
+                builder.line_to(point(
+                    px(f32::from(endpoint.x) + offset_x),
+                    px(f32::from(endpoint.y) + offset_y),
+                ));
+            }
+        }
+    }
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
     }
 }
