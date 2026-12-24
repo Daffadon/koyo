@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Cursor, Read, Seek};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 use koyo_core::models::Engine;
@@ -703,7 +703,7 @@ pub(crate) fn transaction_hint(engine: Engine, files: &[SqlScriptFile]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
     use uuid::Uuid;
     use zip::write::SimpleFileOptions;
 
