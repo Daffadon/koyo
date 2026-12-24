@@ -1,4 +1,6 @@
-use super::{ErdEdge, ErdLayout, ErdNode};
+use super::{ERD_HEADER_HEIGHT, ERD_ROW_HEIGHT, ErdColumn, ErdEdge, ErdLayout, ErdNode};
+
+const TABLE_KEY_COLUMN_WIDTH: f32 = 60.0;
 
 fn escape_xml(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -19,48 +21,96 @@ fn ratio(value: f32) -> String {
     format!("{:.3}", value.clamp(0.0, 1.0))
 }
 
-fn node_label(node: &ErdNode) -> String {
-    let title = if node.schema.is_empty() {
+fn table_title(node: &ErdNode) -> String {
+    if node.schema.is_empty() {
         node.table.clone()
     } else {
         format!("{}.{}", node.schema, node.table)
-    };
-    let mut lines = vec![
-        format!("<b>{}</b>", escape_xml(&title)),
-        format!(
-            "<font color=\"#666666\">{} columns</font>",
-            node.total_columns
-        ),
-    ];
-    for column in &node.columns {
-        let mut prefix = String::new();
-        if column.primary_key {
-            prefix.push_str("PK ");
-        }
-        if column.foreign_key {
-            prefix.push_str("FK ");
-        }
-        let mut line = format!("{prefix}{}", column.name);
-        if !column.data_type.is_empty() {
-            line.push_str(&format!(" : {}", column.data_type));
-        }
-        if column.nullable {
-            line.push('?');
-        }
-        let escaped = escape_xml(&line);
-        if column.primary_key || column.foreign_key {
-            lines.push(format!("<b>{escaped}</b>"));
+    }
+}
+
+fn table_style(header_height: f32) -> String {
+    format!(
+        "shape=table;startSize={header_height:.0};container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;whiteSpace=wrap;strokeColor=#8A8A8A;fillColor=#FFFFFF;fontColor=#1F1F1F;fontSize=12;"
+    )
+}
+
+fn column_key(column: &ErdColumn) -> &'static str {
+    match (column.primary_key, column.foreign_key) {
+        (true, true) => "PK,FK",
+        (true, false) => "PK",
+        (false, true) => "FK",
+        (false, false) => "",
+    }
+}
+
+fn column_label(column: &ErdColumn) -> String {
+    let mut label = column.name.clone();
+    if !column.data_type.is_empty() {
+        label.push_str(" : ");
+        label.push_str(&column.data_type);
+    }
+    if column.nullable {
+        label.push('?');
+    }
+    label
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_table_row(
+    xml: &mut String,
+    table_id: &str,
+    row_index: usize,
+    y: f32,
+    row_height: f32,
+    width: f32,
+    key: &str,
+    label: &str,
+    emphasized: bool,
+    muted: bool,
+) {
+    let row_id = format!("{table_id}-row-{row_index}");
+    xml.push_str(&format!(
+        "        <mxCell id=\"{row_id}\" value=\"\" style=\"shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;html=1;whiteSpace=wrap;\" vertex=\"1\" parent=\"{table_id}\">\n"
+    ));
+    xml.push_str(&format!(
+        "          <mxGeometry y=\"{y:.1}\" width=\"{width:.1}\" height=\"{row_height:.1}\" as=\"geometry\" />\n"
+    ));
+    xml.push_str("        </mxCell>\n");
+
+    let key_width = TABLE_KEY_COLUMN_WIDTH.min(width * 0.5);
+    let name_width = (width - key_width).max(1.0);
+    let key_style = format!(
+        "shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=center;verticalAlign=middle;fontStyle=1;overflow=hidden;whiteSpace=wrap;html=1;{}",
+        if muted { "fontColor=#666666;" } else { "" }
+    );
+    let name_style = format!(
+        "shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;verticalAlign=middle;spacingLeft=6;fontStyle={};overflow=hidden;whiteSpace=wrap;html=1;{}",
+        if emphasized {
+            5
+        } else if muted {
+            2
         } else {
-            lines.push(escaped);
-        }
-    }
-    if node.hidden_columns > 0 {
-        lines.push(format!(
-            "<font color=\"#666666\">+{} more columns</font>",
-            node.hidden_columns
-        ));
-    }
-    lines.join("<br>")
+            0
+        },
+        if muted { "fontColor=#666666;" } else { "" }
+    );
+    xml.push_str(&format!(
+        "        <mxCell id=\"{row_id}-key\" value=\"{}\" style=\"{key_style}\" vertex=\"1\" parent=\"{row_id}\">\n",
+        escape_xml(&escape_xml(key))
+    ));
+    xml.push_str(&format!(
+        "          <mxGeometry width=\"{key_width:.1}\" height=\"{row_height:.1}\" as=\"geometry\"><mxRectangle width=\"{key_width:.1}\" height=\"{row_height:.1}\" as=\"alternateBounds\" /></mxGeometry>\n"
+    ));
+    xml.push_str("        </mxCell>\n");
+    xml.push_str(&format!(
+        "        <mxCell id=\"{row_id}-name\" value=\"{}\" style=\"{name_style}\" vertex=\"1\" parent=\"{row_id}\">\n",
+        escape_xml(&escape_xml(label))
+    ));
+    xml.push_str(&format!(
+        "          <mxGeometry x=\"{key_width:.1}\" width=\"{name_width:.1}\" height=\"{row_height:.1}\" as=\"geometry\"><mxRectangle width=\"{name_width:.1}\" height=\"{row_height:.1}\" as=\"alternateBounds\" /></mxGeometry>\n"
+    ));
+    xml.push_str("        </mxCell>\n");
 }
 
 fn edge_style(layout: &ErdLayout, edge: &ErdEdge) -> String {
@@ -123,15 +173,71 @@ pub(crate) fn erd_drawio_xml(layout: &ErdLayout, title: &str) -> String {
         xml.push_str("        </mxCell>\n");
     }
     for (index, node) in layout.nodes.iter().enumerate() {
+        let table_id = format!("table-{index}");
+        let header_height = ERD_HEADER_HEIGHT;
+        let row_count = node.columns.len().max(1) + usize::from(node.hidden_columns > 0);
+        let row_height = if node.height > header_height {
+            ((node.height - header_height) / row_count as f32).max(1.0)
+        } else {
+            ERD_ROW_HEIGHT
+        };
         xml.push_str(&format!(
-            "        <mxCell id=\"table-{index}\" value=\"{}\" style=\"rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=8;spacingTop=6;spacingRight=8;spacingBottom=6;arcSize=4;fillColor=#FFFFFF;strokeColor=#8A8A8A;fontColor=#1F1F1F;fontSize=10;\" vertex=\"1\" parent=\"1\">\n",
-            escape_xml(&node_label(node))
+            "        <mxCell id=\"{table_id}\" value=\"{}\" style=\"{}\" vertex=\"1\" parent=\"1\">\n",
+            escape_xml(&escape_xml(&table_title(node))),
+            table_style(header_height),
         ));
         xml.push_str(&format!(
             "          <mxGeometry x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" as=\"geometry\" />\n",
             node.x, node.y, node.width, node.height
         ));
         xml.push_str("        </mxCell>\n");
+
+        let mut row_index = 0usize;
+        if node.columns.is_empty() {
+            push_table_row(
+                &mut xml,
+                &table_id,
+                row_index,
+                header_height,
+                row_height,
+                node.width,
+                "",
+                "(no columns)",
+                false,
+                true,
+            );
+            row_index += 1;
+        } else {
+            for column in &node.columns {
+                push_table_row(
+                    &mut xml,
+                    &table_id,
+                    row_index,
+                    header_height + row_index as f32 * row_height,
+                    row_height,
+                    node.width,
+                    column_key(column),
+                    &column_label(column),
+                    column.primary_key || column.foreign_key,
+                    false,
+                );
+                row_index += 1;
+            }
+        }
+        if node.hidden_columns > 0 {
+            push_table_row(
+                &mut xml,
+                &table_id,
+                row_index,
+                header_height + row_index as f32 * row_height,
+                row_height,
+                node.width,
+                "",
+                &format!("+{} more columns", node.hidden_columns),
+                false,
+                true,
+            );
+        }
     }
     for (index, edge) in layout.edges.iter().enumerate() {
         xml.push_str(&format!(
@@ -238,9 +344,67 @@ mod tests {
         assert!(xml.contains("users &amp;amp; teams"));
         assert!(xml.contains("id=\"schema-0\" value=\"main (2 tables)\""));
         assert!(xml.contains("id=\"table-0\""));
+        assert!(xml.contains("shape=table;startSize=36;"));
+        assert!(xml.contains("childLayout=tableLayout;"));
+        assert!(xml.contains("shape=tableRow;"));
+        assert!(xml.contains("shape=partialRectangle;"));
+        assert!(xml.contains("value=\"PK\""));
+        assert!(xml.contains("value=\"id : integer\""));
+        assert!(xml.contains("value=\"name : text?\""));
+        assert!(xml.contains("value=\"FK\""));
+        assert!(xml.contains("value=\"user_id : integer\""));
+        assert!(xml.contains("id=\"table-0-row-0-key\""));
+        assert!(xml.contains("id=\"table-0-row-0-name\""));
+        assert!(xml.contains("id=\"table-1-row-0-name\""));
         assert!(xml.contains("source=\"table-1\" target=\"table-0\""));
         assert!(xml.contains("value=\"user_id → id\""));
         assert!(xml.contains("edge=\"1\""));
         assert!(xml.ends_with("</mxfile>\n"));
+    }
+
+    #[test]
+    fn drawio_table_shape_keeps_key_columns_and_hidden_note_in_er_rows() {
+        let layout = ErdLayout {
+            nodes: vec![ErdNode {
+                schema: "public".into(),
+                table: "memberships".into(),
+                x: 36.0,
+                y: 36.0,
+                width: 276.0,
+                height: 108.0,
+                total_columns: 4,
+                hidden_columns: 2,
+                columns: vec![
+                    ErdColumn {
+                        name: "user_id".into(),
+                        data_type: "integer".into(),
+                        nullable: false,
+                        primary_key: true,
+                        foreign_key: true,
+                    },
+                    ErdColumn {
+                        name: "joined_at".into(),
+                        data_type: "timestamptz".into(),
+                        nullable: false,
+                        primary_key: false,
+                        foreign_key: false,
+                    },
+                ],
+            }],
+            edges: vec![],
+            groups: vec![],
+            width: 312.0,
+            height: 144.0,
+        };
+
+        let xml = erd_drawio_xml(&layout, "ERD");
+        assert!(xml.contains("value=\"PK,FK\""));
+        assert!(xml.contains("value=\"user_id : integer\""));
+        assert!(xml.contains("value=\"joined_at : timestamptz\""));
+        assert!(xml.contains("value=\"+2 more columns\""));
+        assert!(xml.contains("id=\"table-0-row-0-key\""));
+        assert!(xml.contains("id=\"table-0-row-2-name\""));
+        assert!(xml.contains("y=\"84.0\""));
+        assert!(!xml.contains("<b>"));
     }
 }

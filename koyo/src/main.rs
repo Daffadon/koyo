@@ -193,7 +193,7 @@ fn main() {
 
 fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_kit::component::tooltip::TooltipDefaults::new()
