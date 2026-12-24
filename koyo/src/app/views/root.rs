@@ -136,7 +136,7 @@ impl Render for KoyoApp {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Koyo"),
+                            .child(NAME),
                     )
                     .child(
                         h_flex()

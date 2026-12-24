@@ -34,7 +34,7 @@ pub(crate) async fn request_stream(
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(120))
-        .user_agent("Koyo")
+        .user_agent(crate::app::user_agent())
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| format!("Could not create the AI HTTP client: {error}"))?;

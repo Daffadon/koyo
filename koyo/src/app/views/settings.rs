@@ -10,7 +10,7 @@ use gpui_kit::*;
 use super::widgets::{SETTINGS_FOCUS_SCOPE, control_focus, is_activation_key};
 use crate::app::actions::settings::NotificationPreference;
 use crate::app::{
-    AgentBridgeTool, AgentBridgeTools, BridgeConnectionTool, KoyoApp, Palette, SHORTCUTS,
+    AgentBridgeTool, AgentBridgeTools, BridgeConnectionTool, KoyoApp, NAME, Palette, SHORTCUTS,
     SettingsSection, ThemeChoice, VERSION, config_path, display_keys, executable_checksum,
     keys_for, log_path,
 };
@@ -816,7 +816,7 @@ fn about_body(app: &KoyoApp, palette: &Palette, cx: &mut Context<KoyoApp>) -> An
                     div()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Koyo"),
+                        .child(NAME),
                 )
                 .child(
                     div()

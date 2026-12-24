@@ -7,8 +7,24 @@ use sha2::{Digest, Sha256};
 
 static EXECUTABLE_CHECKSUM: OnceLock<String> = OnceLock::new();
 static CRYPTO_PROVIDER: Once = Once::new();
+static USER_AGENT: OnceLock<String> = OnceLock::new();
 
+pub(crate) const NAME: &str = "Koyo";
+pub(crate) const APP_ID: &str = "koyo";
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Log a final line and terminate without running destructors. Window teardown
+/// can block on Tokio's blocking pool (SQLite/Oracle workers) and leave
+/// koyo.exe locked, so callers persist state before invoking this.
+pub(crate) fn exit_process(reason: &str) -> ! {
+    log::info!("{NAME} {VERSION} {reason}");
+    std::process::exit(0);
+}
+
+/// User agent for outbound HTTP requests (updates and AI providers).
+pub(crate) fn user_agent() -> &'static str {
+    USER_AGENT.get_or_init(|| format!("{NAME}/{VERSION}"))
+}
 
 /// Prefer the hybrid X25519MLKEM768 key exchange whenever a TLS peer supports
 /// it. This is idempotent because tests create clients without going through

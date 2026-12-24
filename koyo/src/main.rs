@@ -122,7 +122,7 @@ fn main() {
     let config_directory = koyo_core::storage::default_config_dir();
     if let Err(error) = ensure_config_directory(&config_directory) {
         rfd::MessageDialog::new()
-            .set_title("Koyo")
+            .set_title(app::NAME)
             .set_description(error)
             .show();
         return;
@@ -132,25 +132,29 @@ fn main() {
     let _instance_lock = match acquire_instance_lock() {
         Ok(lock) => lock,
         Err(error) => {
-            eprintln!("Could not acquire the Koyo instance lock: {error}");
+            eprintln!("Could not acquire the {} instance lock: {error}", app::NAME);
             rfd::MessageDialog::new()
-                .set_title("Koyo")
+                .set_title(app::NAME)
                 .set_description(error)
                 .show();
             return;
         }
     };
     if let Err(error) = app::init_logging() {
-        eprintln!("Could not initialize Koyo logging: {error}");
+        eprintln!("Could not initialize {} logging: {error}", app::NAME);
         rfd::MessageDialog::new()
-            .set_title("Koyo")
-            .set_description(format!("Could not initialize Koyo logging: {error}"))
+            .set_title(app::NAME)
+            .set_description(format!(
+                "Could not initialize {} logging: {error}",
+                app::NAME
+            ))
             .show();
     }
     app::ensure_crypto_provider();
     app::install_panic_hook();
     log::info!(
-        "Koyo {} starting on {} {}",
+        "{} {} starting on {} {}",
+        app::NAME,
         app::VERSION,
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -164,7 +168,7 @@ fn main() {
             let message = format!("Could not create the database runtime: {error}");
             log::error!("{message}");
             rfd::MessageDialog::new()
-                .set_title("Koyo")
+                .set_title(app::NAME)
                 .set_description(message)
                 .show();
             return;
@@ -232,28 +236,27 @@ fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
             let mut options = TitleBar::window_options();
             options.window_bounds = Some(WindowBounds::Windowed(bounds));
             options.window_decorations = Some(WindowDecorations::Client);
-            options.app_id = Some("koyo".into());
+            options.app_id = Some(app::APP_ID.into());
             options.icon = image::load_from_memory(include_bytes!("../assets/koyo.png"))
                 .ok()
                 .map(|icon| Arc::new(icon.to_rgba8()));
             let mut titlebar = TitleBar::title_bar_options();
-            titlebar.title = Some("Koyo".into());
+            titlebar.title = Some(app::NAME.into());
             options.titlebar = Some(titlebar);
             let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| KoyoApp::new(window, cx, runtime))
             });
             cx.spawn(async move |_| {
                 if let Err(error) = open_task.await {
-                    let message = format!("Could not open the Koyo window: {error}");
+                    let message = format!("Could not open the {} window: {error}", app::NAME);
                     log::error!("{message}");
                     rfd::MessageDialog::new()
-                        .set_title("Koyo")
+                        .set_title(app::NAME)
                         .set_description(message)
                         .show();
                 }
             })
             .detach();
         });
-    log::info!("Koyo {} exiting", app::VERSION);
-    std::process::exit(0);
+    app::exit_process("exiting");
 }

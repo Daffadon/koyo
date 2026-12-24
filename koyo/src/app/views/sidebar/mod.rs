@@ -4,7 +4,7 @@ use gpui_kit::component::{IconName, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{KoyoApp, Palette, TabBody};
+use crate::app::{KoyoApp, NAME, Palette, TabBody};
 
 mod connections;
 mod history;
@@ -162,7 +162,7 @@ impl KoyoApp {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Koyo"),
+                            .child(NAME),
                     ),
             )
             .child(actions)
