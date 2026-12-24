@@ -177,7 +177,6 @@ impl KoyoApp {
                 quick_open: None,
                 next_tab_id: 1,
                 allow_close: false,
-                exit_after_close: false,
                 editor_persist_task: None,
                 inactive_since: None,
                 catalog_generations: HashMap::new(),
@@ -464,7 +463,7 @@ impl KoyoApp {
             if confirmed {
                 self.persist_state_sync(cx);
                 self.workspace.allow_close = true;
-                if self.workspace.exit_after_close {
+                if self.settings.update.exit_on_close {
                     self.exit_for_update();
                 } else {
                     window.remove_window();

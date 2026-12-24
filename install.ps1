@@ -58,7 +58,7 @@ try {
         while ((Get-Process -Name "koyo" -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $Deadline)) {
             Start-Sleep -Milliseconds 200
         }
-        Get-Process -Name "koyo" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name "koyo" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 500
         if (Get-Process -Name "koyo" -ErrorAction SilentlyContinue) {
             throw "Close Koyo before installing the update."
