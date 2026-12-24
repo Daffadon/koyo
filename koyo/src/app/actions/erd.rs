@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -450,18 +451,6 @@ impl KoyoApp {
             };
             (graph.clone(), erd.selected.clone())
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("draw.io diagram", &["drawio"])
-            .set_file_name("erd.drawio")
-            .save_file()
-        else {
-            return;
-        };
-        let path = if path.extension().is_none() {
-            path.with_extension("drawio")
-        } else {
-            path
-        };
         let effective = match selected.as_ref() {
             Some(focus) => focus_erd_graph(&graph, focus),
             None => graph,
@@ -473,36 +462,66 @@ impl KoyoApp {
             None => "ERD".to_string(),
         };
         let xml = erd_drawio_xml(&layout, &title);
-        match write_private_export(&path, xml.as_bytes()) {
-            Ok(()) => {
-                let message = format!("Exported diagram to {}.", path.display());
-                self.workspace.tabs[index].notice = message;
-                let file_name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("draw.io");
-                self.push_toast(
-                    ToastCategory::Exports,
-                    tab_id.to_string(),
-                    Notification::success(format!("Saved {file_name}.")).title("draw.io ready"),
-                    cx,
-                );
-            }
-            Err(error) => {
-                log::error!("draw.io export failed: {error}");
-                let message = format!("draw.io export failed: {error}");
-                self.workspace.tabs[index].notice = message;
-                self.push_toast(
-                    ToastCategory::Exports,
-                    tab_id.to_string(),
-                    Notification::error("Export failed. See the tab for details.")
-                        .title("draw.io failed")
-                        .autohide(false),
-                    cx,
-                );
-            }
-        }
-        cx.notify();
+        // Run the native save dialog off the UI thread; the modal dialog pumps
+        // window messages, and a background task completing inside the click
+        // handler would panic on a reentrant App borrow.
+        self.spawn_task(
+            cx,
+            tab_id,
+            async move {
+                let Some(handle) = rfd::AsyncFileDialog::new()
+                    .add_filter("draw.io diagram", &["drawio"])
+                    .set_file_name("erd.drawio")
+                    .save_file()
+                    .await
+                else {
+                    return Ok(None);
+                };
+                let path = handle.path().to_path_buf();
+                let path = if path.extension().is_none() {
+                    path.with_extension("drawio")
+                } else {
+                    path
+                };
+                write_private_export(&path, xml.as_bytes()).map(|()| Some(path))
+            },
+            move |this, cx, result: Result<Option<PathBuf>, String>| match result {
+                Ok(Some(path)) => {
+                    if let Some(index) = this.tab_index(tab_id) {
+                        let message = format!("Exported diagram to {}.", path.display());
+                        this.workspace.tabs[index].notice = message;
+                    }
+                    let file_name = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("draw.io");
+                    this.push_toast(
+                        ToastCategory::Exports,
+                        tab_id.to_string(),
+                        Notification::success(format!("Saved {file_name}.")).title("draw.io ready"),
+                        cx,
+                    );
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("draw.io export failed: {error}");
+                    if let Some(index) = this.tab_index(tab_id) {
+                        let message = format!("draw.io export failed: {error}");
+                        this.workspace.tabs[index].notice = message;
+                    }
+                    this.push_toast(
+                        ToastCategory::Exports,
+                        tab_id.to_string(),
+                        Notification::error("Export failed. See the tab for details.")
+                            .title("draw.io failed")
+                            .autohide(false),
+                        cx,
+                    );
+                    cx.notify();
+                }
+            },
+        );
     }
 
     pub(crate) fn select_erd_table(
