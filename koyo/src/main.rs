@@ -201,7 +201,7 @@ fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
     // (SQLite/Oracle work) finishes, leaving a windowless koyo.exe running.
     let _runtime_guard = runtime.clone();
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
+        .with_assets(app::KoyoAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_kit::component::tooltip::TooltipDefaults::new()
