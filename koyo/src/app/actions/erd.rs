@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,8 +7,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use koyo_core::SessionManager;
 use koyo_core::database;
 use koyo_core::models::{ConnectionProfile, SchemaObjectKind};
+use uuid::Uuid;
 
 use super::notifications::ToastCategory;
 use crate::app::*;
@@ -15,6 +18,46 @@ use crate::app::*;
 const ERD_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const MIN_ERD_ZOOM: f32 = 0.25;
 const MAX_ERD_ZOOM: f32 = 2.5;
+
+/// Load non-primary unique indexes for the ERD's tables so single-column vs
+/// composite uniqueness can be shown and one-to-one relationships told apart
+/// from one-to-many. Best effort: index permission errors just fall back to the
+/// primary-key heuristic.
+async fn load_erd_unique_indexes(
+    manager: Arc<SessionManager>,
+    session_id: Uuid,
+    tables: &[(String, String)],
+) -> Vec<ErdUniqueIndex> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for (schema, table) in tables {
+        let manager = Arc::clone(&manager);
+        let schema = schema.clone();
+        let table = table.clone();
+        tasks.spawn(async move {
+            let indexes = database::list_indexes(&manager, session_id, &schema, &table).await;
+            (schema, table, indexes)
+        });
+    }
+    let mut unique_indexes = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        let Ok((schema, table, indexes)) = joined else {
+            continue;
+        };
+        let Ok(indexes) = indexes else {
+            continue;
+        };
+        for index in indexes {
+            if index.unique && !index.primary && !index.columns.is_empty() {
+                unique_indexes.push(ErdUniqueIndex {
+                    schema: schema.clone(),
+                    table: table.clone(),
+                    columns: index.columns,
+                });
+            }
+        }
+    }
+    unique_indexes
+}
 
 impl KoyoApp {
     pub(crate) fn make_erd_tab(
@@ -99,14 +142,14 @@ impl KoyoApp {
                         self.workspace.tabs[index].connecting = false;
                         self.workspace.tabs[index].connection_attempt = None;
                         self.workspace.tabs[index].profile = Some(profile.clone());
-                        self.workspace.tabs[index].catalog = Arc::clone(&catalog);
+                        self.workspace.tabs[index].set_catalog(Arc::clone(&catalog));
                         if let TabBody::Erd(erd) = &mut self.workspace.tabs[index].body {
                             erd.clear_graph();
                         }
                     } else if self.workspace.tabs[index].catalog.tables.is_empty()
                         && !catalog.tables.is_empty()
                     {
-                        self.workspace.tabs[index].catalog = Arc::clone(&catalog);
+                        self.workspace.tabs[index].set_catalog(Arc::clone(&catalog));
                     }
                 }
             }
@@ -120,7 +163,7 @@ impl KoyoApp {
         let mut tab = self.make_erd_tab(Some(profile.clone()), window, cx);
         tab.connection = connection;
         tab.connecting = false;
-        tab.catalog = catalog;
+        tab.set_catalog(catalog);
         tab.expanded = expanded;
         let tab_id = self.add_tab(tab, target_pane);
         self.attach_profile_session(profile.id, tab_id, cx);
@@ -223,9 +266,23 @@ impl KoyoApp {
                     .await
                     .map_err(|_| "Loading relationships timed out.".to_string())??
                 };
+                let unique_indexes = if tables.is_empty() {
+                    Vec::new()
+                } else {
+                    match tokio::time::timeout(
+                        ERD_IO_TIMEOUT,
+                        load_erd_unique_indexes(manager, session_id, &tables),
+                    )
+                    .await
+                    {
+                        Ok(indexes) => indexes,
+                        Err(_) => Vec::new(),
+                    }
+                };
                 Ok::<_, String>(ErdGraph {
                     tables,
                     foreign_keys,
+                    unique_indexes,
                 })
             },
             move |this, cx, result| {
@@ -450,18 +507,6 @@ impl KoyoApp {
             };
             (graph.clone(), erd.selected.clone())
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("draw.io diagram", &["drawio"])
-            .set_file_name("erd.drawio")
-            .save_file()
-        else {
-            return;
-        };
-        let path = if path.extension().is_none() {
-            path.with_extension("drawio")
-        } else {
-            path
-        };
         let effective = match selected.as_ref() {
             Some(focus) => focus_erd_graph(&graph, focus),
             None => graph,
@@ -473,36 +518,66 @@ impl KoyoApp {
             None => "ERD".to_string(),
         };
         let xml = erd_drawio_xml(&layout, &title);
-        match write_private_export(&path, xml.as_bytes()) {
-            Ok(()) => {
-                let message = format!("Exported diagram to {}.", path.display());
-                self.workspace.tabs[index].notice = message;
-                let file_name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("draw.io");
-                self.push_toast(
-                    ToastCategory::Exports,
-                    tab_id.to_string(),
-                    Notification::success(format!("Saved {file_name}.")).title("draw.io ready"),
-                    cx,
-                );
-            }
-            Err(error) => {
-                log::error!("draw.io export failed: {error}");
-                let message = format!("draw.io export failed: {error}");
-                self.workspace.tabs[index].notice = message;
-                self.push_toast(
-                    ToastCategory::Exports,
-                    tab_id.to_string(),
-                    Notification::error("Export failed. See the tab for details.")
-                        .title("draw.io failed")
-                        .autohide(false),
-                    cx,
-                );
-            }
-        }
-        cx.notify();
+        // Run the native save dialog off the UI thread; the modal dialog pumps
+        // window messages, and a background task completing inside the click
+        // handler would panic on a reentrant App borrow.
+        self.spawn_task(
+            cx,
+            tab_id,
+            async move {
+                let Some(handle) = rfd::AsyncFileDialog::new()
+                    .add_filter("draw.io diagram", &["drawio"])
+                    .set_file_name("erd.drawio")
+                    .save_file()
+                    .await
+                else {
+                    return Ok(None);
+                };
+                let path = handle.path().to_path_buf();
+                let path = if path.extension().is_none() {
+                    path.with_extension("drawio")
+                } else {
+                    path
+                };
+                write_private_export(&path, xml.as_bytes()).map(|()| Some(path))
+            },
+            move |this, cx, result: Result<Option<PathBuf>, String>| match result {
+                Ok(Some(path)) => {
+                    if let Some(index) = this.tab_index(tab_id) {
+                        let message = format!("Exported diagram to {}.", path.display());
+                        this.workspace.tabs[index].notice = message;
+                    }
+                    let file_name = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("draw.io");
+                    this.push_toast(
+                        ToastCategory::Exports,
+                        tab_id.to_string(),
+                        Notification::success(format!("Saved {file_name}.")).title("draw.io ready"),
+                        cx,
+                    );
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("draw.io export failed: {error}");
+                    if let Some(index) = this.tab_index(tab_id) {
+                        let message = format!("draw.io export failed: {error}");
+                        this.workspace.tabs[index].notice = message;
+                    }
+                    this.push_toast(
+                        ToastCategory::Exports,
+                        tab_id.to_string(),
+                        Notification::error("Export failed. See the tab for details.")
+                            .title("draw.io failed")
+                            .autohide(false),
+                        cx,
+                    );
+                    cx.notify();
+                }
+            },
+        );
     }
 
     pub(crate) fn select_erd_table(

@@ -7,6 +7,7 @@ use gpui_kit::component::input::{EditorState, InputState, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use koyo_core::dump::{DumpFormat, DumpScope};
 use koyo_core::models::{
     ColumnCatalogEntry, ConnectionInfo, ConnectionProfile, Engine, ForeignKeyInfo, GridRow,
     MetadataGroup, QueryOutput, SchemaObject, SchemaObjectKind, TableFilter, TableIndexInfo,
@@ -16,14 +17,14 @@ use koyo_core::{ProfileStore, SessionManager};
 
 use super::agent_bridge::AgentBridgeState;
 use super::ai::{AiModel, AiModelPicker, AiProvider, AiReasoning, AiThread};
-use super::completion::CompletionCatalog;
+use super::completion::{CompletionCatalog, CompletionHandle};
 use super::helpers::{
-    ErdLayout, QueryDiagnosis, build_erd_layout, build_table_diagram_layout, focus_erd_graph,
-    table_erd_graph,
+    ErdLayout, ErdUniqueIndex, QueryDiagnosis, build_erd_layout, build_table_diagram_layout,
+    focus_erd_graph, table_erd_graph,
 };
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
-    NotificationPreferences, QueryHistoryEntry, SettingsSection, StateSaveQueue,
+    NotificationPreferences, QueryHistoryEntry, SettingsSection, SettingsStore, StateSaveQueue,
 };
 use super::sql_files::{SqlRunAction, SqlScriptFile};
 use super::theme::ThemeChoice;
@@ -91,6 +92,8 @@ pub(crate) enum TabBody {
 pub(crate) struct ErdGraph {
     pub(crate) tables: Vec<(String, String)>,
     pub(crate) foreign_keys: Vec<ForeignKeyInfo>,
+    /// Non-primary unique indexes used for UQ badges and cardinality.
+    pub(crate) unique_indexes: Vec<ErdUniqueIndex>,
 }
 
 pub(crate) struct ErdLayoutCache {
@@ -205,7 +208,7 @@ pub(crate) enum ResultView {
 
 pub(crate) struct QueryTab {
     pub(crate) editor: Entity<EditorState>,
-    pub(crate) completion: Rc<RefCell<CompletionCatalog>>,
+    pub(crate) completion: CompletionHandle,
     /// Text installed as the starter query. Used to tell an untouched editor
     /// from SQL the user typed before the first connection completed.
     pub(crate) starter: SharedString,
@@ -313,7 +316,16 @@ impl TableTab {
         {
             return Rc::clone(&cache.layout);
         }
-        let graph = table_erd_graph(&self.schema, &self.table, &self.foreign_keys);
+        let mut graph = table_erd_graph(&self.schema, &self.table, &self.foreign_keys);
+        for index in &self.indexes {
+            if index.unique && !index.primary && !index.columns.is_empty() {
+                graph.unique_indexes.push(ErdUniqueIndex {
+                    schema: self.schema.clone(),
+                    table: self.table.clone(),
+                    columns: index.columns.clone(),
+                });
+            }
+        }
         let layout = Rc::new(build_table_diagram_layout(&graph, &catalog.columns));
         *self.diagram_layout_cache.borrow_mut() = Some(TableDiagramLayoutCache {
             catalog: catalog_key,
@@ -340,9 +352,27 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) schema_objects: Vec<SchemaObject>,
     pub(crate) metadata_groups: Vec<MetadataGroup>,
     pub(crate) columns: Vec<ColumnCatalogEntry>,
+    /// Shared completion index for every tab attached to this snapshot.
+    pub(crate) completion: Arc<CompletionCatalog>,
 }
 
 impl CatalogSnapshot {
+    pub(crate) fn new(
+        tables: Vec<TableSummary>,
+        schema_objects: Vec<SchemaObject>,
+        metadata_groups: Vec<MetadataGroup>,
+        columns: Vec<ColumnCatalogEntry>,
+    ) -> Self {
+        let completion = Arc::new(CompletionCatalog::new(&tables, &schema_objects, &columns));
+        Self {
+            tables,
+            schema_objects,
+            metadata_groups,
+            columns,
+            completion,
+        }
+    }
+
     pub(crate) fn has_table(&self, schema: &str, table: &str) -> bool {
         self.tables
             .iter()
@@ -378,6 +408,15 @@ pub(crate) struct Tab {
 impl Tab {
     pub(crate) fn engine(&self) -> Option<Engine> {
         self.profile.as_ref().map(|profile| profile.engine)
+    }
+
+    /// Point the tab at a connection's catalog. Query tabs also swap their
+    /// completion handle to the snapshot's shared index.
+    pub(crate) fn set_catalog(&mut self, catalog: Arc<CatalogSnapshot>) {
+        if let TabBody::Query(query) = &mut self.body {
+            query.completion.set(Arc::clone(&catalog.completion));
+        }
+        self.catalog = catalog;
     }
 }
 
@@ -550,6 +589,18 @@ pub(crate) struct TableExportDialog {
     pub(crate) error: String,
 }
 
+pub(crate) struct DumpDialog {
+    pub(crate) tab_id: u64,
+    pub(crate) session_id: Uuid,
+    pub(crate) profile: ConnectionProfile,
+    pub(crate) profile_name: String,
+    pub(crate) format: DumpFormat,
+    pub(crate) scope: DumpScope,
+    pub(crate) clean: bool,
+    pub(crate) path: Entity<InputState>,
+    pub(crate) error: String,
+}
+
 pub(crate) struct QuickOpen {
     pub(crate) input: Entity<InputState>,
     pub(crate) selected: usize,
@@ -566,7 +617,20 @@ pub(crate) struct ConfirmState {
     pub(crate) return_focus: Option<FocusHandle>,
 }
 
+pub(crate) struct AiWidgets {
+    pub(crate) input: Entity<TextareaState>,
+    pub(crate) api_key_input: Entity<InputState>,
+    pub(crate) model_picker: Entity<AiModelPicker>,
+    pub(crate) _model_picker_subscription: gpui_kit::Subscription,
+    pub(crate) base_url_input: Entity<InputState>,
+    pub(crate) config_input: Entity<TextareaState>,
+}
+
 pub(crate) struct AiState {
+    /// Conversations are loaded from disk only when the sidebar is first opened.
+    pub(crate) loaded: bool,
+    /// Composer and provider inputs are created the first time the sidebar opens.
+    pub(crate) widgets: Option<AiWidgets>,
     pub(crate) open: bool,
     pub(crate) width: f32,
     pub(crate) resizing: bool,
@@ -580,23 +644,25 @@ pub(crate) struct AiState {
     pub(crate) models_loading: bool,
     pub(crate) models_error: String,
     pub(crate) models_generation: u64,
-    pub(crate) api_key_input: Entity<InputState>,
     pub(crate) model_draft: String,
-    pub(crate) model_picker: Entity<AiModelPicker>,
-    pub(crate) _model_picker_subscription: gpui_kit::Subscription,
-    pub(crate) base_url_input: Entity<InputState>,
     pub(crate) threads: Vec<AiThread>,
     pub(crate) active_thread: u64,
     pub(crate) next_thread_id: u64,
     pub(crate) task: Option<JoinHandle<()>>,
     pub(crate) generation: u64,
     pub(crate) compacting: bool,
-    pub(crate) input: Entity<TextareaState>,
-    pub(crate) config_input: Entity<TextareaState>,
     pub(crate) pending: bool,
     pub(crate) error: String,
     pub(crate) scroll: ScrollHandle,
     pub(crate) expanded_ai_tools: BTreeSet<(u64, usize)>,
+}
+
+impl AiState {
+    pub(crate) fn widgets(&self) -> &AiWidgets {
+        self.widgets
+            .as_ref()
+            .expect("AI widgets are created before the sidebar is used")
+    }
 }
 
 pub(crate) struct SettingsState {
@@ -649,6 +715,7 @@ pub(crate) struct WorkspaceState {
     pub(crate) confirm: Option<ConfirmState>,
     pub(crate) parameters: Option<QueryParametersDialog>,
     pub(crate) export: Option<TableExportDialog>,
+    pub(crate) dump: Option<DumpDialog>,
     pub(crate) sql_runner: Option<SqlRunnerDialog>,
     pub(crate) sql_runner_focus: FocusHandle,
     pub(crate) quick_open: Option<QuickOpen>,
@@ -662,6 +729,7 @@ pub(crate) struct WorkspaceState {
 
 pub(crate) struct KoyoApp {
     pub(crate) store: ProfileStore,
+    pub(crate) settings_store: SettingsStore,
     pub(crate) save_queue: Arc<StateSaveQueue>,
     pub(crate) persistence_disabled: bool,
     pub(crate) manager: Arc<SessionManager>,

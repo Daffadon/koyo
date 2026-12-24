@@ -44,6 +44,19 @@ pub(crate) fn finish_private_export(
         .map_err(|error| format!("Could not replace export file: {error}"))
 }
 
+/// Finish an export that another process (for example `pg_dump`) wrote to a
+/// private temporary path.
+pub(crate) fn finish_private_export_path(
+    temporary_path: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    let file = OpenOptions::new()
+        .write(true)
+        .open(temporary_path)
+        .map_err(|error| format!("Could not open export file: {error}"))?;
+    finish_private_export(file, temporary_path, destination)
+}
+
 pub(crate) fn discard_private_export(temporary_path: &Path) {
     let _ = fs::remove_file(temporary_path);
 }

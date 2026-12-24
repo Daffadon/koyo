@@ -4,10 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::combobox::ComboboxState;
-use gpui_kit::component::input::{
-    DeleteToPreviousWordStart, Enter, IndentInline, InputState, TextareaState,
-};
+use gpui_kit::component::input::{DeleteToPreviousWordStart, Enter, IndentInline, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -19,7 +16,7 @@ use uuid::Uuid;
 
 use super::ai::restore_ai_threads;
 use super::notifications::ToastCategory;
-use crate::app::completion::{CompletionCatalog, SqlCompletionProvider};
+use crate::app::completion::{CompletionHandle, SqlCompletionProvider};
 use crate::app::*;
 
 mod columns;
@@ -84,7 +81,20 @@ impl KoyoApp {
         let ai_model = AiConfig::parse(&ai_config_json)
             .map(|config| config.model)
             .unwrap_or_else(|_| "Not configured".into());
-        let (ai_threads, ai_active_thread, next_ai_thread_id) = restore_ai_threads(&saved);
+        // Old state files kept AI transcripts inline; move them to ai.enc so
+        // future launches can stay lazy.
+        if !settings.has_ai_state()
+            && (!saved.ai_threads.is_empty() || !saved.ai_messages.is_empty())
+        {
+            let (threads, active_thread, next_thread_id) = restore_ai_threads(&saved);
+            if let Err(error) = settings.save_ai(&PersistedAiState {
+                threads,
+                active_thread,
+                next_thread_id,
+            }) {
+                log::warn!("could not migrate AI threads: {error}");
+            }
+        }
         let save_queue = Arc::new(StateSaveQueue::default());
         let (agent_bridge, agent_bridge_rx) = AgentBridgeState::new(
             saved.agent_bridge_enabled,
@@ -99,43 +109,16 @@ impl KoyoApp {
             status = error.clone();
             persistence_error = Some(error);
         }
-        let ai_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Ask about your database...")
-                .submit_on_enter(true)
-                .auto_grow(1, 6)
-        });
         let ai_seed = AiConfig::parse(&ai_config_json)
             .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
             .expect("default AI config parses");
-        let ai_api_key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("API key")
-                .default_value(ai_seed.api_key.clone())
-        });
-        let ai_model_picker = cx.new(|cx| {
-            ComboboxState::new(ModelListDelegate::new(Vec::new()), Vec::new(), window, cx)
-                .searchable(true)
-        });
-        let ai_model_subscription = subscribe_model_picker(&ai_model_picker, cx);
-        let ai_base_url_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(ai_seed.provider.default_base_url())
-                .default_value(ai_seed.base_url.clone())
-        });
-
-        let ai_config_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .default_value(ai_seed.system_prompt.clone())
-                .auto_grow(3, 10)
-        });
         let explorer_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search tables"));
         let profile_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search saved connections"));
         let history_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search history"));
         let mut app = Self {
             store,
+            settings_store: settings,
             save_queue,
             persistence_disabled: persistence_error.is_some(),
             manager: Arc::new(SessionManager::default()),
@@ -172,6 +155,7 @@ impl KoyoApp {
                 confirm: None,
                 parameters: None,
                 export: None,
+                dump: None,
                 sql_runner: None,
                 sql_runner_focus: cx.focus_handle(),
                 quick_open: None,
@@ -209,6 +193,8 @@ impl KoyoApp {
                 update: UpdateState::default(),
             },
             ai: AiState {
+                loaded: false,
+                widgets: None,
                 open: saved.ai_open,
                 width: saved.ai_width.clamp(MIN_AI_WIDTH, MAX_AI_WIDTH),
                 resizing: false,
@@ -222,19 +208,13 @@ impl KoyoApp {
                 models_loading: false,
                 models_error: String::new(),
                 models_generation: 0,
-                api_key_input: ai_api_key_input,
                 model_draft: ai_seed.model.clone(),
-                model_picker: ai_model_picker,
-                _model_picker_subscription: ai_model_subscription,
-                base_url_input: ai_base_url_input,
-                threads: ai_threads,
-                active_thread: ai_active_thread,
-                next_thread_id: next_ai_thread_id,
+                threads: Vec::new(),
+                active_thread: 0,
+                next_thread_id: 1,
                 task: None,
                 generation: 0,
                 compacting: false,
-                input: ai_input,
-                config_input: ai_config_input,
                 pending: false,
                 error: String::new(),
                 scroll: ScrollHandle::new(),
@@ -243,6 +223,10 @@ impl KoyoApp {
             agent_bridge,
         };
         trim_history(&mut app.settings.history, app.settings.history_limit);
+        if app.ai.open {
+            app.ensure_ai_loaded(cx);
+            app.ensure_ai_widgets(window, cx);
+        }
         app.apply_shortcut_bindings(cx);
         cx.spawn(async move |this, cx| {
             while let Some(error) = save_error_rx.recv().await {
@@ -318,6 +302,7 @@ impl KoyoApp {
             || self.workspace.confirm.is_some()
             || self.workspace.parameters.is_some()
             || self.workspace.export.is_some()
+            || self.workspace.dump.is_some()
             || self.workspace.sql_runner.is_some()
             || self.workspace.quick_open.is_some()
     }
@@ -463,7 +448,11 @@ impl KoyoApp {
             if confirmed {
                 self.persist_state_sync(cx);
                 self.workspace.allow_close = true;
-                window.remove_window();
+                if self.settings.update.exit_on_close {
+                    self.exit_for_update();
+                } else {
+                    window.remove_window();
+                }
             } else {
                 cx.notify();
             }

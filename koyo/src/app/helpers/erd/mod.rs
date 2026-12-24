@@ -20,6 +20,24 @@ pub(crate) const ERD_SCHEMA_PADDING: f32 = 18.0;
 pub(crate) const ERD_SCHEMA_GAP: f32 = 48.0;
 pub(crate) const ERD_SCHEMA_PACK_WIDTH: f32 = 1500.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ErdUnique {
+    #[default]
+    None,
+    /// Covered by a single-column unique index.
+    Single,
+    /// Part of a multi-column unique index; the column alone is not unique.
+    Composite,
+}
+
+/// A non-primary unique index from the ERD's table metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ErdUniqueIndex {
+    pub(crate) schema: String,
+    pub(crate) table: String,
+    pub(crate) columns: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ErdColumn {
     pub(crate) name: String,
@@ -27,6 +45,7 @@ pub(crate) struct ErdColumn {
     pub(crate) nullable: bool,
     pub(crate) primary_key: bool,
     pub(crate) foreign_key: bool,
+    pub(crate) unique: ErdUnique,
 }
 
 #[derive(Clone, Debug)]
@@ -55,11 +74,20 @@ impl ErdNode {
     }
 }
 
+/// Crow's-foot endpoint cardinality: the referencing side is many unless its
+/// foreign key is the table's sole primary key; the referenced side is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ErdCardinality {
+    One,
+    Many,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ErdEdge {
     pub(crate) from_node: usize,
     pub(crate) to_node: usize,
-    pub(crate) label: String,
+    pub(crate) from_cardinality: ErdCardinality,
+    pub(crate) to_cardinality: ErdCardinality,
     pub(crate) from_x: f32,
     pub(crate) from_y: f32,
     pub(crate) to_x: f32,
@@ -68,8 +96,6 @@ pub(crate) struct ErdEdge {
     pub(crate) c1_y: f32,
     pub(crate) c2_x: f32,
     pub(crate) c2_y: f32,
-    pub(crate) arrow_x: f32,
-    pub(crate) arrow_y: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +133,7 @@ pub(crate) fn table_erd_graph(
     ErdGraph {
         tables: tables.into_iter().collect(),
         foreign_keys: foreign_keys.to_vec(),
+        unique_indexes: Vec::new(),
     }
 }
 
@@ -140,6 +167,7 @@ pub(crate) fn focus_erd_graph(graph: &ErdGraph, focus: &(String, String)) -> Erd
     ErdGraph {
         tables,
         foreign_keys,
+        unique_indexes: graph.unique_indexes.clone(),
     }
 }
 

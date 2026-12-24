@@ -401,6 +401,18 @@ Choose the destination path and export. The file has one header row and respects
 
 Exports run in the background. Progress and failures appear as notifications when notifications are enabled.
 
+### Database dumps
+
+The explorer toolbar has a **Dump database** button for live PostgreSQL, MySQL, MariaDB, and SQLite connections.
+
+- **PostgreSQL** runs `pg_dump` with the saved profile credentials. Plain SQL and custom archive formats are available.
+- **MySQL and MariaDB** run `mysqldump` or `mariadb-dump`, preferring `mariadb-dump` for MariaDB.
+- **SQLite** writes a SQL dump directly from the live connection, including schema and rows.
+
+Choose **Full**, **Schema only**, or **Data only**, and optionally include DROP statements for plain SQL. Dumps write to a temporary file beside the destination and replace it only on success, so a failed dump never leaves a half-written file. Passwords are passed through `PGPASSWORD` or `MYSQL_PWD`, never as command-line arguments.
+
+The dump tool must be on `PATH`. Override the executable with `KOYO_PG_DUMP` for PostgreSQL or `KOYO_MYSQLDUMP` for MySQL and MariaDB. SQL Server, Oracle, and D1 connections do not support database dumps yet.
+
 ---
 
 # Part IV — Navigation and Configuration

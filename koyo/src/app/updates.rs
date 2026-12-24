@@ -4,24 +4,17 @@
 //! only after the asset matches the release `SHA256SUMS`.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use gpui_kit::Window;
 use gpui_kit::prelude::*;
 use sha2::{Digest, Sha256};
 
-use crate::app::{KoyoApp, VERSION};
+use crate::app::{KoyoApp, NAME, VERSION, user_agent};
 
 const RELEASES_URL: &str = "https://github.com/Daffadon/koyo/releases/latest";
 const LATEST_DOWNLOAD_URL: &str = "https://github.com/Daffadon/koyo/releases/latest/download";
 const WINDOWS_INSTALLER: &str = "koyo-windows-x64-setup.exe";
 const MAX_UPDATE_BYTES: usize = 200 * 1024 * 1024;
-
-static USER_AGENT: OnceLock<String> = OnceLock::new();
-
-fn user_agent() -> &'static str {
-    USER_AGENT.get_or_init(|| format!("Koyo/{VERSION}"))
-}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UpdateState {
@@ -29,6 +22,9 @@ pub(crate) struct UpdateState {
     pub(crate) checked: bool,
     pub(crate) latest: Option<UpdateInfo>,
     pub(crate) downloading: bool,
+    /// Set once the installer is scheduled so an eventual confirmed close exits
+    /// immediately instead of running teardown while koyo.exe is replaced.
+    pub(crate) exit_on_close: bool,
     pub(crate) message: String,
     pub(crate) error: String,
 }
@@ -116,9 +112,11 @@ fn checksum_for(sums: &str, name: &str) -> Option<String> {
 fn schedule_installer_after_exit(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     let path = path.display().to_string().replace('\'', "''");
+    let pid = std::process::id();
     let script = format!(
-        "Wait-Process -Id {}; Start-Process -FilePath '{path}'",
-        std::process::id()
+        "$ErrorActionPreference = 'SilentlyContinue'; \
+         Wait-Process -Id {pid}; \
+         Start-Process -FilePath '{path}'"
     );
     std::process::Command::new("powershell")
         .args([
@@ -253,11 +251,11 @@ impl KoyoApp {
                     Ok(info) => {
                         state.message = if is_newer(VERSION, &info.version) {
                             format!(
-                                "Koyo {} is available.",
+                                "{NAME} {} is available.",
                                 info.version.trim_start_matches('v')
                             )
                         } else {
-                            "Koyo is up to date.".into()
+                            format!("{NAME} is up to date.")
                         };
                         state.latest = Some(info);
                     }
@@ -290,6 +288,7 @@ impl KoyoApp {
             return;
         };
         self.settings.update.downloading = true;
+        self.settings.update.exit_on_close = false;
         self.settings.update.message.clear();
         self.settings.update.error.clear();
         cx.notify();
@@ -311,9 +310,9 @@ impl KoyoApp {
                         {
                             match schedule_installer_after_exit(&path) {
                                 Ok(()) => {
-                                    state.message =
-                                        "Update downloaded. Koyo will close, then the installer starts."
-                                            .into();
+                                    state.message = format!(
+                                        "Update downloaded. {NAME} will close, then the installer starts."
+                                    );
                                     let window_handle = this.window_handle;
                                     let weak = cx.entity().downgrade();
                                     cx.defer(move |cx| {
@@ -347,13 +346,21 @@ impl KoyoApp {
     /// waiting for this process to exit, so it starts either way.
     fn close_for_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.persist_state_sync(cx);
+        self.settings.update.exit_on_close = true;
         if self.has_unsaved_work(cx) {
-            self.settings.update.message = "Confirm closing Koyo to finish the update.".into();
+            self.settings.update.message = format!("Confirm closing {NAME} to finish the update.");
             self.confirm_close(window, cx);
         } else {
             self.workspace.allow_close = true;
-            window.remove_window();
+            self.exit_for_update();
         }
+    }
+
+    /// State is already flushed; skip GPUI teardown and Tokio runtime shutdown
+    /// so background DB workers cannot keep koyo.exe locked while the
+    /// installer replaces it.
+    pub(crate) fn exit_for_update(&self) -> ! {
+        crate::app::exit_process("exiting for update")
     }
 }
 

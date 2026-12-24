@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use anyhow::Result;
 use gpui_kit::base::input::{CompletionProvider, Rope};
@@ -29,19 +30,18 @@ pub(crate) struct CompletionCatalog {
 }
 
 impl CompletionCatalog {
-    pub(crate) fn replace(
-        &mut self,
+    pub(crate) fn new(
         tables: &[TableSummary],
         objects: &[SchemaObject],
         columns: &[ColumnCatalogEntry],
-    ) {
-        self.schemas = objects
+    ) -> Self {
+        let schemas = objects
             .iter()
             .map(|object| object.schema.clone())
             .chain(tables.iter().map(|table| table.schema.clone()))
             .chain(columns.iter().map(|column| column.schema.clone()))
             .collect();
-        self.tables = objects
+        let tables = objects
             .iter()
             .filter(|object| {
                 matches!(
@@ -56,7 +56,7 @@ impl CompletionCatalog {
                     .map(|table| (table.schema.clone(), table.name.clone())),
             )
             .collect();
-        self.columns = columns
+        let columns = columns
             .iter()
             .map(|column| {
                 (
@@ -66,12 +66,27 @@ impl CompletionCatalog {
                 )
             })
             .collect();
+        Self {
+            schemas,
+            tables,
+            columns,
+        }
+    }
+}
+
+/// Per-editor handle to the connection's shared completion catalog. Tabs that
+/// share a `CatalogSnapshot` also share its catalog; only this handle is cloned
+/// per tab.
+#[derive(Clone, Default)]
+pub(crate) struct CompletionHandle(Rc<RefCell<Arc<CompletionCatalog>>>);
+
+impl CompletionHandle {
+    pub(crate) fn set(&self, catalog: Arc<CompletionCatalog>) {
+        *self.0.borrow_mut() = catalog;
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.schemas.clear();
-        self.tables.clear();
-        self.columns.clear();
+    pub(crate) fn clear(&self) {
+        self.set(Arc::default());
     }
 }
 
@@ -94,11 +109,11 @@ fn completion_window(text: &Rope, offset: usize) -> (String, usize) {
 }
 
 pub(crate) struct SqlCompletionProvider {
-    catalog: Rc<RefCell<CompletionCatalog>>,
+    catalog: CompletionHandle,
 }
 
 impl SqlCompletionProvider {
-    pub(crate) fn new(catalog: Rc<RefCell<CompletionCatalog>>) -> Self {
+    pub(crate) fn new(catalog: CompletionHandle) -> Self {
         Self { catalog }
     }
 }
@@ -151,7 +166,7 @@ impl CompletionProvider for SqlCompletionProvider {
         let replacement_pos = position_for_offset(&text, replacement_start);
         let cursor_pos = position_for_offset(&text, offset);
 
-        let catalog = self.catalog.borrow();
+        let catalog = self.catalog.0.borrow();
         let schema_filter = qualifier.as_deref().and_then(|qualifier| {
             catalog
                 .schemas

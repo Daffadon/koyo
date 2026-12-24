@@ -12,8 +12,12 @@ impl KoyoApp {
             // Closing removes the focused composer. Put focus back on the
             // workspace so the global shortcut can reopen the panel.
             self.root_focus.focus(window, cx);
-        } else if !self.ai.settings_open {
-            self.focus_ai_input(window, cx);
+        } else {
+            self.ensure_ai_loaded(cx);
+            self.ensure_ai_widgets(window, cx);
+            if !self.ai.settings_open {
+                self.focus_ai_input(window, cx);
+            }
         }
         self.persist_state(cx);
         cx.notify();
@@ -41,6 +45,7 @@ impl KoyoApp {
         if self.ai.pending {
             return;
         }
+        self.ensure_ai_loaded(cx);
         if self.ai_messages().is_empty() {
             self.focus_ai_input(window, cx);
             return;
@@ -65,6 +70,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn switch_ai_thread(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.ensure_ai_loaded(cx);
         if self.ai.pending || self.ai.threads.len() < 2 {
             return;
         }
@@ -90,6 +96,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn request_delete_ai_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_loaded(cx);
         if self.ai.pending || self.ai.threads.len() <= 1 {
             return;
         }
@@ -103,6 +110,7 @@ impl KoyoApp {
     }
 
     pub(crate) fn delete_ai_thread(&mut self, cx: &mut Context<Self>) {
+        self.ensure_ai_loaded(cx);
         if self.ai.pending || self.ai.threads.len() <= 1 {
             return;
         }
@@ -143,8 +151,9 @@ impl KoyoApp {
         cx.notify();
     }
 
-    pub(crate) fn focus_ai_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai.input.update(cx, |input, cx| {
+    pub(crate) fn focus_ai_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_widgets(window, cx);
+        self.ai.widgets().input.update(cx, |input, cx| {
             input.focus(window, cx);
         });
     }

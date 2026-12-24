@@ -1,6 +1,7 @@
 pub(crate) mod ai;
 pub(crate) mod connection;
 pub(crate) mod data_grid;
+pub(crate) mod dump;
 pub(crate) mod erd;
 pub(crate) mod export;
 pub(crate) mod query;

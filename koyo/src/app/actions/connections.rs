@@ -299,14 +299,7 @@ impl KoyoApp {
                 let connection = parked.connection.clone();
                 let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
                 tab.connection = Some(parked.connection);
-                tab.catalog = Arc::clone(&catalog);
-                if let TabBody::Query(query) = &mut tab.body {
-                    query.completion.borrow_mut().replace(
-                        &catalog.tables,
-                        &catalog.schema_objects,
-                        &catalog.columns,
-                    );
-                }
+                tab.set_catalog(Arc::clone(&catalog));
                 let tab_id = tab.id;
                 self.workspace.tabs.push(tab);
                 self.workspace.sidebar_tab = Some(tab_id);
@@ -576,7 +569,7 @@ impl KoyoApp {
                         let mut run_pending = false;
                         match &mut this.workspace.tabs[index].body {
                             TabBody::Query(query) => {
-                                query.completion.borrow_mut().clear();
+                                query.completion.clear();
                                 query.cached_json_result.borrow_mut().take();
                                 query.output = None;
                                 query.last_sql = None;
@@ -815,14 +808,7 @@ impl KoyoApp {
             let catalog = parked.catalog;
             let mut tab = self.make_query_tab(Some(parked.profile.clone()), window, cx);
             tab.connection = Some(parked.connection);
-            tab.catalog = Arc::clone(&catalog);
-            if let TabBody::Query(query) = &mut tab.body {
-                query.completion.borrow_mut().replace(
-                    &catalog.tables,
-                    &catalog.schema_objects,
-                    &catalog.columns,
-                );
-            }
+            tab.set_catalog(Arc::clone(&catalog));
             let tab_id = tab.id;
             self.workspace.tabs.push(tab);
             self.workspace.sidebar_tab = Some(tab_id);

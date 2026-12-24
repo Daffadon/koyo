@@ -1,6 +1,7 @@
 pub mod common;
 mod d1;
 pub mod database;
+pub mod dump;
 pub mod models;
 mod mssql;
 mod mysql;

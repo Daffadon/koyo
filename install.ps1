@@ -50,6 +50,21 @@ try {
 
     Unblock-File -LiteralPath $Setup
 
+    $Running = Get-Process -Name "koyo" -ErrorAction SilentlyContinue
+    if ($Running) {
+        Write-Host "Closing running Koyo..."
+        $Running | ForEach-Object { [void]$_.CloseMainWindow() }
+        $Deadline = (Get-Date).AddSeconds(5)
+        while ((Get-Process -Name "koyo" -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $Deadline)) {
+            Start-Sleep -Milliseconds 200
+        }
+        Get-Process -Name "koyo" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
+        if (Get-Process -Name "koyo" -ErrorAction SilentlyContinue) {
+            throw "Close Koyo before installing the update."
+        }
+    }
+
     Write-Host "Installing Koyo..."
     $Process = Start-Process -FilePath $Setup -ArgumentList "/S" -Wait -PassThru
     if ($Process.ExitCode -ne 0) {

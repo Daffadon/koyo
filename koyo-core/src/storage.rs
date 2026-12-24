@@ -135,6 +135,10 @@ impl EncryptedStateStore {
         }
     }
 
+    pub fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
     pub fn load(&self) -> Result<Option<Vec<u8>>, String> {
         let contents = match fs::read(&self.path) {
             Ok(contents) => contents,

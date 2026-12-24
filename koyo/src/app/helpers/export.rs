@@ -1,3 +1,4 @@
+use koyo_core::dump::DumpFormat;
 use koyo_core::models::{ColumnInfo, Engine, ForeignKeyInfo, QueryResultSet, TablePage};
 
 use crate::app::ExportScope;
@@ -40,6 +41,24 @@ pub(crate) fn table_csv_file_name(schema: &str, table: &str) -> String {
     let name = name.trim_start_matches('.');
     let name = if name.is_empty() { "table" } else { name };
     format!("{name}.csv")
+}
+
+/// Default file name for a database dump. Keep path separators out of it.
+pub(crate) fn dump_file_name(database: &str, format: DumpFormat) -> String {
+    let name = database
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let name = name.trim_start_matches('.');
+    let name = if name.is_empty() { "database" } else { name };
+    format!("{name}.{}", format.extension())
 }
 
 pub(crate) fn quote_sql_identifier(engine: Engine, name: &str) -> String {

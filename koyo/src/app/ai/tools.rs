@@ -338,6 +338,7 @@ impl AiToolKind {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn tool_specs() -> Vec<AiToolSpec> {
     AiToolKind::ALL.into_iter().map(AiToolKind::spec).collect()
 }

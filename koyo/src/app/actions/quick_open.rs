@@ -318,9 +318,9 @@ mod tests {
 
     #[test]
     fn includes_every_explorer_object_kind_without_duplicate_tables() {
-        let catalog = CatalogSnapshot {
-            tables: vec![table("public", "users")],
-            schema_objects: vec![
+        let catalog = CatalogSnapshot::new(
+            vec![table("public", "users")],
+            vec![
                 SchemaObject {
                     schema: "public".into(),
                     name: "users".into(),
@@ -342,9 +342,9 @@ mod tests {
                     kind: SchemaObjectKind::Trigger,
                 },
             ],
-            metadata_groups: Vec::new(),
-            columns: Vec::new(),
-        };
+            Vec::new(),
+            Vec::new(),
+        );
         let items = quick_open_items(&catalog);
         assert_eq!(items.len(), 4);
         assert_eq!(

@@ -4,7 +4,7 @@ use gpui_kit::component::{IconName, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{KoyoApp, Palette, TabBody};
+use crate::app::{KoyoApp, NAME, Palette, TabBody};
 
 mod connections;
 mod history;
@@ -162,7 +162,7 @@ impl KoyoApp {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Koyo"),
+                            .child(NAME),
                     ),
             )
             .child(actions)
@@ -287,10 +287,14 @@ impl KoyoApp {
             })
             .child(self.render_connections(palette, tab_id, &connection_rows, selected_profile, cx))
             .when(!connection_rows.is_empty(), |this| {
+                let can_dump = connection.as_ref().is_some_and(|info| {
+                    koyo_core::dump::supports_database_dump(info.profile.engine)
+                });
                 this.child(render_explorer_header(
                     tab_id,
                     live,
                     has_explorer,
+                    can_dump,
                     palette,
                     cx,
                 ))

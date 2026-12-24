@@ -160,7 +160,7 @@ impl KoyoApp {
 
         let mut tab =
             self.make_table_tab(profile.clone(), schema.clone(), table.clone(), window, cx);
-        tab.catalog = Arc::clone(&catalog);
+        tab.set_catalog(Arc::clone(&catalog));
         tab.expanded = expanded;
         if let Some(connection) = shared {
             tab.connection = Some(connection);
@@ -314,12 +314,12 @@ impl KoyoApp {
                         this.workspace.tabs[index].connection = Some(info.clone());
                         this.workspace.tabs[index].profile = Some(profile.clone());
                         this.workspace.tabs[index].connecting = false;
-                        this.workspace.tabs[index].catalog = Arc::new(CatalogSnapshot {
+                        this.workspace.tabs[index].set_catalog(Arc::new(CatalogSnapshot::new(
                             tables,
-                            schema_objects: objects,
-                            metadata_groups: metadata,
+                            objects,
+                            metadata,
                             columns,
-                        });
+                        )));
                         if let Some(error) = catalog_error {
                             this.workspace.tabs[index].notice = error;
                         }
@@ -435,7 +435,7 @@ impl KoyoApp {
         let sql = object_definition_sql(profile.engine, kind, &schema, &name);
         let mut tab = self.make_query_tab(Some(profile.clone()), window, cx);
         tab.title = format!("{schema}.{name}").into();
-        tab.catalog = catalog;
+        tab.set_catalog(catalog);
         tab.expanded = expanded;
         if let TabBody::Query(query) = &mut tab.body {
             query.editor.update(cx, |editor, cx| {

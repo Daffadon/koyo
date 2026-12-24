@@ -1,4 +1,8 @@
 use gpui_kit::ScrollHandle;
+use gpui_kit::Window;
+use gpui_kit::component::combobox::ComboboxState;
+use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::prelude::*;
 
 use crate::app::*;
 
@@ -9,7 +13,7 @@ fn ai_scroll_near_bottom(scroll: &ScrollHandle) -> bool {
 }
 
 pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64, u64) {
-    let mut threads = if !saved.ai_threads.is_empty() {
+    let threads = if !saved.ai_threads.is_empty() {
         saved
             .ai_threads
             .iter()
@@ -33,10 +37,18 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
     } else {
         Vec::new()
     };
+    normalize_ai_threads(threads, saved.ai_active_thread, saved.next_ai_thread_id)
+}
+
+pub(crate) fn normalize_ai_threads(
+    mut threads: Vec<AiThread>,
+    requested_active: u64,
+    requested_next: u64,
+) -> (Vec<AiThread>, u64, u64) {
     if threads.len() > AI_THREAD_LIMIT
         && let Some(index) = threads
             .iter()
-            .position(|thread| thread.id == saved.ai_active_thread)
+            .position(|thread| thread.id == requested_active)
     {
         threads.swap(0, index);
     }
@@ -47,11 +59,8 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
     if threads.is_empty() {
         threads.push(AiThread::new(1));
     }
-    let active = if threads
-        .iter()
-        .any(|thread| thread.id == saved.ai_active_thread)
-    {
-        saved.ai_active_thread
+    let active = if threads.iter().any(|thread| thread.id == requested_active) {
+        requested_active
     } else {
         threads[0].id
     };
@@ -60,8 +69,83 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
         .map(|thread| thread.id)
         .max()
         .unwrap_or_default();
-    let next = saved.next_ai_thread_id.max(max_id.saturating_add(1)).max(1);
+    let next = requested_next.max(max_id.saturating_add(1)).max(1);
     (threads, active, next)
+}
+
+impl KoyoApp {
+    /// AI conversations live in a separate encrypted file and are loaded only
+    /// when the sidebar is first opened.
+    pub(crate) fn ensure_ai_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.ai.loaded {
+            return;
+        }
+        self.ai.loaded = true;
+        let state = match self.settings_store.load_ai() {
+            Ok(Some(state)) => state,
+            Ok(None) => PersistedAiState::default(),
+            Err(error) => {
+                log::warn!("could not load AI state: {error}");
+                self.ai.error = error;
+                PersistedAiState::default()
+            }
+        };
+        let (threads, active, next) =
+            normalize_ai_threads(state.threads, state.active_thread, state.next_thread_id);
+        self.ai.threads = threads;
+        self.ai.active_thread = active;
+        self.ai.next_thread_id = next;
+        cx.notify();
+    }
+
+    /// Create the composer and provider inputs the first time the sidebar or
+    /// its settings are shown. Nothing here is needed while AI stays hidden.
+    pub(crate) fn ensure_ai_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai.widgets.is_some() {
+            return;
+        }
+        let seed = AiConfig::parse(&self.ai.config_json)
+            .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
+            .expect("default AI config parses");
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Ask about your database...")
+                .submit_on_enter(true)
+                .auto_grow(1, 6)
+        });
+        let api_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("API key")
+                .default_value(seed.api_key.clone())
+        });
+        let model_picker = cx.new(|cx| {
+            ComboboxState::new(ModelListDelegate::new(Vec::new()), Vec::new(), window, cx)
+                .searchable(true)
+        });
+        let model_picker_subscription = subscribe_model_picker(&model_picker, cx);
+        let base_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(seed.provider.default_base_url())
+                .default_value(seed.base_url.clone())
+        });
+        let config_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .default_value(seed.system_prompt.clone())
+                .auto_grow(3, 10)
+        });
+        self.ai.widgets = Some(AiWidgets {
+            input,
+            api_key_input,
+            model_picker,
+            _model_picker_subscription: model_picker_subscription,
+            base_url_input,
+            config_input,
+        });
+        self.ai.settings_provider = seed.provider;
+        self.ai.settings_reasoning = seed.reasoning_effort;
+        self.ai.model_draft = seed.model;
+    }
 }
 
 mod chat;

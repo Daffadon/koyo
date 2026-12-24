@@ -12,8 +12,13 @@ use rusqlite::{
     types::ValueRef,
 };
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use crate::dump::{DumpOptions, DumpScope};
 
 #[derive(Clone)]
 pub struct SqliteSession {
@@ -408,6 +413,221 @@ where
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| format!("SQLite worker failed: {error}"))?
+}
+
+pub async fn dump_sql(
+    session: &SqliteSession,
+    output: &Path,
+    options: DumpOptions,
+) -> Result<(), String> {
+    let connection = session.connection.clone();
+    let output = output.to_path_buf();
+    blocking(move || {
+        let connection = lock(&connection)?;
+        write_sql_dump(&connection, &output, options)
+    })
+    .await
+}
+
+fn write_sql_dump(
+    connection: &Connection,
+    output: &Path,
+    options: DumpOptions,
+) -> Result<(), String> {
+    let file =
+        File::create(output).map_err(|error| format!("Could not create the dump file: {error}"))?;
+    let mut writer = BufWriter::new(file);
+    write_sql_dump_to(connection, &mut writer, options)?;
+    writer
+        .flush()
+        .map_err(|error| format!("Could not write the dump file: {error}"))?;
+    Ok(())
+}
+
+fn write_sql_dump_to<W: Write>(
+    connection: &Connection,
+    writer: &mut W,
+    options: DumpOptions,
+) -> Result<(), String> {
+    writeln!(writer, "PRAGMA foreign_keys=OFF;").map_err(write_err)?;
+    writeln!(writer, "BEGIN TRANSACTION;").map_err(write_err)?;
+    let objects = dump_objects(connection)?;
+    let with_schema = options.scope != DumpScope::DataOnly;
+    if with_schema && options.clean {
+        for (kind, keyword) in [
+            ("trigger", "TRIGGER"),
+            ("view", "VIEW"),
+            ("index", "INDEX"),
+            ("table", "TABLE"),
+        ] {
+            for object in objects.iter().filter(|object| object.kind == kind) {
+                writeln!(
+                    writer,
+                    "DROP {keyword} IF EXISTS {};",
+                    quote_identifier(&object.name)
+                )
+                .map_err(write_err)?;
+            }
+        }
+    }
+
+    let tables: Vec<&DumpObject> = objects
+        .iter()
+        .filter(|object| object.kind == "table")
+        .collect();
+    if with_schema {
+        for table in &tables {
+            write_statement(writer, &table.sql)?;
+        }
+    }
+    if options.scope != DumpScope::SchemaOnly {
+        for table in &tables {
+            write_table_rows(writer, connection, &table.name)?;
+        }
+    }
+    if with_schema {
+        for object in objects.iter().filter(|object| object.kind != "table") {
+            write_statement(writer, &object.sql)?;
+        }
+    }
+    writeln!(writer, "COMMIT;").map_err(write_err)?;
+    writeln!(writer, "PRAGMA foreign_keys=ON;").map_err(write_err)?;
+    Ok(())
+}
+
+struct DumpObject {
+    kind: String,
+    name: String,
+    sql: String,
+}
+
+fn dump_objects(connection: &Connection) -> Result<Vec<DumpObject>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT type, name, sql FROM sqlite_master
+             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+               AND type IN ('table', 'index', 'trigger', 'view')
+             ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, name",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(DumpObject {
+                kind: row.get(0)?,
+                name: row.get(1)?,
+                sql: row.get(2)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn table_dump_columns(connection: &Connection, table: &str) -> Result<Vec<String>, String> {
+    let mut statement = connection
+        .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden = 0 ORDER BY cid")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([table], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn write_table_rows<W: Write>(
+    writer: &mut W,
+    connection: &Connection,
+    table: &str,
+) -> Result<(), String> {
+    let columns = table_dump_columns(connection, table)?;
+    if columns.is_empty() {
+        return Ok(());
+    }
+    let quoted_table = quote_identifier(table);
+    let quoted_columns = columns
+        .iter()
+        .map(|column| quote_identifier(column))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut statement = connection
+        .prepare(&format!("SELECT {quoted_columns} FROM {quoted_table}"))
+        .map_err(|error| error.to_string())?;
+    let mut rows = statement.query([]).map_err(|error| error.to_string())?;
+    let prefix = format!("INSERT INTO {quoted_table} ({quoted_columns}) VALUES (");
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        write!(writer, "{prefix}").map_err(write_err)?;
+        for index in 0..columns.len() {
+            if index > 0 {
+                write!(writer, ", ").map_err(write_err)?;
+            }
+            let value = row.get_ref(index).map_err(|error| error.to_string())?;
+            write_sqlite_value(writer, value)?;
+        }
+        writeln!(writer, ");").map_err(write_err)?;
+    }
+    Ok(())
+}
+
+fn write_sqlite_value<W: Write>(writer: &mut W, value: ValueRef<'_>) -> Result<(), String> {
+    match value {
+        ValueRef::Null => write!(writer, "NULL").map_err(write_err),
+        ValueRef::Integer(value) => write!(writer, "{value}").map_err(write_err),
+        ValueRef::Real(value) => {
+            write!(writer, "{}", sqlite_real_literal(value)).map_err(write_err)
+        }
+        ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => {
+                write!(writer, "'{}'", text.replace('\'', "''")).map_err(write_err)
+            }
+            _ => write!(writer, "CAST(X'{}' AS TEXT)", hex_literal(bytes)).map_err(write_err),
+        },
+        ValueRef::Blob(bytes) => write!(writer, "X'{}'", hex_literal(bytes)).map_err(write_err),
+    }
+}
+
+fn sqlite_real_literal(value: f64) -> String {
+    if value.is_nan() {
+        return "NULL".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_positive() {
+            "9e999".into()
+        } else {
+            "-9e999".into()
+        };
+    }
+    let mut text = format!("{value}");
+    if !text.contains(['.', 'e', 'E']) {
+        text.push_str(".0");
+    }
+    text
+}
+
+fn hex_literal(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(output, "{byte:02X}");
+    }
+    output
+}
+
+fn write_statement<W: Write>(writer: &mut W, sql: &str) -> Result<(), String> {
+    let sql = sql.trim();
+    if sql.is_empty() {
+        return Ok(());
+    }
+    write!(writer, "{sql}").map_err(write_err)?;
+    if !sql.ends_with(';') {
+        write!(writer, ";").map_err(write_err)?;
+    }
+    writeln!(writer).map_err(write_err)?;
+    Ok(())
+}
+
+fn write_err(error: std::io::Error) -> String {
+    format!("Could not write the dump file: {error}")
 }
 
 fn lock(
@@ -1725,6 +1945,91 @@ mod truncation_predicate_tests {
             .await
             .expect("load view");
         assert!(!page.editable);
+    }
+
+    #[test]
+    fn sql_dump_covers_schema_rows_values_and_scopes() {
+        let connection = Connection::open_in_memory().expect("open");
+        connection
+            .execute_batch(
+                "CREATE TABLE notes (
+                     id INTEGER PRIMARY KEY,
+                     body TEXT,
+                     weight REAL,
+                     data BLOB,
+                     body_upper TEXT GENERATED ALWAYS AS (upper(body)) STORED
+                 );
+                 INSERT INTO notes (id, body, weight, data)
+                 VALUES (1, 'O''Brien', 2.0, X'00FF'), (2, NULL, 1.5, NULL);
+                 CREATE INDEX notes_body ON notes(body);
+                 CREATE VIEW note_titles AS SELECT body FROM notes;
+                 CREATE TRIGGER notes_insert AFTER INSERT ON notes BEGIN SELECT 1; END;",
+            )
+            .expect("seed");
+
+        let mut full = Vec::new();
+        write_sql_dump_to(
+            &connection,
+            &mut full,
+            DumpOptions {
+                format: crate::dump::DumpFormat::Sql,
+                scope: DumpScope::All,
+                clean: true,
+            },
+        )
+        .expect("dump full");
+        let full = String::from_utf8(full).expect("utf8 dump");
+        assert!(full.contains("DROP TABLE IF EXISTS \"notes\";"));
+        assert!(full.contains("CREATE TABLE notes"));
+        assert!(full.contains(
+            "INSERT INTO \"notes\" (\"id\", \"body\", \"weight\", \"data\") VALUES (1, 'O''Brien', 2.0, X'00FF');"
+        ));
+        assert!(full.contains(
+            "INSERT INTO \"notes\" (\"id\", \"body\", \"weight\", \"data\") VALUES (2, NULL, 1.5, NULL);"
+        ));
+        assert!(full.contains("CREATE INDEX notes_body"));
+        assert!(full.contains("CREATE VIEW note_titles"));
+        let view_at = full.find("CREATE VIEW note_titles").expect("view emitted");
+        let trigger_at = full
+            .find("CREATE TRIGGER notes_insert")
+            .expect("trigger emitted");
+        assert!(
+            view_at < trigger_at,
+            "views must be created before triggers"
+        );
+        assert!(!full.contains("\"body_upper\""));
+
+        let mut schema = Vec::new();
+        write_sql_dump_to(
+            &connection,
+            &mut schema,
+            DumpOptions {
+                format: crate::dump::DumpFormat::Sql,
+                scope: DumpScope::SchemaOnly,
+                clean: false,
+            },
+        )
+        .expect("dump schema");
+        let schema = String::from_utf8(schema).expect("utf8 dump");
+        assert!(schema.contains("CREATE TABLE notes"));
+        assert!(!schema.contains("INSERT INTO"));
+        assert!(!schema.contains("DROP TABLE"));
+
+        let mut data = Vec::new();
+        write_sql_dump_to(
+            &connection,
+            &mut data,
+            DumpOptions {
+                format: crate::dump::DumpFormat::Sql,
+                scope: DumpScope::DataOnly,
+                clean: true,
+            },
+        )
+        .expect("dump data");
+        let data = String::from_utf8(data).expect("utf8 dump");
+        assert!(data.contains("INSERT INTO \"notes\""));
+        assert!(!data.contains("CREATE TABLE"));
+        assert!(!data.contains("DROP TABLE"));
     }
 
     #[tokio::test]

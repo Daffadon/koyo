@@ -119,6 +119,11 @@ impl KoyoApp {
     }
 
     fn persisted_state(&mut self, cx: &App) -> PersistedState {
+        let ai_state = self.ai.loaded.then(|| PersistedAiState {
+            threads: self.ai_threads_snapshot(),
+            active_thread: self.ai.active_thread,
+            next_thread_id: self.ai.next_thread_id,
+        });
         PersistedState {
             theme: self.settings.theme_choice.as_str().into(),
             sidebar_open: self.workspace.sidebar_open,
@@ -127,9 +132,10 @@ impl KoyoApp {
             ai_width: self.ai.width,
             ai_config_json: self.ai.config_json.clone(),
             ai_messages: Vec::new(),
-            ai_threads: self.ai_threads_snapshot(),
-            ai_active_thread: self.ai.active_thread,
-            next_ai_thread_id: self.ai.next_thread_id,
+            ai_threads: Vec::new(),
+            ai_active_thread: 0,
+            next_ai_thread_id: 1,
+            ai_state,
             split_ratio: self.workspace.split_ratio,
             history: self.settings.history.clone(),
             history_collapsed: self.settings.history_collapsed,
