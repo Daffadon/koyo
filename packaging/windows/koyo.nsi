@@ -38,6 +38,10 @@ SetCompressor /SOLID lzma
 
 Section "Koyo" SecMain
   SetShellVarContext current
+  ; A windowless Koyo left behind by an interrupted exit would keep koyo.exe
+  ; locked and make File fail. Visible windows are left for the user to close.
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -Name koyo -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | Stop-Process -Force"'
+  Pop $0
   SetOutPath "$INSTDIR"
   File "${EXE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

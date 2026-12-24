@@ -654,6 +654,9 @@ pub(crate) struct WorkspaceState {
     pub(crate) quick_open: Option<QuickOpen>,
     pub(crate) next_tab_id: u64,
     pub(crate) allow_close: bool,
+    /// Set by the updater so the confirmed close exits immediately instead of
+    /// waiting on background workers while the installer replaces koyo.exe.
+    pub(crate) exit_after_close: bool,
     pub(crate) editor_persist_task: Option<Task<()>>,
     pub(crate) inactive_since: Option<std::time::Instant>,
     pub(crate) catalog_generations: HashMap<Uuid, u64>,

@@ -116,9 +116,13 @@ fn checksum_for(sums: &str, name: &str) -> Option<String> {
 fn schedule_installer_after_exit(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     let path = path.display().to_string().replace('\'', "''");
+    let pid = std::process::id();
     let script = format!(
-        "Wait-Process -Id {}; Start-Process -FilePath '{path}'",
-        std::process::id()
+        "$ErrorActionPreference = 'SilentlyContinue'; \
+         $p = Get-Process -Id {pid}; \
+         if ($p) {{ [void]$p.WaitForExit(10000) }}; \
+         if (Get-Process -Id {pid}) {{ Stop-Process -Id {pid} -Force; Start-Sleep -Milliseconds 500 }}; \
+         Start-Process -FilePath '{path}'"
     );
     std::process::Command::new("powershell")
         .args([
@@ -347,13 +351,22 @@ impl KoyoApp {
     /// waiting for this process to exit, so it starts either way.
     fn close_for_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.persist_state_sync(cx);
+        self.workspace.exit_after_close = true;
         if self.has_unsaved_work(cx) {
             self.settings.update.message = "Confirm closing Koyo to finish the update.".into();
             self.confirm_close(window, cx);
         } else {
             self.workspace.allow_close = true;
-            window.remove_window();
+            self.exit_for_update();
         }
+    }
+
+    /// State is already flushed; skip GPUI teardown and Tokio runtime shutdown
+    /// so background DB workers cannot keep koyo.exe locked while the
+    /// installer replaces it.
+    pub(crate) fn exit_for_update(&self) -> ! {
+        log::info!("Koyo {} exiting for update", VERSION);
+        std::process::exit(0);
     }
 }
 

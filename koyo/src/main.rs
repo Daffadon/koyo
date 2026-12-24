@@ -192,6 +192,10 @@ fn main() {
 }
 
 fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
+    // Keep the runtime alive while the window tree is torn down. Dropping the
+    // last reference blocks the UI thread until every spawn_blocking task
+    // (SQLite/Oracle work) finishes, leaving a windowless koyo.exe running.
+    let _runtime_guard = runtime.clone();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -248,4 +252,6 @@ fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
             })
             .detach();
         });
+    log::info!("Koyo {} exiting", app::VERSION);
+    std::process::exit(0);
 }
