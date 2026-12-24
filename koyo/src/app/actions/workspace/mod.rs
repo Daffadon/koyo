@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::ai::restore_ai_threads;
 use super::notifications::ToastCategory;
-use crate::app::completion::{CompletionCatalog, SqlCompletionProvider};
+use crate::app::completion::{CompletionHandle, SqlCompletionProvider};
 use crate::app::*;
 
 mod columns;

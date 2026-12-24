@@ -200,11 +200,6 @@ impl KoyoApp {
                     });
                     query.starter = starter;
                     query.result_view = result_view;
-                    query.completion.borrow_mut().replace(
-                        &catalog.tables,
-                        &catalog.schema_objects,
-                        &catalog.columns,
-                    );
                 }
                 tab
             }
@@ -263,7 +258,7 @@ impl KoyoApp {
         };
         tab.title = title;
         tab.connection = connection;
-        tab.catalog = catalog;
+        tab.set_catalog(catalog);
         tab.expanded = expanded;
         tab.connecting = false;
         tab.notice.clear();

@@ -352,10 +352,7 @@ impl KoyoApp {
             self.workspace.tabs[index].catalog_loading = false;
             // The catalog belongs to the session that just closed. Keeping it
             // would leave the explorer showing another server's objects.
-            self.workspace.tabs[index].catalog = Arc::default();
-            if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
-                query.completion.borrow_mut().clear();
-            }
+            self.workspace.tabs[index].set_catalog(Arc::default());
             self.workspace.tabs[index].notice = if had_staged && !keep_staged {
                 format!("{notice} Staged edits in this tab were discarded.")
             } else {
@@ -500,14 +497,9 @@ impl KoyoApp {
         self.workspace.tabs[index].connection_attempt = None;
         self.workspace.tabs[index].profile = Some(profile);
         self.workspace.tabs[index].notice.clear();
-        self.workspace.tabs[index].catalog = Arc::clone(&catalog);
+        self.workspace.tabs[index].set_catalog(Arc::clone(&catalog));
         match &mut self.workspace.tabs[index].body {
             TabBody::Query(query) => {
-                query.completion.borrow_mut().replace(
-                    &catalog.tables,
-                    &catalog.schema_objects,
-                    &catalog.columns,
-                );
                 query.error.clear();
                 query.output = None;
                 query.last_sql = None;

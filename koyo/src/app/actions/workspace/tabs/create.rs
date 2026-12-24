@@ -16,7 +16,7 @@ impl KoyoApp {
             .map(|profile| profile.engine)
             .unwrap_or(Engine::Postgres);
         let starter = starter_sql(engine);
-        let completion = Rc::new(RefCell::new(CompletionCatalog::default()));
+        let completion = CompletionHandle::default();
         let editor = cx.new(|cx| {
             let mut editor = gpui_kit::component::input::EditorState::new(window, cx)
                 .default_value(starter.clone());
@@ -183,14 +183,7 @@ impl KoyoApp {
         if let Some(connection) = shared.clone() {
             tab.connection = Some(connection);
             tab.connecting = false;
-            tab.catalog = Arc::clone(&catalog);
-            if let TabBody::Query(query) = &mut tab.body {
-                query.completion.borrow_mut().replace(
-                    &catalog.tables,
-                    &catalog.schema_objects,
-                    &catalog.columns,
-                );
-            }
+            tab.set_catalog(Arc::clone(&catalog));
         } else if waiting {
             tab.notice = "Waiting for the connection to finish.".into();
         }

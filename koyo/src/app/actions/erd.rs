@@ -142,14 +142,14 @@ impl KoyoApp {
                         self.workspace.tabs[index].connecting = false;
                         self.workspace.tabs[index].connection_attempt = None;
                         self.workspace.tabs[index].profile = Some(profile.clone());
-                        self.workspace.tabs[index].catalog = Arc::clone(&catalog);
+                        self.workspace.tabs[index].set_catalog(Arc::clone(&catalog));
                         if let TabBody::Erd(erd) = &mut self.workspace.tabs[index].body {
                             erd.clear_graph();
                         }
                     } else if self.workspace.tabs[index].catalog.tables.is_empty()
                         && !catalog.tables.is_empty()
                     {
-                        self.workspace.tabs[index].catalog = Arc::clone(&catalog);
+                        self.workspace.tabs[index].set_catalog(Arc::clone(&catalog));
                     }
                 }
             }
@@ -163,7 +163,7 @@ impl KoyoApp {
         let mut tab = self.make_erd_tab(Some(profile.clone()), window, cx);
         tab.connection = connection;
         tab.connecting = false;
-        tab.catalog = catalog;
+        tab.set_catalog(catalog);
         tab.expanded = expanded;
         let tab_id = self.add_tab(tab, target_pane);
         self.attach_profile_session(profile.id, tab_id, cx);

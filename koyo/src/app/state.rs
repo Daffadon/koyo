@@ -17,7 +17,7 @@ use koyo_core::{ProfileStore, SessionManager};
 
 use super::agent_bridge::AgentBridgeState;
 use super::ai::{AiModel, AiModelPicker, AiProvider, AiReasoning, AiThread};
-use super::completion::CompletionCatalog;
+use super::completion::{CompletionCatalog, CompletionHandle};
 use super::helpers::{
     ErdLayout, ErdUniqueIndex, QueryDiagnosis, build_erd_layout, build_table_diagram_layout,
     focus_erd_graph, table_erd_graph,
@@ -208,7 +208,7 @@ pub(crate) enum ResultView {
 
 pub(crate) struct QueryTab {
     pub(crate) editor: Entity<EditorState>,
-    pub(crate) completion: Rc<RefCell<CompletionCatalog>>,
+    pub(crate) completion: CompletionHandle,
     /// Text installed as the starter query. Used to tell an untouched editor
     /// from SQL the user typed before the first connection completed.
     pub(crate) starter: SharedString,
@@ -352,9 +352,27 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) schema_objects: Vec<SchemaObject>,
     pub(crate) metadata_groups: Vec<MetadataGroup>,
     pub(crate) columns: Vec<ColumnCatalogEntry>,
+    /// Shared completion index for every tab attached to this snapshot.
+    pub(crate) completion: Arc<CompletionCatalog>,
 }
 
 impl CatalogSnapshot {
+    pub(crate) fn new(
+        tables: Vec<TableSummary>,
+        schema_objects: Vec<SchemaObject>,
+        metadata_groups: Vec<MetadataGroup>,
+        columns: Vec<ColumnCatalogEntry>,
+    ) -> Self {
+        let completion = Arc::new(CompletionCatalog::new(&tables, &schema_objects, &columns));
+        Self {
+            tables,
+            schema_objects,
+            metadata_groups,
+            columns,
+            completion,
+        }
+    }
+
     pub(crate) fn has_table(&self, schema: &str, table: &str) -> bool {
         self.tables
             .iter()
@@ -390,6 +408,15 @@ pub(crate) struct Tab {
 impl Tab {
     pub(crate) fn engine(&self) -> Option<Engine> {
         self.profile.as_ref().map(|profile| profile.engine)
+    }
+
+    /// Point the tab at a connection's catalog. Query tabs also swap their
+    /// completion handle to the snapshot's shared index.
+    pub(crate) fn set_catalog(&mut self, catalog: Arc<CatalogSnapshot>) {
+        if let TabBody::Query(query) = &mut self.body {
+            query.completion.set(Arc::clone(&catalog.completion));
+        }
+        self.catalog = catalog;
     }
 }
 

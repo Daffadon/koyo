@@ -75,26 +75,19 @@ impl KoyoApp {
                 }
                 match result {
                     Ok((tables, objects, metadata, columns)) => {
-                        let snapshot = Arc::new(CatalogSnapshot {
+                        let snapshot = Arc::new(CatalogSnapshot::new(
                             tables,
-                            schema_objects: objects,
-                            metadata_groups: metadata,
+                            objects,
+                            metadata,
                             columns,
-                        });
+                        ));
                         let object_count = snapshot.schema_objects.len();
                         for same_session_id in ids {
                             let Some(index) = this.tab_index(same_session_id) else {
                                 continue;
                             };
                             // Keep the explorer expansion state across refreshes.
-                            this.workspace.tabs[index].catalog = Arc::clone(&snapshot);
-                            if let TabBody::Query(query) = &mut this.workspace.tabs[index].body {
-                                query.completion.borrow_mut().replace(
-                                    &snapshot.tables,
-                                    &snapshot.schema_objects,
-                                    &snapshot.columns,
-                                );
-                            }
+                            this.workspace.tabs[index].set_catalog(Arc::clone(&snapshot));
                             if let TabBody::Erd(erd) = &mut this.workspace.tabs[index].body {
                                 // Keep the current diagram and viewport visible while
                                 // relationships reload after a catalog refresh.
