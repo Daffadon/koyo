@@ -202,7 +202,9 @@ fn run_ui(runtime: Arc<tokio::runtime::Runtime>) {
             gpui_kit::init(cx);
             gpui_kit::component::tooltip::TooltipDefaults::new()
                 .with_show_delay(std::time::Duration::from_millis(120))
-                .with_grace_period(std::time::Duration::from_millis(600))
+                // Short enough that a tooltip leaves with the pointer, long
+                // enough to switch between adjacent triggers without delay.
+                .with_grace_period(std::time::Duration::from_millis(150))
                 .install(cx);
             Theme::change(ThemeMode::Dark, None, cx);
             // Non-Koyo editor overrides; all `koyo::*` bindings are applied
