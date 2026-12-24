@@ -84,6 +84,11 @@ impl Render for KoyoApp {
             .export
             .as_ref()
             .map(|dialog| super::export::render_export(dialog, &palette, cx));
+        let dump = self
+            .workspace
+            .dump
+            .as_ref()
+            .map(|dialog| super::dump::render_dump(dialog, &palette, cx));
         let sql_runner = self
             .workspace
             .sql_runner
@@ -473,6 +478,7 @@ impl Render for KoyoApp {
             .when_some(dialog, |this, dialog| this.child(dialog))
             .when_some(cell_edit, |this, editor| this.child(editor))
             .when_some(export, |this, export| this.child(export))
+            .when_some(dump, |this, dump| this.child(dump))
             .when_some(sql_runner, |this, runner| this.child(runner))
             .when_some(quick_open, |this, quick_open| this.child(quick_open))
             .when_some(parameters, |this, parameters| this.child(parameters))

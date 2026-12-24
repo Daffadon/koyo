@@ -172,6 +172,7 @@ impl KoyoApp {
                 confirm: None,
                 parameters: None,
                 export: None,
+                dump: None,
                 sql_runner: None,
                 sql_runner_focus: cx.focus_handle(),
                 quick_open: None,
@@ -318,6 +319,7 @@ impl KoyoApp {
             || self.workspace.confirm.is_some()
             || self.workspace.parameters.is_some()
             || self.workspace.export.is_some()
+            || self.workspace.dump.is_some()
             || self.workspace.sql_runner.is_some()
             || self.workspace.quick_open.is_some()
     }

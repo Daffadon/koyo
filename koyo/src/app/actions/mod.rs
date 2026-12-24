@@ -2,6 +2,7 @@ pub(crate) mod ai;
 pub(crate) mod catalog;
 pub(crate) mod connection_dialog;
 pub(crate) mod connections;
+pub(crate) mod dump;
 pub(crate) mod editing;
 pub(crate) mod erd;
 pub(crate) mod notifications;

@@ -23,7 +23,7 @@ mod tests {
     };
 
     use super::{
-        default_export_path, filter_suggestions, format_byte_count, format_sql,
+        default_export_path, dump_file_name, filter_suggestions, format_byte_count, format_sql,
         insert_filter_suggestion, object_definition_sql, parse_filter_input, resolve_export_pages,
         result_memory_bytes, results_as_csv, results_as_json, table_csv_file_name, table_ddl,
         table_page_as_csv, table_preview_sql,
@@ -252,6 +252,22 @@ mod tests {
         assert_eq!(
             table_preview_sql(Engine::Oracle, "APP", "USERS"),
             "SELECT * FROM \"APP\".\"USERS\" FETCH FIRST 100 ROWS ONLY;"
+        );
+    }
+
+    #[test]
+    fn dump_file_names_sanitize_the_database_and_follow_the_format() {
+        assert_eq!(
+            dump_file_name("my db/name", koyo_core::dump::DumpFormat::Sql),
+            "my_db_name.sql"
+        );
+        assert_eq!(
+            dump_file_name("shop", koyo_core::dump::DumpFormat::Custom),
+            "shop.dump"
+        );
+        assert_eq!(
+            dump_file_name("  ", koyo_core::dump::DumpFormat::Sql),
+            "database.sql"
         );
     }
 

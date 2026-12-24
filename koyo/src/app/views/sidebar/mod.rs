@@ -287,10 +287,14 @@ impl KoyoApp {
             })
             .child(self.render_connections(palette, tab_id, &connection_rows, selected_profile, cx))
             .when(!connection_rows.is_empty(), |this| {
+                let can_dump = connection.as_ref().is_some_and(|info| {
+                    koyo_core::dump::supports_database_dump(info.profile.engine)
+                });
                 this.child(render_explorer_header(
                     tab_id,
                     live,
                     has_explorer,
+                    can_dump,
                     palette,
                     cx,
                 ))

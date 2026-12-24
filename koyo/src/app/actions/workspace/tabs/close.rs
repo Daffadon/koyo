@@ -120,6 +120,14 @@ impl KoyoApp {
         }
         if self
             .workspace
+            .dump
+            .as_ref()
+            .is_some_and(|dialog| dialog.tab_id == tab_id)
+        {
+            self.workspace.dump = None;
+        }
+        if self
+            .workspace
             .sql_runner
             .as_ref()
             .is_some_and(|dialog| dialog.tab_id == tab_id)

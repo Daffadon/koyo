@@ -1,10 +1,12 @@
 //! Database sessions, connection pools, and query dispatch.
 
+mod dump;
 mod pool;
 mod query;
 mod script;
 mod session;
 
+pub use dump::dump_sqlite;
 pub use pool::is_connection_lost;
 pub use query::{
     apply_grid_changes, list_all_foreign_keys, list_column_catalog, list_database_metadata,

@@ -7,6 +7,7 @@ use gpui_kit::component::input::{EditorState, InputState, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use koyo_core::dump::{DumpFormat, DumpScope};
 use koyo_core::models::{
     ColumnCatalogEntry, ConnectionInfo, ConnectionProfile, Engine, ForeignKeyInfo, GridRow,
     MetadataGroup, QueryOutput, SchemaObject, SchemaObjectKind, TableFilter, TableIndexInfo,
@@ -550,6 +551,18 @@ pub(crate) struct TableExportDialog {
     pub(crate) error: String,
 }
 
+pub(crate) struct DumpDialog {
+    pub(crate) tab_id: u64,
+    pub(crate) session_id: Uuid,
+    pub(crate) profile: ConnectionProfile,
+    pub(crate) profile_name: String,
+    pub(crate) format: DumpFormat,
+    pub(crate) scope: DumpScope,
+    pub(crate) clean: bool,
+    pub(crate) path: Entity<InputState>,
+    pub(crate) error: String,
+}
+
 pub(crate) struct QuickOpen {
     pub(crate) input: Entity<InputState>,
     pub(crate) selected: usize,
@@ -649,6 +662,7 @@ pub(crate) struct WorkspaceState {
     pub(crate) confirm: Option<ConfirmState>,
     pub(crate) parameters: Option<QueryParametersDialog>,
     pub(crate) export: Option<TableExportDialog>,
+    pub(crate) dump: Option<DumpDialog>,
     pub(crate) sql_runner: Option<SqlRunnerDialog>,
     pub(crate) sql_runner_focus: FocusHandle,
     pub(crate) quick_open: Option<QuickOpen>,

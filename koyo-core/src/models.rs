@@ -40,6 +40,10 @@ impl Engine {
     pub fn needs_password(self) -> bool {
         !self.is_sqlite()
     }
+
+    pub fn is_postgres(self) -> bool {
+        matches!(self, Self::Postgres)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

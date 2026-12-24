@@ -86,6 +86,14 @@ impl KoyoApp {
         {
             self.workspace.sql_runner = None;
         }
+        if self
+            .workspace
+            .dump
+            .as_ref()
+            .is_some_and(|dialog| dialog.session_id == session_id)
+        {
+            self.workspace.dump = None;
+        }
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
             if let Err(error) = database::disconnect(&manager, session_id).await {
@@ -315,6 +323,14 @@ impl KoyoApp {
             .is_some_and(|dialog| ids.contains(&dialog.tab_id))
         {
             self.workspace.export = None;
+        }
+        if self
+            .workspace
+            .dump
+            .as_ref()
+            .is_some_and(|dialog| ids.contains(&dialog.tab_id))
+        {
+            self.workspace.dump = None;
         }
         let dialog_target_in_group = self
             .workspace
@@ -548,6 +564,14 @@ impl KoyoApp {
             .is_some_and(|dialog| dialog.tab_id == tab_id)
         {
             self.workspace.export = None;
+        }
+        if self
+            .workspace
+            .dump
+            .as_ref()
+            .is_some_and(|dialog| dialog.tab_id == tab_id)
+        {
+            self.workspace.dump = None;
         }
         if self
             .workspace
