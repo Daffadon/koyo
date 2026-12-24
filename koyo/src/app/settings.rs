@@ -15,6 +15,7 @@ use super::{
 };
 
 const STATE_FILE: &str = "state.enc";
+const AI_STATE_FILE: &str = "ai.enc";
 const SAVE_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const LEGACY_STATE_FILE: &str = "state.json";
 const MAX_HISTORY_ENTRY_BYTES: usize = 64 * 1024;
@@ -80,14 +81,18 @@ pub(crate) struct PersistedState {
     pub(crate) ai_width: f32,
     #[serde(default = "default_ai_config")]
     pub(crate) ai_config_json: String,
+    /// Legacy AI transcript fields, read once for migration and never written.
     #[serde(default, skip_serializing)]
     pub(crate) ai_messages: Vec<AiMessage>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) ai_threads: Vec<AiThread>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) ai_active_thread: u64,
-    #[serde(default = "default_next_ai_thread_id")]
+    #[serde(default = "default_next_ai_thread_id", skip_serializing)]
     pub(crate) next_ai_thread_id: u64,
+    /// AI conversations are written to `ai.enc` only while the sidebar is loaded.
+    #[serde(skip)]
+    pub(crate) ai_state: Option<PersistedAiState>,
     pub(crate) split_ratio: f32,
     pub(crate) history: Vec<QueryHistoryEntry>,
     #[serde(default)]
@@ -115,7 +120,26 @@ pub(crate) struct PersistedState {
     pub(crate) agent_bridge_tools: AgentBridgeTools,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct PersistedAiState {
+    pub(crate) threads: Vec<AiThread>,
+    pub(crate) active_thread: u64,
+    #[serde(default = "default_next_ai_thread_id")]
+    pub(crate) next_thread_id: u64,
+}
+
+impl Default for PersistedAiState {
+    fn default() -> Self {
+        Self {
+            threads: Vec::new(),
+            active_thread: 0,
+            next_thread_id: 1,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct NotificationPreferences {
     pub(crate) enabled: bool,
@@ -150,6 +174,7 @@ impl Default for PersistedState {
             ai_threads: Vec::new(),
             ai_active_thread: 0,
             next_ai_thread_id: 1,
+            ai_state: None,
             split_ratio: 0.5,
             history: Vec::new(),
             history_collapsed: false,
@@ -240,6 +265,7 @@ impl TabSnapshot {
 #[derive(Clone, Debug)]
 pub(crate) struct SettingsStore {
     encrypted: EncryptedStateStore,
+    ai: EncryptedStateStore,
     legacy_path: PathBuf,
 }
 
@@ -360,6 +386,7 @@ impl SettingsStore {
         let config_dir = config_dir.into();
         Self {
             encrypted: EncryptedStateStore::new(config_dir.join(STATE_FILE)),
+            ai: EncryptedStateStore::new(config_dir.join(AI_STATE_FILE)),
             legacy_path: config_dir.join(LEGACY_STATE_FILE),
         }
     }
@@ -369,6 +396,7 @@ impl SettingsStore {
         let config_dir = config_dir.into();
         Self {
             encrypted: EncryptedStateStore::with_key(config_dir.join(STATE_FILE), key),
+            ai: EncryptedStateStore::with_key(config_dir.join(AI_STATE_FILE), key),
             legacy_path: config_dir.join(LEGACY_STATE_FILE),
         }
     }
@@ -400,9 +428,33 @@ impl SettingsStore {
     }
 
     pub(crate) fn save(&self, state: &PersistedState) -> Result<(), String> {
+        if let Some(ai) = state.ai_state.as_ref() {
+            let contents = serde_json::to_vec(ai)
+                .map_err(|error| format!("Could not encode AI state: {error}"))?;
+            self.ai.save(&contents)?;
+        }
         let contents = serde_json::to_vec_pretty(state)
             .map_err(|error| format!("Could not encode application state: {error}"))?;
         self.encrypted.save(&contents)
+    }
+
+    pub(crate) fn has_ai_state(&self) -> bool {
+        self.ai.exists()
+    }
+
+    pub(crate) fn load_ai(&self) -> Result<Option<PersistedAiState>, String> {
+        let Some(contents) = self.ai.load()? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&contents)
+            .map(Some)
+            .map_err(|error| format!("Could not decode AI state: {error}"))
+    }
+
+    pub(crate) fn save_ai(&self, state: &PersistedAiState) -> Result<(), String> {
+        let contents = serde_json::to_vec(state)
+            .map_err(|error| format!("Could not encode AI state: {error}"))?;
+        self.ai.save(&contents)
     }
 }
 
@@ -464,8 +516,9 @@ fn default_next_ai_thread_id() -> u64 {
 mod tests {
     use super::{
         AgentBridgeTools, AiMessage, AiThread, MAX_HISTORY_ENTRY_BYTES, MAX_HISTORY_TOTAL_BYTES,
-        NotificationPreferences, PersistedState, QueryHistoryEntry, SettingsSection, SettingsStore,
-        StateSaveQueue, TabSnapshot, WorkspaceSnapshot, spawn_state_save_worker, trim_history,
+        NotificationPreferences, PersistedAiState, PersistedState, QueryHistoryEntry,
+        SettingsSection, SettingsStore, StateSaveQueue, TabSnapshot, WorkspaceSnapshot,
+        spawn_state_save_worker, trim_history,
     };
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -480,13 +533,10 @@ mod tests {
             ai_width: 520.0,
             ai_config_json: r#"{"base_url":"https://example.test/v1","model":"test"}"#.into(),
             ai_messages: Vec::new(),
-            ai_threads: vec![AiThread {
-                id: 7,
-                title: "Thread".into(),
-                messages: vec![AiMessage::user("hello")],
-            }],
-            ai_active_thread: 7,
-            next_ai_thread_id: 8,
+            ai_threads: Vec::new(),
+            ai_active_thread: 0,
+            next_ai_thread_id: 1,
+            ai_state: None,
             split_ratio: 0.6,
             history: vec![QueryHistoryEntry {
                 sql: "select 1".into(),
@@ -555,11 +605,7 @@ mod tests {
             decoded.ai_config_json,
             r#"{"base_url":"https://example.test/v1","model":"test"}"#
         );
-        assert_eq!(decoded.ai_threads.len(), 1);
-        assert_eq!(decoded.ai_threads[0].title, "Thread");
-        assert_eq!(decoded.ai_threads[0].messages[0].content, "hello");
-        assert_eq!(decoded.ai_active_thread, 7);
-        assert_eq!(decoded.next_ai_thread_id, 8);
+        assert!(decoded.ai_threads.is_empty());
         assert_eq!(decoded.history.len(), 1);
         assert_eq!(decoded.history[0].sql, "select 1");
         assert!(decoded.history_collapsed);
@@ -678,6 +724,43 @@ mod tests {
         assert!(state.notifications.queries);
         assert!(state.notifications.data);
         assert!(state.notifications.exports);
+    }
+
+    #[test]
+    fn ai_threads_are_stored_separately_from_ui_state() {
+        let directory =
+            std::env::temp_dir().join(format!("koyo-settings-ai-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let store = SettingsStore::with_key(&directory, [21u8; 32]);
+        assert!(!store.has_ai_state());
+        assert!(store.load_ai().expect("missing ai state").is_none());
+
+        let ai_state = PersistedAiState {
+            threads: vec![AiThread {
+                id: 7,
+                title: "Thread".into(),
+                messages: vec![AiMessage::user("hello")],
+            }],
+            active_thread: 7,
+            next_thread_id: 8,
+        };
+        let mut state = PersistedState::default();
+        state.theme = "light".into();
+        state.ai_state = Some(ai_state);
+        store.save(&state).expect("save state");
+        assert!(store.has_ai_state());
+
+        let loaded = store.load().expect("load state").state;
+        assert_eq!(loaded.theme, "light");
+        assert!(loaded.ai_threads.is_empty());
+        assert!(loaded.ai_state.is_none());
+        let loaded_ai = store.load_ai().expect("load ai").expect("ai state");
+        assert_eq!(loaded_ai.threads.len(), 1);
+        assert_eq!(loaded_ai.threads[0].title, "Thread");
+        assert_eq!(loaded_ai.threads[0].messages[0].content, "hello");
+        assert_eq!(loaded_ai.active_thread, 7);
+        assert_eq!(loaded_ai.next_thread_id, 8);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

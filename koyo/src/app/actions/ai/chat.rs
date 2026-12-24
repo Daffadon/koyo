@@ -9,6 +9,7 @@ use crate::app::*;
 
 impl KoyoApp {
     pub(crate) fn compact_ai_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_loaded(cx);
         if self.ai.pending || self.ai_messages().is_empty() {
             return;
         }
@@ -79,6 +80,7 @@ impl KoyoApp {
         if self.ai.pending {
             return;
         }
+        self.ensure_ai_loaded(cx);
         let prompt = self.ai.input.read(cx).value().trim().to_string();
         if prompt.is_empty() {
             return;

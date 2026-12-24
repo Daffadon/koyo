@@ -5,6 +5,7 @@ use crate::app::*;
 
 impl KoyoApp {
     pub(crate) fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ai_loaded(cx);
         if !self.ai.settings_open {
             self.ai.settings_open = true;
             self.load_ai_config_input(window, cx);

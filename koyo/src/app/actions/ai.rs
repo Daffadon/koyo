@@ -1,4 +1,5 @@
 use gpui_kit::ScrollHandle;
+use gpui_kit::prelude::*;
 
 use crate::app::*;
 
@@ -9,7 +10,7 @@ fn ai_scroll_near_bottom(scroll: &ScrollHandle) -> bool {
 }
 
 pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64, u64) {
-    let mut threads = if !saved.ai_threads.is_empty() {
+    let threads = if !saved.ai_threads.is_empty() {
         saved
             .ai_threads
             .iter()
@@ -33,10 +34,18 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
     } else {
         Vec::new()
     };
+    normalize_ai_threads(threads, saved.ai_active_thread, saved.next_ai_thread_id)
+}
+
+pub(crate) fn normalize_ai_threads(
+    mut threads: Vec<AiThread>,
+    requested_active: u64,
+    requested_next: u64,
+) -> (Vec<AiThread>, u64, u64) {
     if threads.len() > AI_THREAD_LIMIT
         && let Some(index) = threads
             .iter()
-            .position(|thread| thread.id == saved.ai_active_thread)
+            .position(|thread| thread.id == requested_active)
     {
         threads.swap(0, index);
     }
@@ -47,11 +56,8 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
     if threads.is_empty() {
         threads.push(AiThread::new(1));
     }
-    let active = if threads
-        .iter()
-        .any(|thread| thread.id == saved.ai_active_thread)
-    {
-        saved.ai_active_thread
+    let active = if threads.iter().any(|thread| thread.id == requested_active) {
+        requested_active
     } else {
         threads[0].id
     };
@@ -60,8 +66,34 @@ pub(crate) fn restore_ai_threads(saved: &PersistedState) -> (Vec<AiThread>, u64,
         .map(|thread| thread.id)
         .max()
         .unwrap_or_default();
-    let next = saved.next_ai_thread_id.max(max_id.saturating_add(1)).max(1);
+    let next = requested_next.max(max_id.saturating_add(1)).max(1);
     (threads, active, next)
+}
+
+impl KoyoApp {
+    /// AI conversations live in a separate encrypted file and are loaded only
+    /// when the sidebar is first opened.
+    pub(crate) fn ensure_ai_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.ai.loaded {
+            return;
+        }
+        self.ai.loaded = true;
+        let state = match self.settings_store.load_ai() {
+            Ok(Some(state)) => state,
+            Ok(None) => PersistedAiState::default(),
+            Err(error) => {
+                log::warn!("could not load AI state: {error}");
+                self.ai.error = error;
+                PersistedAiState::default()
+            }
+        };
+        let (threads, active, next) =
+            normalize_ai_threads(state.threads, state.active_thread, state.next_thread_id);
+        self.ai.threads = threads;
+        self.ai.active_thread = active;
+        self.ai.next_thread_id = next;
+        cx.notify();
+    }
 }
 
 mod chat;

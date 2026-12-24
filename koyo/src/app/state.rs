@@ -24,7 +24,7 @@ use super::helpers::{
 };
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
-    NotificationPreferences, QueryHistoryEntry, SettingsSection, StateSaveQueue,
+    NotificationPreferences, QueryHistoryEntry, SettingsSection, SettingsStore, StateSaveQueue,
 };
 use super::sql_files::{SqlRunAction, SqlScriptFile};
 use super::theme::ThemeChoice;
@@ -591,6 +591,8 @@ pub(crate) struct ConfirmState {
 }
 
 pub(crate) struct AiState {
+    /// Conversations are loaded from disk only when the sidebar is first opened.
+    pub(crate) loaded: bool,
     pub(crate) open: bool,
     pub(crate) width: f32,
     pub(crate) resizing: bool,
@@ -687,6 +689,7 @@ pub(crate) struct WorkspaceState {
 
 pub(crate) struct KoyoApp {
     pub(crate) store: ProfileStore,
+    pub(crate) settings_store: SettingsStore,
     pub(crate) save_queue: Arc<StateSaveQueue>,
     pub(crate) persistence_disabled: bool,
     pub(crate) manager: Arc<SessionManager>,
