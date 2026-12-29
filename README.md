@@ -29,6 +29,7 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 - SQL editor with schema, table, column, and alias completion.
 - Run the selection or the whole editor, format SQL, and jump between results without leaving the keyboard.
 - Persistent query history you can search, collapse, and replay.
+- Group saved connections into collapsible folders, with optional groups in both the connection dialog and sidebar.
 - Split panes, tab drag between panes, quick open, and every shortcut rebindable from Settings.
 
 ### See the whole picture
@@ -164,7 +165,7 @@ Build each platform on its own host. A Windows release cannot be cross-compiled 
 
 ## Known limits
 
-- Offset paging can skip or repeat rows when data changes during the read.
+- Keyed tables page with stable keyset cursors; keyless tables and nullable sort columns still use offset paging, which can skip or repeat rows when data changes during the read.
 - Multi-column sorting, filter groups, SSH tunnels, client certificates, and schema editing are not implemented.
 - Query results are capped at 1,000 rows; table pages at 100 rows.
 - SQL Server cancel closes the session; reconnect to continue.

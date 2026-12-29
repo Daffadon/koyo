@@ -99,21 +99,23 @@ To build from source, see [README.md](README.md#build-from-source).
 
 ## Chapter 2. Connections
 
-A connection profile is the saved address of one database. Profiles are grouped by engine and listed in the sidebar once they are live.
+A connection profile is the saved address of one database. Profiles are grouped by engine and listed in the sidebar once they are live. You can also assign a profile to an optional **Group** (for example `Project A`) to organize related connections into folders.
 
 ### Making the first connection
 
 1. Click **Connect** in the sidebar, or the plus button in the tab bar.
 2. Choose an engine: PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, or Cloudflare D1.
 3. Enter a **Connection name**. This is the label used in the sidebar and tab titles.
-4. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, and `oracle://` are accepted.
-5. Optionally click **Test connection** to check the target without saving the profile or opening a tab.
-6. Click **Save and connect**.
+4. Optionally enter a **Group** to place the connection in a folder.
+5. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, and `oracle://` are accepted.
+6. Optionally click **Test connection** to check the target without saving the profile or opening a tab.
+7. Click **Save and connect**.
 
 For server databases, the form asks for:
 
 | Field | Meaning |
 | --- | --- |
+| Group | Optional folder name for organizing related saved connections. |
 | Connection URL | Optional. Example: `postgres://user:password@host:5432/database?sslmode=require`. Overrides the fields below. |
 | Host | Server hostname or IP address. |
 | Port | Server port. |
@@ -130,12 +132,14 @@ A successful connection opens a SQL tab. The connection appears in the sidebar, 
 
 ### Saved connections
 
-The connection dialog lists saved profiles for the selected engine.
+The connection dialog lists saved profiles for the selected engine, grouped into collapsible folders when profiles have a group.
 
 - **Connect** opens a saved profile.
 - The settings icon edits the profile.
+- The copy icon duplicates the profile, including its group.
 - The trash icon removes the profile.
-- Search filters profiles by name, host, database, username, or SQLite path.
+- Search filters profiles by name, group, host, database, username, or SQLite path.
+- Live connections in the sidebar use the same group folders; profiles with no group appear under **Ungrouped**.
 
 A profile can stay connected without a visible tab. Settings → Connections shows these live connections and provides **Disconnect unused**.
 
@@ -314,7 +318,7 @@ The table toolbar provides:
 - **Add row** — stage a new row.
 - **Apply changes** (`Ctrl/Cmd + S`), **Discard**, and **Cancel** for staged edits.
 - **Select all**, **Delete selected**, and **Clear** when rows are selected.
-- Previous and next page controls.
+- Previous and next page controls. Keyed tables page with keyset cursors so rows are not skipped or duplicated when data changes between pages; keyless tables and nullable sort columns fall back to offset paging.
 
 The filter bar shows the active condition count. Staged edits lock filtering until you apply or discard them.
 
@@ -397,7 +401,7 @@ Click **CSV** in a table toolbar to open the export dialog. Choose:
 - **Range** — start and end page
 - **All pages**
 
-Choose the destination path and export. The file has one header row and respects the current filter and sort order.
+Choose the destination path and export. The file has one header row and respects the current filter and sort order. Exports stream page by page and continue with keyset cursors when available, so large keyed tables do not drift while writing the file.
 
 Exports run in the background. Progress and failures appear as notifications when notifications are enabled.
 
