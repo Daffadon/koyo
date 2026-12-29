@@ -3,9 +3,9 @@ use crate::common::{
     quote_identifier,
 };
 use crate::models::{
-    ApplySummary, ColumnCatalogEntry, ColumnInfo, ForeignKeyInfo, GridChange, GridRow,
-    MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject, SchemaObjectKind,
-    TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
+    ApplySummary, ColumnCatalogEntry, ColumnInfo, ForeignKeyInfo, GridChange, MetadataGroup,
+    MetadataItem, QueryOutput, QueryResultSet, SchemaObject, SchemaObjectKind, TableFilter,
+    TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use rusqlite::{
     Connection, InterruptHandle, OptionalExtension, TransactionBehavior, params_from_iter,
@@ -834,18 +834,13 @@ fn load_page_sync(
             values.push(value);
             truncated.push(clipped);
         }
-        let key: Vec<Option<String>> = meta
-            .primary_indices
-            .iter()
-            .map(|index| values[*index].clone())
-            .collect();
-        budget.charge_bytes(key.iter().flatten().map(String::len).sum());
-        page_rows.push(GridRow {
-            version: String::new(),
-            key,
+        page_rows.push(common::grid_row(
+            &meta,
             values,
             truncated,
-        });
+            String::new(),
+            &mut budget,
+        ));
     }
 
     let has_more = page_rows.len() > limit as usize;
@@ -1098,7 +1093,7 @@ fn build_filter_predicate(
     )
 }
 
-fn build_order_by(
+pub(crate) fn build_order_by(
     meta: &TableMeta,
     table: &str,
     sort: Option<&TableSort>,

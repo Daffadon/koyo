@@ -5,9 +5,9 @@ use crate::{
     },
     d1,
     models::{
-        ApplySummary, ColumnCatalogEntry, ForeignKeyInfo, GridChange, GridRow, MetadataGroup,
-        QueryOutput, QueryResultSet, SchemaObject, TableFilter, TableIndexInfo, TablePage,
-        TableSort, TableSummary,
+        ApplySummary, ColumnCatalogEntry, ForeignKeyInfo, GridChange, MetadataGroup, QueryOutput,
+        QueryResultSet, SchemaObject, TableFilter, TableIndexInfo, TablePage, TableSort,
+        TableSummary,
     },
     postgres, sqlite,
 };
@@ -367,20 +367,13 @@ async fn load_table_page_postgres(
             values.push(value);
             truncated.push(clipped);
         }
-        let key: Vec<Option<String>> = meta
-            .columns
-            .iter()
-            .enumerate()
-            .filter(|(_, column)| column.primary_key)
-            .map(|(index, _)| values[index].clone())
-            .collect();
-        budget.charge_bytes(key.iter().flatten().map(String::len).sum());
-        page_rows.push(GridRow {
-            version,
-            key,
+        page_rows.push(crate::common::grid_row(
+            &meta,
             values,
             truncated,
-        });
+            version,
+            &mut budget,
+        ));
     }
 
     let has_more = page_rows.len() > limit as usize;
@@ -638,6 +631,7 @@ pub(super) async fn collect_query(
     let mut truncated = false;
     let mut cancel_sent = false;
     let mut accept_rows = false;
+    let mut statement_has_rows = false;
     let mut read_deadline: Option<tokio::time::Instant> = None;
     loop {
         let message = match read_deadline {
@@ -664,6 +658,7 @@ pub(super) async fn collect_query(
         };
         match message {
             SimpleQueryMessage::RowDescription(columns) => {
+                statement_has_rows = true;
                 if result_sets.len() >= MAX_RESULT_SETS || budget.exhausted() {
                     truncated = true;
                     accept_rows = false;
@@ -695,12 +690,18 @@ pub(super) async fn collect_query(
                 }
             }
             SimpleQueryMessage::CommandComplete(count) => {
-                if affected_rows.len() < MAX_AFFECTED_ROWS {
-                    affected_rows.push(count);
-                } else {
-                    truncated = true;
-                    cancel_oversized_query(cancel, &mut cancel_sent, &mut read_deadline).await?;
+                // SELECT also reports its row count here; only statements
+                // without a row description (DML/DDL) have affected rows.
+                if !statement_has_rows {
+                    if affected_rows.len() < MAX_AFFECTED_ROWS {
+                        affected_rows.push(count);
+                    } else {
+                        truncated = true;
+                        cancel_oversized_query(cancel, &mut cancel_sent, &mut read_deadline)
+                            .await?;
+                    }
                 }
+                statement_has_rows = false;
             }
             _ => {}
         }

@@ -498,6 +498,61 @@ pub(super) enum EnginePool {
     Oracle(GenericPool<OraclePoolConnection>),
 }
 
+/// Run one engine call on the selected pool. `$setup` is an optional block
+/// evaluated in the closure before the future is boxed, used to clone borrowed
+/// arguments; `$call` is the engine module function (`mysql::*`, `mssql::*`,
+/// `oracle::*`).
+macro_rules! engine_dispatch {
+    (
+        $self:expr,
+        $operations:expr,
+        $operation_id:expr,
+        $transaction:expr,
+        { $($setup:tt)* },
+        $call:ident($($arg:expr),* $(,)?) $(,)?
+    ) => {
+        match $self {
+            Self::Mysql(pool) => {
+                pool.run($operations, $operation_id, $transaction, |session, _| {
+                    $($setup)*
+                    Box::pin(async move { mysql::$call(session, $($arg),*).await })
+                })
+                .await
+            }
+            Self::Mssql(pool) => {
+                pool.run($operations, $operation_id, $transaction, |session, _| {
+                    $($setup)*
+                    Box::pin(async move { mssql::$call(session, $($arg),*).await })
+                })
+                .await
+            }
+            Self::Oracle(pool) => {
+                pool.run($operations, $operation_id, $transaction, |session, _| {
+                    $($setup)*
+                    Box::pin(async move { oracle::$call(session, $($arg),*).await })
+                })
+                .await
+            }
+        }
+    };
+    (
+        $self:expr,
+        $operations:expr,
+        $operation_id:expr,
+        $transaction:expr,
+        $call:ident($($arg:expr),* $(,)?) $(,)?
+    ) => {
+        engine_dispatch!(
+            $self,
+            $operations,
+            $operation_id,
+            $transaction,
+            {},
+            $call($($arg),*)
+        )
+    };
+}
+
 impl EnginePool {
     pub(super) fn mysql(
         profile: ConnectionProfile,
@@ -566,26 +621,13 @@ impl EnginePool {
         &self,
         operations: &std::sync::Mutex<OperationState>,
     ) -> Result<bool, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mysql::has_open_transaction(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mssql::has_open_transaction(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { oracle::has_open_transaction(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            Uuid::new_v4(),
+            None,
+            has_open_transaction()
+        )
     }
 
     pub(super) async fn ping(
@@ -593,104 +635,34 @@ impl EnginePool {
         operations: &std::sync::Mutex<OperationState>,
         operation_id: Uuid,
     ) -> Result<(), String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    Box::pin(async move { mysql::ping(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    Box::pin(async move { mssql::ping(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    Box::pin(async move { oracle::ping(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(self, operations, operation_id, None, ping())
     }
 
     pub(super) async fn list_tables(
         &self,
         operations: &std::sync::Mutex<OperationState>,
     ) -> Result<Vec<TableSummary>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mysql::list_tables(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mssql::list_tables(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { oracle::list_tables(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(self, operations, Uuid::new_v4(), None, list_tables())
     }
 
     pub(super) async fn list_schema_objects(
         &self,
         operations: &std::sync::Mutex<OperationState>,
     ) -> Result<Vec<SchemaObject>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mysql::list_schema_objects(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mssql::list_schema_objects(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { oracle::list_schema_objects(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            Uuid::new_v4(),
+            None,
+            list_schema_objects()
+        )
     }
 
     pub(super) async fn list_columns(
         &self,
         operations: &std::sync::Mutex<OperationState>,
     ) -> Result<Vec<ColumnCatalogEntry>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mysql::list_columns(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mssql::list_columns(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { oracle::list_columns(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(self, operations, Uuid::new_v4(), None, list_columns())
     }
 
     pub(super) async fn list_foreign_keys(
@@ -699,64 +671,30 @@ impl EnginePool {
         schema: String,
         table: String,
     ) -> Result<Vec<ForeignKeyInfo>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(
-                        async move { mysql::list_foreign_keys(session, &schema, &table).await },
-                    )
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(
-                        async move { mssql::list_foreign_keys(session, &schema, &table).await },
-                    )
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(
-                        async move { oracle::list_foreign_keys(session, &schema, &table).await },
-                    )
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            Uuid::new_v4(),
+            None,
+            {
+                let schema = schema.clone();
+                let table = table.clone();
+            },
+            list_foreign_keys(&schema, &table)
+        )
     }
 
     pub(super) async fn list_all_foreign_keys(
         &self,
         operations: &std::sync::Mutex<OperationState>,
     ) -> Result<Vec<ForeignKeyInfo>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mysql::list_all_foreign_keys(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mssql::list_all_foreign_keys(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { oracle::list_all_foreign_keys(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            Uuid::new_v4(),
+            None,
+            list_all_foreign_keys()
+        )
     }
 
     pub(super) async fn list_indexes(
@@ -765,58 +703,30 @@ impl EnginePool {
         schema: String,
         table: String,
     ) -> Result<Vec<TableIndexInfo>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(async move { mysql::list_indexes(session, &schema, &table).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(async move { mssql::list_indexes(session, &schema, &table).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(async move { oracle::list_indexes(session, &schema, &table).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            Uuid::new_v4(),
+            None,
+            {
+                let schema = schema.clone();
+                let table = table.clone();
+            },
+            list_indexes(&schema, &table)
+        )
     }
 
     pub(super) async fn list_database_metadata(
         &self,
         operations: &std::sync::Mutex<OperationState>,
     ) -> Result<Vec<MetadataGroup>, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mysql::list_database_metadata(session).await })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { mssql::list_database_metadata(session).await })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, Uuid::new_v4(), None, |session, _| {
-                    Box::pin(async move { oracle::list_database_metadata(session).await })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            Uuid::new_v4(),
+            None,
+            list_database_metadata()
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -832,74 +742,27 @@ impl EnginePool {
         sort: Option<TableSort>,
         count_total: bool,
     ) -> Result<TablePage, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    let filters = filters.clone();
-                    let sort = sort.clone();
-                    Box::pin(async move {
-                        mysql::load_page(
-                            session,
-                            &schema,
-                            &table,
-                            offset,
-                            limit,
-                            &filters,
-                            sort.as_ref(),
-                            count_total,
-                        )
-                        .await
-                    })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    let filters = filters.clone();
-                    let sort = sort.clone();
-                    Box::pin(async move {
-                        mssql::load_page(
-                            session,
-                            &schema,
-                            &table,
-                            offset,
-                            limit,
-                            &filters,
-                            sort.as_ref(),
-                            count_total,
-                        )
-                        .await
-                    })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    let filters = filters.clone();
-                    let sort = sort.clone();
-                    Box::pin(async move {
-                        oracle::load_page(
-                            session,
-                            &schema,
-                            &table,
-                            offset,
-                            limit,
-                            &filters,
-                            sort.as_ref(),
-                            count_total,
-                        )
-                        .await
-                    })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            operation_id,
+            None,
+            {
+                let schema = schema.clone();
+                let table = table.clone();
+                let filters = filters.clone();
+                let sort = sort.clone();
+            },
+            load_page(
+                &schema,
+                &table,
+                offset,
+                limit,
+                &filters,
+                sort.as_ref(),
+                count_total,
+            )
+        )
     }
 
     pub(super) async fn apply_changes(
@@ -910,38 +773,17 @@ impl EnginePool {
         table: String,
         changes: Vec<GridChange>,
     ) -> Result<ApplySummary, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(async move {
-                        mysql::apply_changes(session, &schema, &table, changes).await
-                    })
-                })
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(async move {
-                        mssql::apply_changes(session, &schema, &table, changes).await
-                    })
-                })
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(operations, operation_id, None, |session, _| {
-                    let schema = schema.clone();
-                    let table = table.clone();
-                    Box::pin(async move {
-                        oracle::apply_changes(session, &schema, &table, changes).await
-                    })
-                })
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            operation_id,
+            None,
+            {
+                let schema = schema.clone();
+                let table = table.clone();
+            },
+            apply_changes(&schema, &table, changes)
+        )
     }
 
     pub(super) async fn run_sql(
@@ -952,44 +794,16 @@ impl EnginePool {
         transaction_before: bool,
         transaction_after: bool,
     ) -> Result<QueryOutput, String> {
-        match self {
-            Self::Mysql(pool) => {
-                pool.run(
-                    operations,
-                    operation_id,
-                    Some((transaction_before, transaction_after)),
-                    |session, _| {
-                        let sql = sql.clone();
-                        Box::pin(async move { mysql::run_sql(session, &sql).await })
-                    },
-                )
-                .await
-            }
-            Self::Mssql(pool) => {
-                pool.run(
-                    operations,
-                    operation_id,
-                    Some((transaction_before, transaction_after)),
-                    |session, _| {
-                        let sql = sql.clone();
-                        Box::pin(async move { mssql::run_sql(session, &sql).await })
-                    },
-                )
-                .await
-            }
-            Self::Oracle(pool) => {
-                pool.run(
-                    operations,
-                    operation_id,
-                    Some((transaction_before, transaction_after)),
-                    |session, _| {
-                        let sql = sql.clone();
-                        Box::pin(async move { oracle::run_sql(session, &sql).await })
-                    },
-                )
-                .await
-            }
-        }
+        engine_dispatch!(
+            self,
+            operations,
+            operation_id,
+            Some((transaction_before, transaction_after)),
+            {
+                let sql = sql.clone();
+            },
+            run_sql(&sql)
+        )
     }
 }
 

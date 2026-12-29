@@ -1,5 +1,5 @@
 use crate::models::{
-    ColumnInfo, FilterConnector, FilterKind, FilterOperator, TableFilter, TableSort,
+    ColumnInfo, FilterConnector, FilterKind, FilterOperator, GridRow, TableFilter, TableSort,
 };
 use std::fmt::Write;
 
@@ -314,6 +314,29 @@ where
     Ok((!predicates.is_empty()).then_some(predicates))
 }
 
+/// Build one table-page row, deriving its primary-key values and charging
+/// those key copies to the shared result budget.
+pub fn grid_row(
+    meta: &TableMeta,
+    values: Vec<Option<String>>,
+    truncated: Vec<bool>,
+    version: String,
+    budget: &mut QueryBudget,
+) -> GridRow {
+    let key = meta
+        .primary_indices
+        .iter()
+        .filter_map(|index| values.get(*index).cloned())
+        .collect::<Vec<_>>();
+    budget.charge_bytes(key.iter().flatten().map(String::len).sum());
+    GridRow {
+        version,
+        key,
+        values,
+        truncated,
+    }
+}
+
 pub fn ensure_writable(column: &ColumnInfo) -> Result<(), String> {
     if !column.generated && !column.identity {
         return Ok(());
@@ -402,40 +425,48 @@ pub fn build_keyed_order_by(
     Ok(terms.join(", "))
 }
 
+fn contains_ascii_ignore_case(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 pub fn filter_kind(type_name: &str) -> FilterKind {
-    let normalized = type_name.to_ascii_lowercase();
-    if normalized.contains("bool")
-        || normalized == "bit"
-        || normalized == "bit(1)"
-        || normalized.contains("tinyint(1)")
+    if contains_ascii_ignore_case(type_name, b"bool")
+        || type_name.eq_ignore_ascii_case("bit")
+        || type_name.eq_ignore_ascii_case("bit(1)")
+        || contains_ascii_ignore_case(type_name, b"tinyint(1)")
     {
         FilterKind::Boolean
-    } else if normalized.contains("date")
-        || normalized.contains("time")
-        || normalized.contains("year")
-        || normalized.contains("interval")
+    } else if contains_ascii_ignore_case(type_name, b"date")
+        || contains_ascii_ignore_case(type_name, b"time")
+        || contains_ascii_ignore_case(type_name, b"year")
+        || contains_ascii_ignore_case(type_name, b"interval")
     {
         FilterKind::Temporal
-    } else if normalized.contains("char")
-        || normalized.contains("text")
-        || normalized.contains("clob")
-        || normalized.contains("string")
-        || normalized.contains("json")
-        || normalized.contains("enum")
-        || normalized.contains("set")
-        || normalized.contains("xml")
-        || normalized.contains("uuid")
+    } else if contains_ascii_ignore_case(type_name, b"char")
+        || contains_ascii_ignore_case(type_name, b"text")
+        || contains_ascii_ignore_case(type_name, b"clob")
+        || contains_ascii_ignore_case(type_name, b"string")
+        || contains_ascii_ignore_case(type_name, b"json")
+        || contains_ascii_ignore_case(type_name, b"enum")
+        || contains_ascii_ignore_case(type_name, b"set")
+        || contains_ascii_ignore_case(type_name, b"xml")
+        || contains_ascii_ignore_case(type_name, b"uuid")
     {
         FilterKind::Text
-    } else if (!normalized.contains("point") && normalized.contains("int"))
-        || normalized.contains("decimal")
-        || normalized.contains("numeric")
-        || normalized.contains("number")
-        || normalized.contains("float")
-        || normalized.contains("double")
-        || normalized.contains("real")
-        || normalized.contains("money")
-        || normalized.contains("serial")
+    } else if (!contains_ascii_ignore_case(type_name, b"point")
+        && contains_ascii_ignore_case(type_name, b"int"))
+        || contains_ascii_ignore_case(type_name, b"decimal")
+        || contains_ascii_ignore_case(type_name, b"numeric")
+        || contains_ascii_ignore_case(type_name, b"number")
+        || contains_ascii_ignore_case(type_name, b"float")
+        || contains_ascii_ignore_case(type_name, b"double")
+        || contains_ascii_ignore_case(type_name, b"real")
+        || contains_ascii_ignore_case(type_name, b"money")
+        || contains_ascii_ignore_case(type_name, b"serial")
     {
         FilterKind::Number
     } else {
@@ -559,6 +590,31 @@ mod tests {
         assert_eq!(budget.cell(None), None);
         assert_eq!(budget.cell(None), None);
         assert!(budget.truncated());
+    }
+
+    #[test]
+    fn grid_row_derives_primary_key_in_column_order() {
+        let columns = vec![
+            column("id", true, true),
+            column("tenant", true, true),
+            column("name", false, true),
+        ];
+        let meta = TableMeta::new(columns, None);
+        let values = vec![Some("7".into()), Some("acme".into()), Some("Ada".into())];
+        let truncated = vec![false, false, false];
+        let mut budget = QueryBudget::new();
+        let row = grid_row(
+            &meta,
+            values.clone(),
+            truncated.clone(),
+            "v1".into(),
+            &mut budget,
+        );
+        assert_eq!(row.key, vec![Some("7".into()), Some("acme".into())]);
+        assert_eq!(row.values, values);
+        assert_eq!(row.truncated, truncated);
+        assert_eq!(row.version, "v1");
+        assert!(!budget.truncated());
     }
 
     #[test]
