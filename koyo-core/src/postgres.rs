@@ -871,7 +871,7 @@ pub(crate) fn cast_placeholder(index: usize, column: &ColumnInfo) -> String {
     cast_placeholder_text(&format!("${index}"), column)
 }
 
-fn cast_placeholder_text(placeholder: &str, column: &ColumnInfo) -> String {
+pub(crate) fn cast_placeholder_text(placeholder: &str, column: &ColumnInfo) -> String {
     let cast_type = match column.filter_type.as_str() {
         "character" => "bpchar",
         "character[]" => "bpchar[]",

@@ -21,6 +21,10 @@ pub enum Engine {
     SqlServer,
     Oracle,
     D1,
+    #[serde(rename = "clickhouse")]
+    ClickHouse,
+    #[serde(rename = "cockroachdb")]
+    CockroachDb,
 }
 
 impl Engine {
@@ -43,6 +47,14 @@ impl Engine {
 
     pub fn is_postgres(self) -> bool {
         matches!(self, Self::Postgres)
+    }
+
+    pub fn is_cockroach(self) -> bool {
+        matches!(self, Self::CockroachDb)
+    }
+
+    pub fn is_clickhouse(self) -> bool {
+        matches!(self, Self::ClickHouse)
     }
 }
 

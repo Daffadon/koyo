@@ -60,7 +60,7 @@ pub fn has_mode_dependent_quotes(sql: &str, engine: Engine) -> bool {
 pub fn supports_transactional_script(engine: Engine) -> bool {
     matches!(
         engine,
-        Engine::Postgres | Engine::Sqlite | Engine::SqlServer
+        Engine::Postgres | Engine::CockroachDb | Engine::Sqlite | Engine::SqlServer
     )
 }
 
@@ -68,6 +68,9 @@ pub fn supports_transactional_script(engine: Engine) -> bool {
 /// engine remains authoritative, but this catches BEGIN/COMMIT/ROLLBACK and
 /// MySQL autocommit toggles without an extra round trip.
 pub fn transaction_state_after(current: bool, sql: &str, engine: Engine) -> bool {
+    if engine.is_clickhouse() {
+        return false;
+    }
     let cleaned = strip_comments_and_literals(sql, engine);
     let mut open = current;
     for statement in cleaned.split(';') {
@@ -124,11 +127,12 @@ pub fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
     let mut i = 0;
     let mut exec_comment_depth = 0usize;
     let is_mysql = matches!(engine, Engine::Mysql | Engine::Mariadb);
-    let is_postgres = engine == Engine::Postgres;
+    let is_postgres = matches!(engine, Engine::Postgres | Engine::CockroachDb);
+    let is_clickhouse = engine == Engine::ClickHouse;
     let bracket_idents = matches!(engine, Engine::SqlServer | Engine::Sqlite | Engine::D1);
     let backtick_idents = matches!(
         engine,
-        Engine::Mysql | Engine::Mariadb | Engine::Sqlite | Engine::D1
+        Engine::Mysql | Engine::Mariadb | Engine::Sqlite | Engine::D1 | Engine::ClickHouse
     );
 
     while i < bytes.len() {
@@ -209,7 +213,10 @@ pub fn strip_comments_and_literals(sql: &str, engine: Engine) -> String {
             quote @ (b'\'' | b'"') => {
                 i += 1;
                 while i < bytes.len() {
-                    if is_mysql && quote == b'\'' && bytes[i] == b'\\' {
+                    if ((is_mysql && quote == b'\'')
+                        || (is_clickhouse && matches!(quote, b'\'' | b'"')))
+                        && bytes[i] == b'\\'
+                    {
                         i = (i + 2).min(bytes.len());
                     } else if bytes[i] == quote {
                         if bytes.get(i + 1) == Some(&quote) {
@@ -436,10 +443,11 @@ fn split_semicolon_region(
     let mut stmt_start = start;
     let mut state = ScanState::default();
     let is_mysql = matches!(engine, Engine::Mysql | Engine::Mariadb);
-    let is_postgres = engine == Engine::Postgres;
+    let is_postgres = matches!(engine, Engine::Postgres | Engine::CockroachDb);
+    let is_clickhouse = engine == Engine::ClickHouse;
     let backtick_idents = matches!(
         engine,
-        Engine::Mysql | Engine::Mariadb | Engine::Sqlite | Engine::D1
+        Engine::Mysql | Engine::Mariadb | Engine::Sqlite | Engine::D1 | Engine::ClickHouse
     );
     let bracket_idents = matches!(engine, Engine::Sqlite | Engine::D1 | Engine::SqlServer);
     let supports_blocks = matches!(
@@ -494,7 +502,14 @@ fn split_semicolon_region(
             quote @ (b'\'' | b'"') => {
                 state.finish_word(engine);
                 state.mark_content(i);
-                i = skip_quoted(bytes, i + 1, end, quote, is_mysql && quote == b'\'');
+                i = skip_quoted(
+                    bytes,
+                    i + 1,
+                    end,
+                    quote,
+                    (is_mysql && quote == b'\'')
+                        || (is_clickhouse && matches!(quote, b'\'' | b'"')),
+                );
             }
             b'`' if backtick_idents => {
                 state.finish_word(engine);
@@ -943,6 +958,30 @@ mod tests {
         assert!(!has_mode_dependent_quotes(
             "SELECT 'x\\'; DELETE FROM users;",
             Engine::Postgres
+        ));
+    }
+
+    #[test]
+    fn clickhouse_and_cockroach_script_semantics() {
+        let clickhouse = split_statements("SELECT 'it\\'s; fine';\nSELECT 2;", Engine::ClickHouse);
+        assert_eq!(clickhouse.len(), 2);
+        assert!(clickhouse[0].sql.contains("it\\'s; fine"));
+
+        let cockroach = split_statements("SELECT 'a;b';\nSELECT 2;", Engine::CockroachDb);
+        assert_eq!(cockroach.len(), 2);
+        assert_eq!(cockroach[1].sql, "SELECT 2");
+
+        assert!(supports_transactional_script(Engine::CockroachDb));
+        assert!(!supports_transactional_script(Engine::ClickHouse));
+        assert!(!transaction_state_after(
+            false,
+            "BEGIN; SELECT 1;",
+            Engine::ClickHouse
+        ));
+        assert!(transaction_state_after(
+            false,
+            "BEGIN;",
+            Engine::CockroachDb
         ));
     }
 

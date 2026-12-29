@@ -1,4 +1,5 @@
 use crate::{
+    clickhouse, cockroach,
     common::{
         MAX_AFFECTED_ROWS, MAX_RESULT_SETS, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT,
         ensure_one_row, ensure_untruncated_primary_keys,
@@ -23,9 +24,16 @@ pub async fn list_tables(
 ) -> Result<Vec<TableSummary>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
-                Box::pin(async move { postgres::list_tables_pg(client).await })
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_tables(client).await
+                    } else {
+                        postgres::list_tables_pg(client).await
+                    }
+                })
             })
             .await;
     }
@@ -39,6 +47,9 @@ pub async fn list_tables(
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_tables(sqlite_session).await,
         DbSession::D1(d1_session) => d1::list_tables(d1_session).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_tables(clickhouse_session).await
+        }
     }
 }
 
@@ -48,9 +59,16 @@ pub async fn list_schema_objects(
 ) -> Result<Vec<SchemaObject>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
-                Box::pin(async move { postgres::list_schema_objects_pg(client).await })
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_schema_objects(client).await
+                    } else {
+                        postgres::list_schema_objects_pg(client).await
+                    }
+                })
             })
             .await;
     }
@@ -64,6 +82,9 @@ pub async fn list_schema_objects(
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_schema_objects(sqlite_session).await,
         DbSession::D1(d1_session) => d1::list_schema_objects(d1_session).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_schema_objects(clickhouse_session).await
+        }
     }
 }
 
@@ -73,9 +94,16 @@ pub async fn list_column_catalog(
 ) -> Result<Vec<ColumnCatalogEntry>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
-                Box::pin(async move { postgres::list_columns_pg(client).await })
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_columns(client).await
+                    } else {
+                        postgres::list_columns_pg(client).await
+                    }
+                })
             })
             .await;
     }
@@ -89,6 +117,9 @@ pub async fn list_column_catalog(
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_columns(sqlite_session).await,
         DbSession::D1(d1_session) => d1::list_columns(d1_session).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_columns(clickhouse_session).await
+        }
     }
 }
 
@@ -100,13 +131,18 @@ pub async fn list_foreign_keys(
 ) -> Result<Vec<ForeignKeyInfo>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
                 let schema = schema.to_string();
                 let table = table.to_string();
-                Box::pin(
-                    async move { postgres::list_foreign_keys_pg(client, &schema, &table).await },
-                )
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_foreign_keys(client, &schema, &table).await
+                    } else {
+                        postgres::list_foreign_keys_pg(client, &schema, &table).await
+                    }
+                })
             })
             .await;
     }
@@ -124,6 +160,9 @@ pub async fn list_foreign_keys(
             sqlite::list_foreign_keys(sqlite_session, schema, table).await
         }
         DbSession::D1(d1_session) => d1::list_foreign_keys(d1_session, schema, table).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_foreign_keys(clickhouse_session, schema, table).await
+        }
     }
 }
 
@@ -133,9 +172,16 @@ pub async fn list_all_foreign_keys(
 ) -> Result<Vec<ForeignKeyInfo>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
-                Box::pin(async move { postgres::list_all_foreign_keys_pg(client).await })
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_all_foreign_keys(client).await
+                    } else {
+                        postgres::list_all_foreign_keys_pg(client).await
+                    }
+                })
             })
             .await;
     }
@@ -149,6 +195,9 @@ pub async fn list_all_foreign_keys(
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_all_foreign_keys(sqlite_session).await,
         DbSession::D1(d1_session) => d1::list_all_foreign_keys(d1_session).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_all_foreign_keys(clickhouse_session).await
+        }
     }
 }
 
@@ -160,11 +209,18 @@ pub async fn list_indexes(
 ) -> Result<Vec<TableIndexInfo>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
                 let schema = schema.to_string();
                 let table = table.to_string();
-                Box::pin(async move { postgres::list_indexes_pg(client, &schema, &table).await })
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_indexes(client, &schema, &table).await
+                    } else {
+                        postgres::list_indexes_pg(client, &schema, &table).await
+                    }
+                })
             })
             .await;
     }
@@ -182,6 +238,9 @@ pub async fn list_indexes(
             sqlite::list_indexes(sqlite_session, schema, table).await
         }
         DbSession::D1(d1_session) => d1::list_indexes(d1_session, schema, table).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_indexes(clickhouse_session, schema, table).await
+        }
     }
 }
 
@@ -191,9 +250,16 @@ pub async fn list_database_metadata(
 ) -> Result<Vec<MetadataGroup>, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(Uuid::new_v4(), None, |client, _cancel| {
-                Box::pin(async move { postgres::list_database_metadata_pg(client).await })
+                Box::pin(async move {
+                    if cockroach {
+                        cockroach::list_database_metadata(client).await
+                    } else {
+                        postgres::list_database_metadata_pg(client).await
+                    }
+                })
             })
             .await;
     }
@@ -207,6 +273,9 @@ pub async fn list_database_metadata(
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::list_database_metadata(sqlite_session).await,
         DbSession::D1(d1_session) => d1::list_database_metadata(d1_session).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::list_database_metadata(clickhouse_session).await
+        }
     }
 }
 
@@ -258,9 +327,24 @@ pub async fn load_table_page_with_cursor(
         let table_pg = table.clone();
         let filters_pg = filters.clone();
         let sort_pg = sort.clone();
+        let cockroach = entry.engine.is_cockroach();
         return entry
             .postgres_run(operation_id, None, |client, _cancel| {
                 Box::pin(async move {
+                    if cockroach {
+                        return cockroach::load_page_with_cursor(
+                            client,
+                            &schema_pg,
+                            &table_pg,
+                            offset,
+                            limit,
+                            &filters_pg,
+                            sort_pg.as_ref(),
+                            count_total,
+                            after.as_deref(),
+                        )
+                        .await;
+                    }
                     load_table_page_postgres(
                         client,
                         &schema_pg,
@@ -316,6 +400,20 @@ pub async fn load_table_page_with_cursor(
         DbSession::D1(d1_session) => {
             return d1::load_page_with_cursor(
                 d1_session,
+                &schema,
+                &table,
+                offset,
+                limit,
+                &filters,
+                sort.as_ref(),
+                count_total,
+                after,
+            )
+            .await;
+        }
+        DbSession::ClickHouse(clickhouse_session) => {
+            return clickhouse::load_page_with_cursor(
+                clickhouse_session,
                 &schema,
                 &table,
                 offset,
@@ -529,6 +627,9 @@ pub async fn apply_grid_changes(
     }
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
+        if entry.engine.is_cockroach() {
+            return Err("CockroachDB tables are read-only in Koyo. Use SQL to modify rows.".into());
+        }
         if entry.postgres_transaction_open() {
             return Err(
                 "Commit or roll back the SQL tab's transaction before applying grid edits.".into(),
@@ -571,6 +672,9 @@ pub async fn apply_grid_changes(
         }
         DbSession::D1(d1_session) => {
             return d1::apply_changes(d1_session, &schema, &table, changes).await;
+        }
+        DbSession::ClickHouse(clickhouse_session) => {
+            return clickhouse::apply_changes(clickhouse_session, &schema, &table, changes).await;
         }
     }
 }
@@ -624,6 +728,9 @@ pub async fn run_sql(
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::run_sql(sqlite_session, &sql).await,
         DbSession::D1(d1_session) => d1::run_sql(d1_session, &sql).await,
+        DbSession::ClickHouse(clickhouse_session) => {
+            clickhouse::run_sql(clickhouse_session, &sql).await
+        }
     }
 }
 

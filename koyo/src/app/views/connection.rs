@@ -19,7 +19,7 @@ use crate::app::{
     profile_color_swatch, recency_rank,
 };
 
-const ENGINES: [Engine; 7] = [
+const ENGINES: [Engine; 9] = [
     Engine::Postgres,
     Engine::Sqlite,
     Engine::Mysql,
@@ -27,6 +27,8 @@ const ENGINES: [Engine; 7] = [
     Engine::SqlServer,
     Engine::Oracle,
     Engine::D1,
+    Engine::CockroachDb,
+    Engine::ClickHouse,
 ];
 
 // Official database marks, embedded at compile time. Every fill is
@@ -37,6 +39,8 @@ const ICON_MYSQL: &[u8] = include_bytes!("../../../assets/db-icons/mysql.svg");
 const ICON_MARIADB: &[u8] = include_bytes!("../../../assets/db-icons/mariadb.svg");
 const ICON_SQL_SERVER: &[u8] = include_bytes!("../../../assets/db-icons/sqlserver.svg");
 const ICON_ORACLE: &[u8] = include_bytes!("../../../assets/db-icons/oracle.svg");
+const ICON_CLICKHOUSE: &[u8] = include_bytes!("../../../assets/db-icons/clickhouse.svg");
+const ICON_COCKROACH: &[u8] = include_bytes!("../../../assets/db-icons/cockroachdb.svg");
 
 pub(super) fn engine_icon(engine: Engine) -> Icon {
     let svg = match engine {
@@ -47,6 +51,8 @@ pub(super) fn engine_icon(engine: Engine) -> Icon {
         Engine::SqlServer => ICON_SQL_SERVER,
         Engine::Oracle => ICON_ORACLE,
         Engine::D1 => return Icon::new(IconName::Globe),
+        Engine::ClickHouse => ICON_CLICKHOUSE,
+        Engine::CockroachDb => ICON_COCKROACH,
     };
     Icon::default().data(svg)
 }
@@ -634,7 +640,7 @@ pub(super) fn render_dialog(
                             palette,
                         )
                         .description(
-                            "Paste a postgres://, mysql://, mariadb://, sqlserver://, or oracle:// URL. It overrides the fields below.",
+                            "Paste a postgres://, mysql://, mariadb://, sqlserver://, oracle://, clickhouse://, or cockroachdb:// URL. It overrides the fields below.",
                         ),
                     )
                 },

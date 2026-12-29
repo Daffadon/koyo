@@ -134,7 +134,10 @@ pub(super) fn render(
     let mono = cx.theme().mono_font_family.clone();
     let running = dialog.running;
     let cancelling = dialog.cancelling;
-    let cancel_supported = !matches!(dialog.engine, Engine::Oracle | Engine::D1);
+    let cancel_supported = !matches!(
+        dialog.engine,
+        Engine::Oracle | Engine::D1 | Engine::ClickHouse
+    );
     let files_empty = dialog.files.is_empty();
     let up_count = runnable_indices(&dialog.files, SqlRunAction::Up).len();
     let down_count = runnable_indices(&dialog.files, SqlRunAction::Down).len();

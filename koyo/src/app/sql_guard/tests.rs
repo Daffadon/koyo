@@ -594,3 +594,29 @@ fn detects_batch_unfiltered_dml_and_replace() {
         Engine::Postgres
     ));
 }
+
+#[test]
+fn handles_clickhouse_and_cockroach_quoting() {
+    assert_eq!(
+        sql_risk("DELETE FROM users", Engine::CockroachDb),
+        Some(SqlRisk::UnfilteredDelete)
+    );
+    assert_eq!(
+        sql_risk("SELECT $$DELETE FROM users$$", Engine::CockroachDb),
+        None
+    );
+    assert_eq!(
+        sql_risk("SELECT E'\\'; DELETE FROM users;'", Engine::CockroachDb),
+        None
+    );
+    assert_eq!(
+        sql_risk("SELECT 'it\\'s; DELETE FROM users;'", Engine::ClickHouse),
+        None
+    );
+    assert_eq!(
+        sql_risk("SELECT `delete` FROM users", Engine::ClickHouse),
+        None
+    );
+    assert!(!transaction_state_after(false, "BEGIN", Engine::ClickHouse));
+    assert!(transaction_state_after(false, "BEGIN", Engine::CockroachDb));
+}

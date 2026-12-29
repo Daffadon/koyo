@@ -82,7 +82,7 @@ pub(crate) fn table_tab_title(
 
 pub(crate) fn format_sql(engine: Engine, sql: &str) -> String {
     let dialect = match engine {
-        Engine::Postgres => SqlDialect::PostgreSql,
+        Engine::Postgres | Engine::CockroachDb => SqlDialect::PostgreSql,
         Engine::SqlServer => SqlDialect::SQLServer,
         _ => SqlDialect::Generic,
     };
@@ -104,6 +104,8 @@ pub(crate) fn starter_sql(engine: Engine) -> String {
         Engine::Mysql | Engine::Mariadb => "SELECT DATABASE(), CURRENT_USER();".into(),
         Engine::SqlServer => "SELECT DB_NAME(), SUSER_SNAME();".into(),
         Engine::Oracle => "SELECT SYS_CONTEXT('USERENV', 'DB_NAME'), USER FROM dual;".into(),
+        Engine::ClickHouse => "SELECT version();".into(),
+        Engine::CockroachDb => "SELECT current_database(), current_user;".into(),
     }
 }
 
@@ -164,7 +166,7 @@ pub(crate) fn object_definition_sql(
         (Engine::Sqlite | Engine::D1, SchemaObjectKind::Function) => format!(
             "-- SQLite functions are built in or provided by extensions.\nSELECT name\nFROM pragma_function_list\nWHERE name = {name_literal};"
         ),
-        (_, SchemaObjectKind::Table | SchemaObjectKind::View) => String::new(),
+        _ => String::new(),
     }
 }
 

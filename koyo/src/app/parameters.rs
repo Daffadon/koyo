@@ -268,11 +268,11 @@ pub(crate) fn sql_literal(value: &str, engine: Engine) -> String {
     }
 
     match engine {
-        Engine::Mysql | Engine::Mariadb => {
+        Engine::Mysql | Engine::Mariadb | Engine::ClickHouse => {
             format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
         }
         Engine::SqlServer => format!("N'{}'", value.replace('\'', "''")),
-        Engine::Postgres if value.contains('\\') => {
+        Engine::Postgres | Engine::CockroachDb if value.contains('\\') => {
             // Regular PostgreSQL literals depend on standard_conforming_strings;
             // E'...' always treats backslash as an escape.
             format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
@@ -407,8 +407,8 @@ pub(crate) fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8, engine: Eng
     index += 1;
     while index < bytes.len() {
         if bytes[index] == b'\\'
-            && quote == b'\''
-            && matches!(engine, Engine::Mysql | Engine::Mariadb)
+            && matches!(quote, b'\'' | b'"')
+            && matches!(engine, Engine::Mysql | Engine::Mariadb | Engine::ClickHouse)
         {
             index = (index + 2).min(bytes.len());
         } else if bytes[index] == quote {
@@ -643,5 +643,7 @@ mod tests {
         assert_eq!(sql_literal("O'Brien", Engine::Sqlite), "'O''Brien'");
         assert_eq!(sql_literal("O'Brien", Engine::Postgres), "'O''Brien'");
         assert_eq!(sql_literal("a\\b'c", Engine::Postgres), "E'a\\\\b''c'");
+        assert_eq!(sql_literal("a\\b'c", Engine::CockroachDb), "E'a\\\\b''c'");
+        assert_eq!(sql_literal("a\\b'c", Engine::ClickHouse), "'a\\\\b''c'");
     }
 }

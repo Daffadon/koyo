@@ -27,6 +27,8 @@ pub(crate) fn engine_name(engine: Engine) -> &'static str {
         Engine::SqlServer => "SQL Server",
         Engine::Oracle => "Oracle",
         Engine::D1 => "Cloudflare D1",
+        Engine::ClickHouse => "ClickHouse",
+        Engine::CockroachDb => "CockroachDB",
     }
 }
 

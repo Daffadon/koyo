@@ -65,6 +65,7 @@ pub(super) enum CancelState {
     },
     Oracle,
     D1,
+    ClickHouse,
 }
 
 pub(super) fn should_pin(transaction: Option<(bool, bool)>, failed: bool, closed: bool) -> bool {

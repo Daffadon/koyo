@@ -408,6 +408,12 @@ impl KoyoApp {
         }
         let sql = match (action, connection.profile.engine) {
             (TransactionControl::Begin, Engine::Oracle | Engine::D1) => return,
+            (
+                TransactionControl::Begin
+                | TransactionControl::Commit
+                | TransactionControl::Rollback,
+                Engine::ClickHouse,
+            ) => return,
             (TransactionControl::Begin, Engine::SqlServer) => "BEGIN TRANSACTION",
             (TransactionControl::Begin, _) => "BEGIN",
             (TransactionControl::Commit, _) => "COMMIT",
@@ -689,9 +695,11 @@ enum TransactionControl {
 
 fn explain_statements(sql: &str, engine: Engine) -> Vec<String> {
     match engine {
-        Engine::Postgres => vec![format!("EXPLAIN {sql}")],
-        Engine::Mysql | Engine::Mariadb => vec![format!("EXPLAIN {sql}")],
+        Engine::Postgres | Engine::CockroachDb | Engine::Mysql | Engine::Mariadb => {
+            vec![format!("EXPLAIN {sql}")]
+        }
         Engine::Sqlite | Engine::D1 => vec![format!("EXPLAIN QUERY PLAN {sql}")],
+        Engine::ClickHouse => vec![format!("EXPLAIN {sql}")],
         Engine::SqlServer => vec![format!(
             "SET STATISTICS XML ON;\n{sql};\nSET STATISTICS XML OFF;"
         )],

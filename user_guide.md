@@ -46,7 +46,7 @@ Edition 1 · December 2026 · For Koyo 0.3
 
 ## Preface
 
-Koyo is a desktop client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, and Cloudflare D1. It is built for people who spend their day in SQL: open a connection, inspect its schema, run statements, edit rows deliberately, and move on.
+Koyo is a desktop client for PostgreSQL, CockroachDB, SQLite, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, and Cloudflare D1. It is built for people who spend their day in SQL: open a connection, inspect its schema, run statements, edit rows deliberately, and move on.
 
 This handbook follows the work rather than the source tree. Part I gets Koyo installed and connected. Part II covers queries and their results. Part III covers tables, filters, edits, and exports. Part IV covers navigation and configuration. Part V is reference material for shortcuts, security, limits, and troubleshooting.
 
@@ -104,10 +104,10 @@ A connection profile is the saved address of one database. Profiles are grouped 
 ### Making the first connection
 
 1. Click **Connect** in the sidebar, or the plus button in the tab bar.
-2. Choose an engine: PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, or Cloudflare D1.
+2. Choose an engine: PostgreSQL, CockroachDB, SQLite, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, or Cloudflare D1.
 3. Enter a **Connection name**. This is the label used in the sidebar and tab titles.
 4. Optionally enter a **Group** to place the connection in a folder.
-5. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL immediately fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, and `oracle://` are accepted.
+5. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL immediately fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, `oracle://`, `clickhouse://`, `clickhouses://`, `cockroachdb://`, `cockroach://`, and `crdb://` are accepted.
 6. Optionally click **Test connection** to check the target without saving the profile or opening a tab.
 7. Click **Save and connect**.
 
@@ -130,6 +130,10 @@ For SQLite, choose a database file with **Browse**, or type its path.
 
 For Cloudflare D1, enter the Cloudflare **Account ID**, the **Database ID**, and an **API token** with D1 read and edit permission. D1 tables open read-only; run `INSERT`, `UPDATE`, and `DELETE` from the SQL tab. D1 cannot cancel a running statement.
 
+ClickHouse connects over HTTP (`8123` by default) with TLS off and the `default` user and database prefilled. Use `clickhouses://` or enable TLS on port `8443` for HTTPS. ClickHouse tables open read-only; run mutations from the SQL tab. ClickHouse has no transactions or query cancellation.
+
+CockroachDB connects over the PostgreSQL wire protocol (`26257` by default) with the `defaultdb` database and `root` user prefilled. CockroachDB tables open read-only for now; run writes from the SQL tab.
+
 A successful connection opens a SQL tab. The connection appears in the sidebar, with its schema tree below it.
 
 ### Saved connections
@@ -147,7 +151,7 @@ A profile can stay connected without a visible tab. Settings → Connections sho
 
 ### Transactions
 
-Use the **Begin**, **Commit**, and **Rollback** buttons in the SQL editor header, or run `BEGIN` / `COMMIT` / `ROLLBACK` in SQL. The header shows **Transaction open** until the transaction ends. Oracle opens transactions implicitly, so it shows Commit and Rollback but no Begin button.
+Use the **Begin**, **Commit**, and **Rollback** buttons in the SQL editor header, or run `BEGIN` / `COMMIT` / `ROLLBACK` in SQL. The header shows **Transaction open** until the transaction ends. Oracle opens transactions implicitly, so it shows Commit and Rollback but no Begin button. ClickHouse has no transactions, so those controls are hidden there.
 
 While a transaction is open:
 
@@ -208,9 +212,9 @@ For migration-style batches, use **Run SQL files** from the explorer toolbar nex
 - Files ending in `.up.sql` or `.down.sql` are detected as migrations. **Run Up** runs them in ascending version order; **Run Down** runs them in reverse version order. Other files get a plain **Run** action in name order. A mixed batch shows every applicable button.
 - Mismatched up/down names and duplicate versions for one direction block those files until removed. A missing pair is only a note; a `.down.sql` without an `.up.sql` can still run for recovery.
 - Select a file to preview its SQL, statement count, size, and any risk. Destructive statements ask for confirmation before the run.
-- **Run in a transaction** is on by default for PostgreSQL, SQLite, and SQL Server. MySQL, MariaDB, Oracle, and D1 commit DDL immediately, so the option is disabled and a failure can leave partial changes. The outer transaction is also disabled automatically when a file contains `BEGIN`, `COMMIT`, `ROLLBACK`, or `SET autocommit`.
+- **Run in a transaction** is on by default for PostgreSQL, CockroachDB, SQLite, and SQL Server. MySQL, MariaDB, Oracle, D1, and ClickHouse commit DDL immediately, so the option is disabled and a failure can leave partial changes. The outer transaction is also disabled automatically when a file contains `BEGIN`, `COMMIT`, `ROLLBACK`, or `SET autocommit`.
 - Files run in order and stop at the first error. The result banner names the failing file and statement and says whether the batch rolled back or may have partially applied. The connection catalog refreshes after statements run.
-- **Cancel run** stops the current statement where the engine supports it. Oracle beta and D1 cannot cancel. Closing the dialog requires cancelling an active run first.
+- **Cancel run** stops the current statement where the engine supports it. Oracle beta, D1, and ClickHouse cannot cancel. Closing the dialog requires cancelling an active run first.
 
 Limits: up to 200 files, 2 MB per `.sql` file, 20 MB total, and 64 MB per `.zip` archive. SQL files must be UTF-8.
 
@@ -364,7 +368,7 @@ Click a sortable column header to sort ascending or descending. **Shift-click** 
 
 ## Chapter 9. Editing Rows
 
-Table editing is available only when the relation has a primary key and the connection is live. Views, materialized views, and keyless tables are read-only.
+Table editing is available only when the relation has a primary key and the connection is live. Views, materialized views, keyless tables, read-only connections, and D1, ClickHouse, and CockroachDB tables are read-only.
 
 ### Update a cell
 
@@ -420,7 +424,7 @@ The explorer toolbar has a **Dump database** button for live PostgreSQL, MySQL, 
 
 Choose **Full**, **Schema only**, or **Data only**, and optionally include DROP statements for plain SQL. Dumps write to a temporary file beside the destination and replace it only on success, so a failed dump never leaves a half-written file. Passwords are passed through `PGPASSWORD` or `MYSQL_PWD`, never as command-line arguments.
 
-The dump tool must be on `PATH`. Override the executable with `KOYO_PG_DUMP` for PostgreSQL or `KOYO_MYSQLDUMP` for MySQL and MariaDB. SQL Server, Oracle, and D1 connections do not support database dumps yet.
+The dump tool must be on `PATH`. Override the executable with `KOYO_PG_DUMP` for PostgreSQL or `KOYO_MYSQLDUMP` for MySQL and MariaDB. SQL Server, Oracle, D1, ClickHouse, and CockroachDB connections do not support database dumps yet.
 
 ---
 
@@ -683,7 +687,7 @@ Check the hostname, certificate, and server identity. **Disable TLS** only for t
 
 ### Table is read-only
 
-The relation has no primary key, is a view, or the connection is disconnected. Read-only tables can still be filtered, paged, and exported.
+The relation has no primary key, is a view, the connection is disconnected or marked read-only, or the engine is D1, ClickHouse, or CockroachDB. Read-only tables can still be filtered, paged, and exported.
 
 ### Apply failed
 

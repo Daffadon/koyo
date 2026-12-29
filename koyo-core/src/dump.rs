@@ -60,7 +60,11 @@ pub fn dump_backend(engine: Engine) -> Option<DumpBackend> {
         Engine::Postgres => Some(DumpBackend::PgDump),
         Engine::Mysql | Engine::Mariadb => Some(DumpBackend::MySqlDump),
         Engine::Sqlite => Some(DumpBackend::SqliteNative),
-        Engine::SqlServer | Engine::Oracle | Engine::D1 => None,
+        Engine::SqlServer
+        | Engine::Oracle
+        | Engine::D1
+        | Engine::ClickHouse
+        | Engine::CockroachDb => None,
     }
 }
 
@@ -524,6 +528,8 @@ mod tests {
             Some(DumpBackend::SqliteNative)
         );
         assert_eq!(dump_backend(Engine::Oracle), None);
+        assert_eq!(dump_backend(Engine::ClickHouse), None);
+        assert_eq!(dump_backend(Engine::CockroachDb), None);
         assert!(supports_custom_format(Engine::Postgres));
         assert!(!supports_custom_format(Engine::Mysql));
         assert_ne!(PG_DUMP_ENV, MYSQLDUMP_ENV);

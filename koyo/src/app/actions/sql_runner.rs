@@ -684,10 +684,14 @@ impl KoyoApp {
         if !dialog.running || dialog.cancelling {
             return;
         }
-        if matches!(dialog.engine, Engine::Oracle | Engine::D1) {
+        if matches!(
+            dialog.engine,
+            Engine::Oracle | Engine::D1 | Engine::ClickHouse
+        ) {
             dialog.error = match dialog.engine {
                 Engine::Oracle => "Oracle beta cannot cancel a running statement.".into(),
-                _ => "D1 cannot cancel a running statement.".into(),
+                Engine::D1 => "D1 cannot cancel a running statement.".into(),
+                _ => "ClickHouse cannot cancel a running statement.".into(),
             };
             cx.notify();
             return;

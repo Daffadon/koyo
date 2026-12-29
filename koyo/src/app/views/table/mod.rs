@@ -134,7 +134,12 @@ pub(super) fn render(
     let page = table.page.as_ref();
     let sort = table.sort.clone();
     let engine = tab.engine();
-    let cancel_supported = engine != Some(koyo_core::models::Engine::Oracle);
+    let cancel_supported = !matches!(
+        engine,
+        Some(koyo_core::models::Engine::Oracle)
+            | Some(koyo_core::models::Engine::D1)
+            | Some(koyo_core::models::Engine::ClickHouse)
+    );
     let has_staged = !table.staged.is_empty();
     let new_rows = table
         .staged

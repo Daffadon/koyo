@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::models::{ConnectionInfo, ConnectionProfile, Engine};
 use crate::sqlite::{self, SqliteSession};
-use crate::{d1, mssql, mysql, oracle, postgres};
+use crate::{clickhouse, d1, mssql, mysql, oracle, postgres};
 use rustls_tokio_postgres::{MakeRustlsConnect, config_platform_verifier};
 
 use super::pool::{
@@ -28,6 +28,7 @@ pub(super) struct OperationState {
 }
 
 pub(super) struct SessionEntry {
+    pub(super) engine: Engine,
     pub(super) session: Mutex<Option<DbSession>>,
     pub(super) cancel: Mutex<Option<CancelState>>,
     pub(super) postgres: Option<PostgresPool>,
@@ -37,11 +38,13 @@ pub(super) struct SessionEntry {
 }
 impl SessionEntry {
     fn new(
+        engine: Engine,
         session: DbSession,
         cancel: CancelState,
         connection_task: Option<tokio::task::JoinHandle<()>>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            engine,
             session: Mutex::new(Some(session)),
             cancel: Mutex::new(Some(cancel)),
             postgres: None,
@@ -51,8 +54,9 @@ impl SessionEntry {
         })
     }
 
-    fn new_postgres(pool: PostgresPool) -> Arc<Self> {
+    fn new_postgres(engine: Engine, pool: PostgresPool) -> Arc<Self> {
         Arc::new(Self {
+            engine,
             session: Mutex::new(None),
             cancel: Mutex::new(None),
             postgres: Some(pool),
@@ -62,8 +66,9 @@ impl SessionEntry {
         })
     }
 
-    fn new_pool(pool: EnginePool) -> Arc<Self> {
+    fn new_pool(engine: Engine, pool: EnginePool) -> Arc<Self> {
         Arc::new(Self {
+            engine,
             session: Mutex::new(None),
             cancel: Mutex::new(None),
             postgres: None,
@@ -104,6 +109,7 @@ impl SessionEntry {
 pub(super) enum DbSession {
     Sqlite(SqliteSession),
     D1(d1::D1Session),
+    ClickHouse(clickhouse::ClickHouseSession),
 }
 
 pub(super) struct QueryGuard<'a> {
@@ -168,13 +174,32 @@ pub async fn connect(
                 d1::connect(&profile.host, &profile.database, password).await?;
             manager.sessions.lock().await.insert(
                 session_id,
-                SessionEntry::new(DbSession::D1(session), CancelState::D1, None),
+                SessionEntry::new(Engine::D1, DbSession::D1(session), CancelState::D1, None),
             );
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
                 server_version,
                 current_user: "d1".to_string(),
+            });
+        }
+        Engine::ClickHouse => {
+            let (session, server_version, current_user) =
+                clickhouse::connect(&profile, password).await?;
+            manager.sessions.lock().await.insert(
+                session_id,
+                SessionEntry::new(
+                    Engine::ClickHouse,
+                    DbSession::ClickHouse(session),
+                    CancelState::ClickHouse,
+                    None,
+                ),
+            );
+            return Ok(ConnectionInfo {
+                session_id,
+                profile,
+                server_version,
+                current_user,
             });
         }
         Engine::Sqlite => {
@@ -184,7 +209,7 @@ pub async fn connect(
             };
             manager.sessions.lock().await.insert(
                 session_id,
-                SessionEntry::new(DbSession::Sqlite(session), cancel, None),
+                SessionEntry::new(Engine::Sqlite, DbSession::Sqlite(session), cancel, None),
             );
             return Ok(ConnectionInfo {
                 session_id,
@@ -209,7 +234,7 @@ pub async fn connect(
                 .sessions
                 .lock()
                 .await
-                .insert(session_id, SessionEntry::new_pool(pool));
+                .insert(session_id, SessionEntry::new_pool(profile.engine, pool));
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
@@ -233,7 +258,7 @@ pub async fn connect(
                 .sessions
                 .lock()
                 .await
-                .insert(session_id, SessionEntry::new_pool(pool));
+                .insert(session_id, SessionEntry::new_pool(Engine::SqlServer, pool));
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
@@ -256,7 +281,7 @@ pub async fn connect(
                 .sessions
                 .lock()
                 .await
-                .insert(session_id, SessionEntry::new_pool(pool));
+                .insert(session_id, SessionEntry::new_pool(Engine::Oracle, pool));
             return Ok(ConnectionInfo {
                 session_id,
                 profile,
@@ -264,7 +289,7 @@ pub async fn connect(
                 current_user,
             });
         }
-        Engine::Postgres => {}
+        Engine::Postgres | Engine::CockroachDb => {}
     }
 
     let mut config = tokio_postgres::Config::new();
@@ -282,19 +307,21 @@ pub async fn connect(
 
     let (client, connection_task) = open_postgres_connection(&config, profile.ssl_mode).await?;
 
+    let details_sql = if profile.engine.is_cockroach() {
+        "SELECT current_user, version()"
+    } else {
+        "SELECT current_user, current_setting('server_version')"
+    };
     let row = client
-        .query_one(
-            "SELECT current_user, current_setting('server_version')",
-            &[],
-        )
+        .query_one(details_sql, &[])
         .await
-        .map_err(|error| format!("Could not read PostgreSQL server details: {error}"))?;
+        .map_err(|error| format!("Could not read server details: {error}"))?;
     let current_user: String = row
         .try_get(0)
-        .map_err(|error| format!("Could not read current PostgreSQL user: {error}"))?;
+        .map_err(|error| format!("Could not read current user: {error}"))?;
     let server_version: String = row
         .try_get(1)
-        .map_err(|error| format!("Could not read PostgreSQL server version: {error}"))?;
+        .map_err(|error| format!("Could not read server version: {error}"))?;
 
     let permits = Arc::new(Semaphore::new(POSTGRES_POOL_MAX));
     let cancel = CancelState::Postgres {
@@ -318,7 +345,7 @@ pub async fn connect(
         .sessions
         .lock()
         .await
-        .insert(session_id, SessionEntry::new_postgres(pool));
+        .insert(session_id, SessionEntry::new_postgres(profile.engine, pool));
     Ok(ConnectionInfo {
         session_id,
         profile,
@@ -446,6 +473,7 @@ pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), Stri
         match session {
             DbSession::Sqlite(sqlite_session) => sqlite::ping(sqlite_session).await,
             DbSession::D1(d1_session) => d1::ping(d1_session).await,
+            DbSession::ClickHouse(clickhouse_session) => clickhouse::ping(clickhouse_session).await,
         }
     };
     tokio::time::timeout(Duration::from_secs(2), ping)
@@ -491,7 +519,7 @@ pub async fn is_session_busy(manager: &SessionManager, session_id: Uuid) -> Resu
         DbSession::Sqlite(sqlite_session) => Ok(sqlite::has_open_transaction(sqlite_session)
             .await
             .unwrap_or(true)),
-        DbSession::D1(_) => Ok(false),
+        DbSession::D1(_) | DbSession::ClickHouse(_) => Ok(false),
     }
 }
 
@@ -501,6 +529,9 @@ pub async fn is_session_busy(manager: &SessionManager, session_id: Uuid) -> Resu
 pub async fn transaction_open(manager: &SessionManager, session_id: Uuid) -> Result<bool, String> {
     let entry = get_session(manager, session_id).await?;
     if let Some(pool) = &entry.postgres {
+        if entry.engine.is_cockroach() {
+            return Ok(entry.postgres_transaction_open());
+        }
         return pool
             .run(&entry.operations, Uuid::new_v4(), None, |client, _| {
                 Box::pin(async move { postgres::postgres_transaction_assigned(client).await })
@@ -516,7 +547,7 @@ pub async fn transaction_open(manager: &SessionManager, session_id: Uuid) -> Res
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => sqlite::has_open_transaction(sqlite_session).await,
-        DbSession::D1(_) => Ok(false),
+        DbSession::D1(_) | DbSession::ClickHouse(_) => Ok(false),
     }
 }
 
@@ -577,5 +608,6 @@ pub(super) async fn send_cancel(cancel: &CancelState) -> Result<(), String> {
         CancelState::Oracle => oracle::cancel_query(),
         // Dropping the HTTPS future is the cancellation for D1.
         CancelState::D1 => Ok(()),
+        CancelState::ClickHouse => Err("ClickHouse cannot cancel a running statement.".into()),
     }
 }

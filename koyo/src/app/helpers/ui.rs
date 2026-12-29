@@ -46,7 +46,7 @@ pub(crate) fn apply_defaults(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (host, port, database, database_placeholder, username, sqlite_disabled, sqlite_path) =
+    let (host, port, database, database_placeholder, username, tls_disabled, sqlite_path) =
         match engine {
             Engine::Postgres => (
                 "localhost",
@@ -80,6 +80,24 @@ pub(crate) fn apply_defaults(
             ),
             Engine::Sqlite => ("", 0, "", "database name", "", true, ""),
             Engine::D1 => ("", 0, "", "database ID", "", false, ""),
+            Engine::ClickHouse => (
+                "localhost",
+                8123,
+                "default",
+                "database name",
+                "default",
+                true,
+                "",
+            ),
+            Engine::CockroachDb => (
+                "localhost",
+                26257,
+                "defaultdb",
+                "database name",
+                "root",
+                false,
+                "",
+            ),
         };
     set_input(&dialog.url, "", window, cx);
     set_input(&dialog.host, host, window, cx);
@@ -90,7 +108,7 @@ pub(crate) fn apply_defaults(
     set_input(&dialog.username, username, window, cx);
     set_input(&dialog.sqlite_path, sqlite_path, window, cx);
     set_input(&dialog.password, "", window, cx);
-    dialog.ssl_disable = sqlite_disabled;
+    dialog.ssl_disable = tls_disabled;
     if engine.is_d1() {
         set_placeholder(&dialog.host, "Account ID", window, cx);
         set_placeholder(&dialog.password, "API token", window, cx);

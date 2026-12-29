@@ -1,3 +1,5 @@
+mod clickhouse;
+mod cockroach;
 pub mod common;
 mod d1;
 pub mod database;

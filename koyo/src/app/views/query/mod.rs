@@ -96,7 +96,10 @@ pub(super) fn render(
     let mono = cx.theme().mono_font_family.clone();
     let running = query.running;
     let cancelling = query.cancelling;
-    let cancel_supported = !matches!(engine, Some(Engine::Oracle) | Some(Engine::D1));
+    let cancel_supported = !matches!(
+        engine,
+        Some(Engine::Oracle) | Some(Engine::D1) | Some(Engine::ClickHouse)
+    );
     let error = query.error.clone();
     let duration = query.duration_ms;
     let memory = query.memory_bytes;
@@ -588,35 +591,45 @@ pub(super) fn render(
                                 .child("Oracle beta cannot cancel")
                                 .into_any_element()
                         })
-                        .when(connected && transaction_open, |this| {
-                            this.child(
-                                Button::new(("commit-transaction", tab_id))
-                                    .secondary()
-                                    .compact()
-                                    .label("Commit")
-                                    .tooltip("Commit the open transaction")
-                                    .disabled(running)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.commit_transaction(tab_id, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("rollback-transaction", tab_id))
-                                    .ghost()
-                                    .compact()
-                                    .label("Rollback")
-                                    .tooltip("Roll back the open transaction")
-                                    .disabled(running)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.rollback_transaction(tab_id, cx);
-                                    })),
-                            )
-                        })
+                        .when(
+                            connected
+                                && transaction_open
+                                && !matches!(engine, Some(Engine::ClickHouse)),
+                            |this| {
+                                this.child(
+                                    Button::new(("commit-transaction", tab_id))
+                                        .secondary()
+                                        .compact()
+                                        .label("Commit")
+                                        .tooltip("Commit the open transaction")
+                                        .disabled(running)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.commit_transaction(tab_id, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("rollback-transaction", tab_id))
+                                        .ghost()
+                                        .compact()
+                                        .label("Rollback")
+                                        .tooltip("Roll back the open transaction")
+                                        .disabled(running)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.rollback_transaction(tab_id, cx);
+                                        })),
+                                )
+                            },
+                        )
                         .when(
                             connected
                                 && !read_only_connection
                                 && !transaction_open
-                                && !matches!(engine, Some(Engine::Oracle) | Some(Engine::D1)),
+                                && !matches!(
+                                    engine,
+                                    Some(Engine::Oracle)
+                                        | Some(Engine::D1)
+                                        | Some(Engine::ClickHouse)
+                                ),
                             |this| {
                                 this.child(
                                     Button::new(("begin-transaction", tab_id))

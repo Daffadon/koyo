@@ -7,7 +7,7 @@
 **One calm window for every database you work in.**
 
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-4C6EF5?style=flat-square)](#install)
-[![Engines](https://img.shields.io/badge/engines-6%20databases-2F9E44?style=flat-square)](#engines)
+[![Engines](https://img.shields.io/badge/engines-9%20databases-2F9E44?style=flat-square)](#engines)
 [![Native](https://img.shields.io/badge/runtime-native%20%C2%B7%20no%20webview-000000?style=flat-square)](#why-koyo)
 
 [Install](#install) · [Features](#features) · [Engines](#engines) · [Security](#private-by-default) · [Build](#build-from-source)
@@ -18,7 +18,7 @@
 
 Koyo is a desktop database client for people who spend their day in SQL. It opens like a native app, because it is one: no browser engine, no JavaScript runtime, no web frontend between you and your data.
 
-Keep PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, and Cloudflare D1 connections open side by side. Switch between them in one window, keep a query next to the table it reads, and let the assistant answer schema questions without ever seeing your rows.
+Keep PostgreSQL, CockroachDB, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, SQLite, and Cloudflare D1 connections open side by side. Switch between them in one window, keep a query next to the table it reads, and let the assistant answer schema questions without ever seeing your rows.
 
 It is built for long sessions: compact, quiet, and fast enough that the interface never becomes the work.
 
@@ -68,6 +68,8 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 | SQL Server | `tiberius` + rustls | SQL authentication; cancel ends the session |
 | Oracle | `oracledb` (beta) | No Instant Client needed; no cancel |
 | Cloudflare D1 | REST API | Read-only table grid; run writes from SQL |
+| ClickHouse | HTTP JSONCompact interface | Read-only table grid, query, explain; no cancel or transactions |
+| CockroachDB | `tokio-postgres` + rustls | PostgreSQL wire protocol; read-only table grid, query, explain, transactions |
 
 ## Install
 
@@ -171,6 +173,8 @@ Build each platform on its own host. A Windows release cannot be cross-compiled 
 - Explain plans are not supported for Oracle beta yet.
 - Query results are capped at 1,000 rows; table pages at 100 rows.
 - SQL Server cancel closes the session; reconnect to continue.
+- ClickHouse tables, D1 tables, and CockroachDB tables open read-only in the grid; use SQL for writes.
+- ClickHouse does not support transactions or query cancellation.
 - Binary editing is not supported.
 
 ## Documentation

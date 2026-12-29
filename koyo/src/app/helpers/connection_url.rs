@@ -20,15 +20,18 @@ pub(crate) struct ConnectionUrl {
 pub(crate) fn parse_connection_url(input: &str) -> Result<ConnectionUrl, String> {
     let url =
         url::Url::parse(input.trim()).map_err(|_| "Enter a valid connection URL.".to_string())?;
-    let (engine, default_port) = match url.scheme() {
-        "postgres" | "postgresql" => (Engine::Postgres, 5432),
-        "mysql" => (Engine::Mysql, 3306),
-        "mariadb" => (Engine::Mariadb, 3306),
-        "sqlserver" | "mssql" => (Engine::SqlServer, 1433),
-        "oracle" => (Engine::Oracle, 1521),
+    let (engine, default_port, plain_http) = match url.scheme() {
+        "postgres" | "postgresql" => (Engine::Postgres, 5432, false),
+        "mysql" => (Engine::Mysql, 3306, false),
+        "mariadb" => (Engine::Mariadb, 3306, false),
+        "sqlserver" | "mssql" => (Engine::SqlServer, 1433, false),
+        "oracle" => (Engine::Oracle, 1521, false),
+        "clickhouse" => (Engine::ClickHouse, 8123, true),
+        "clickhouses" => (Engine::ClickHouse, 8443, false),
+        "cockroachdb" | "cockroach" | "crdb" => (Engine::CockroachDb, 26257, false),
         scheme => {
             return Err(format!(
-                "No engine for \"{scheme}://\". Supported: postgres://, mysql://, mariadb://, sqlserver://, oracle://."
+                "No engine for \"{scheme}://\". Supported: postgres://, mysql://, mariadb://, sqlserver://, oracle://, clickhouse://, cockroachdb://."
             ));
         }
     };
@@ -54,7 +57,7 @@ pub(crate) fn parse_connection_url(input: &str) -> Result<ConnectionUrl, String>
         database: decode(url.path().trim_start_matches('/')),
         username: decode(url.username()),
         password: url.password().map(decode).unwrap_or_default(),
-        ssl_disable: disabled,
+        ssl_disable: disabled || plain_http,
     })
 }
 
@@ -121,6 +124,25 @@ mod tests {
         assert_eq!(mssql.engine, koyo_core::models::Engine::SqlServer);
         assert_eq!(mssql.database, "master");
         assert!(mssql.ssl_disable);
+
+        let clickhouse =
+            parse_connection_url("clickhouse://analyst:secret@ch:8123/events").expect("clickhouse");
+        assert_eq!(clickhouse.engine, koyo_core::models::Engine::ClickHouse);
+        assert_eq!(clickhouse.port, 8123);
+        assert_eq!(clickhouse.database, "events");
+        assert!(clickhouse.ssl_disable);
+
+        let clickhouses =
+            parse_connection_url("clickhouses://analyst@ch/events").expect("clickhouses");
+        assert_eq!(clickhouses.engine, koyo_core::models::Engine::ClickHouse);
+        assert_eq!(clickhouses.port, 8443);
+        assert!(!clickhouses.ssl_disable);
+
+        let cockroach =
+            parse_connection_url("cockroachdb://root@db:26257/defaultdb").expect("cockroach");
+        assert_eq!(cockroach.engine, koyo_core::models::Engine::CockroachDb);
+        assert_eq!(cockroach.port, 26257);
+        assert_eq!(cockroach.database, "defaultdb");
     }
 
     #[test]

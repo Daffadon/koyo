@@ -701,6 +701,9 @@ pub(crate) fn transaction_available(engine: Engine, files: &[SqlScriptFile]) -> 
 pub(crate) fn transaction_hint(engine: Engine, files: &[SqlScriptFile]) -> String {
     if !sql_script::supports_transactional_script(engine) {
         return match engine {
+            Engine::ClickHouse => {
+                "ClickHouse does not support transactions; statements commit as they finish.".into()
+            }
             Engine::Mysql | Engine::Mariadb => {
                 "DDL commits immediately on MySQL/MariaDB; a failed script can leave partial changes.".into()
             }
@@ -844,6 +847,11 @@ mod tests {
         assert!(!transaction_available(Engine::Mysql, &plain));
         assert!(!transaction_available(Engine::Oracle, &plain));
         assert!(!transaction_available(Engine::D1, &plain));
+        assert!(transaction_available(Engine::CockroachDb, &plain));
+        assert!(!transaction_available(Engine::ClickHouse, &plain));
+        assert!(
+            transaction_hint(Engine::ClickHouse, &plain).contains("does not support transactions")
+        );
 
         let explicit = vec![file(
             "0001_init.sql",

@@ -185,7 +185,7 @@ pub async fn run_script(
 
     if transactional {
         let begin_sql = match engine {
-            Engine::Postgres | Engine::Sqlite => "BEGIN",
+            Engine::Postgres | Engine::CockroachDb | Engine::Sqlite => "BEGIN",
             Engine::SqlServer => "BEGIN TRANSACTION",
             _ => unreachable!("checked by supports_transactional_script"),
         };

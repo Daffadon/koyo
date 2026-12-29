@@ -24,6 +24,8 @@ pub async fn dump_sqlite(
         DbSession::Sqlite(sqlite_session) => {
             sqlite::dump_sql(sqlite_session, output, options).await
         }
-        DbSession::D1(_) => Err("SQLite dump is not available for D1 sessions.".into()),
+        DbSession::D1(_) | DbSession::ClickHouse(_) => {
+            Err("SQLite dump is not available for this session.".into())
+        }
     }
 }

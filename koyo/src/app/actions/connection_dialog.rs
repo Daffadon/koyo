@@ -47,7 +47,7 @@ impl ConnectionDialog {
             username,
             password,
             sqlite_path,
-            ssl_disable: engine.is_sqlite(),
+            ssl_disable: engine.is_sqlite() || engine.is_clickhouse(),
             color: String::new(),
             read_only: false,
             busy: false,
