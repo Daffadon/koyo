@@ -10,7 +10,9 @@ use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
 use koyo_core::models::Engine;
 
 use super::widgets::{button_tooltip, input_box, search_input};
-use crate::app::{ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label};
+use crate::app::{
+    ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label, sort_profiles_by_recency,
+};
 
 const ENGINES: [Engine; 7] = [
     Engine::Postgres,
@@ -82,7 +84,7 @@ pub(super) fn render_dialog(
         .value()
         .trim()
         .to_lowercase();
-    let visible = app
+    let mut visible = app
         .profiles
         .iter()
         .filter(|profile| {
@@ -98,6 +100,7 @@ pub(super) fn render_dialog(
         })
         .cloned()
         .collect::<Vec<_>>();
+    sort_profiles_by_recency(&mut visible, &app.settings.recent_profiles);
     let editing_name = dialog
         .editing
         .and_then(|id| app.profiles.iter().find(|profile| profile.id == id))

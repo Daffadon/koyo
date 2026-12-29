@@ -680,6 +680,7 @@ pub(crate) struct SettingsState {
     pub(crate) query_timeout_secs: u64,
     pub(crate) history_limit: usize,
     pub(crate) history: Vec<QueryHistoryEntry>,
+    pub(crate) recent_profiles: Vec<String>,
     pub(crate) history_filter: Entity<InputState>,
     pub(crate) history_collapsed: bool,
     pub(crate) history_scroll: ScrollHandle,

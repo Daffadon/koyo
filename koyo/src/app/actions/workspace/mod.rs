@@ -112,6 +112,8 @@ impl KoyoApp {
         let ai_seed = AiConfig::parse(&ai_config_json)
             .or_else(|_| AiConfig::parse(DEFAULT_AI_CONFIG))
             .expect("default AI config parses");
+        let mut recent_profiles = saved.recent_profiles.clone();
+        retain_known_recent_profiles(&mut recent_profiles, &profiles);
         let explorer_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search tables"));
         let profile_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search saved connections"));
@@ -187,6 +189,7 @@ impl KoyoApp {
                     .history_limit
                     .clamp(MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT),
                 history: saved.history.clone(),
+                recent_profiles,
                 history_filter,
                 history_collapsed: saved.history_collapsed,
                 history_scroll: ScrollHandle::new(),

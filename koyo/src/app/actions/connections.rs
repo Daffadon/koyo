@@ -202,6 +202,25 @@ impl KoyoApp {
         self.connect_profile_with_origin(profile_id, target, origin, None, window, cx);
     }
 
+    /// Keep the most recently opened saved connection first in the picker and
+    /// sidebar, and persist the order for the next launch.
+    fn note_profile_used(&mut self, profile_id: Uuid, cx: &mut Context<Self>) {
+        let id = profile_id.to_string();
+        if self
+            .settings
+            .recent_profiles
+            .first()
+            .is_some_and(|current| current == &id)
+        {
+            return;
+        }
+        self.settings
+            .recent_profiles
+            .retain(|current| current != &id);
+        self.settings.recent_profiles.insert(0, id);
+        self.persist_state(cx);
+    }
+
     /// Connect on behalf of the MCP Agent Bridge. The connection becomes a
     /// background tab owned by the explorer, and the caller awaits completion.
     pub(crate) fn connect_profile_for_bridge(
@@ -248,6 +267,7 @@ impl KoyoApp {
             cx.notify();
             return;
         };
+        self.note_profile_used(profile.id, cx);
 
         if origin == ConnectOrigin::Bridge {
             // The bridge may call connect repeatedly. Reuse a live tab or wake

@@ -4,7 +4,7 @@ use gpui_kit::component::{IconName, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{KoyoApp, NAME, Palette, TabBody};
+use crate::app::{KoyoApp, NAME, Palette, TabBody, profile_order_by_recency};
 
 mod connections;
 mod history;
@@ -77,11 +77,7 @@ impl KoyoApp {
                     }),
             )
             .collect::<Vec<_>>();
-        let saved_order = self
-            .profiles
-            .iter()
-            .map(|profile| profile.id)
-            .collect::<Vec<_>>();
+        let saved_order = profile_order_by_recency(&self.profiles, &self.settings.recent_profiles);
         let connection_rows = merge_connection_entries(candidates, &saved_order);
         let history_panel =
             self.render_history_panel(0, history, &history_search, &history_indices, palette, cx);
@@ -235,11 +231,7 @@ impl KoyoApp {
                 connecting: false,
             });
         }
-        let saved_order = self
-            .profiles
-            .iter()
-            .map(|profile| profile.id)
-            .collect::<Vec<_>>();
+        let saved_order = profile_order_by_recency(&self.profiles, &self.settings.recent_profiles);
         let connection_rows = merge_connection_entries(candidates, &saved_order);
         let selected_profile = connection
             .as_ref()
