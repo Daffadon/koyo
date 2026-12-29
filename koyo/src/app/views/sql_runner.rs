@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use koyo_core::models::Engine;
 
-use super::widgets::keyboard_row;
+use super::widgets::{keyboard_row, render_modal};
 use crate::app::*;
 
 const PREVIEW_MAX_LINES: usize = 200;
@@ -617,143 +617,118 @@ pub(super) fn render(
         )
     };
 
-    div()
-        .id("sql-runner-overlay")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
+    let header = h_flex()
         .items_center()
-        .justify_center()
-        .track_focus(&dialog.focus)
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                this.close_sql_runner(window, cx);
-            }
-        }))
-        .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-            let paths = paths.paths().to_vec();
-            this.sql_runner_add_paths(&paths, cx);
-        }))
+        .justify_between()
+        .gap_3()
+        .px_5()
+        .py_4()
+        .border_b_1()
+        .border_color(palette.border)
         .child(
-            div()
-                .id("sql-runner-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_sql_runner(window, cx);
-                })),
-        )
-        .child(
-            v_flex()
-                .relative()
-                .occlude()
-                .w(px(760.0))
-                .max_w(relative(0.94))
-                .max_h(relative(0.92))
-                .when(!files_empty, |this| this.h(px(620.0)))
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .shadow_lg()
-                .overflow_hidden()
+            h_flex()
+                .items_center()
+                .gap_3()
+                .min_w(px(0.0))
                 .child(
-                    h_flex()
+                    div()
+                        .flex()
                         .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .px_5()
-                        .py_4()
-                        .border_b_1()
-                        .border_color(palette.border)
+                        .justify_center()
+                        .size(px(34.0))
+                        .rounded_md()
+                        .bg(palette.accent_soft)
                         .child(
-                            h_flex()
-                                .items_center()
-                                .gap_3()
-                                .min_w(px(0.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(px(34.0))
-                                        .rounded_md()
-                                        .bg(palette.accent_soft)
-                                        .child(
-                                            Icon::new(LucideIconName::FileUp)
-                                                .with_size(Size::Medium)
-                                                .text_color(palette.accent),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .min_w(px(0.0))
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child("Run SQL files"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(palette.muted)
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .child(subtitle),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            Button::new("sql-runner-header-close")
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .accessibility_label("Close SQL files")
-                                .disabled(running)
-                                .tooltip(if running {
-                                    "Cancel the run before closing"
-                                } else {
-                                    "Close"
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_sql_runner(window, cx);
-                                })),
+                            Icon::new(LucideIconName::FileUp)
+                                .with_size(Size::Medium)
+                                .text_color(palette.accent),
                         ),
                 )
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .gap_3()
-                        .px_5()
-                        .py_4()
-                        .overflow_hidden()
-                        .when_some(summary, |this, summary| this.child(summary))
-                        .when_some(error_row, |this, row| this.child(row))
-                        .when_some(notice_row, |this, row| this.child(row))
-                        .child(drop_zone)
-                        .when_some(files_panel, |this, panel| this.child(panel)),
-                )
-                .child(
-                    h_flex()
-                        .items_end()
-                        .justify_between()
-                        .gap_4()
-                        .px_5()
-                        .py_3()
-                        .border_t_1()
-                        .border_color(palette.border)
-                        .child(footer_left)
-                        .child(footer_right),
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Run SQL files"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.muted)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(subtitle),
+                        ),
                 ),
         )
-        .into_any_element()
+        .child(
+            Button::new("sql-runner-header-close")
+                .ghost()
+                .compact()
+                .icon(IconName::Close)
+                .accessibility_label("Close SQL files")
+                .disabled(running)
+                .tooltip(if running {
+                    "Cancel the run before closing"
+                } else {
+                    "Close"
+                })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close_sql_runner(window, cx);
+                })),
+        );
+    let body = v_flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap_3()
+        .px_5()
+        .py_4()
+        .overflow_hidden()
+        .when_some(summary, |this, summary| this.child(summary))
+        .when_some(error_row, |this, row| this.child(row))
+        .when_some(notice_row, |this, row| this.child(row))
+        .child(drop_zone)
+        .when_some(files_panel, |this, panel| this.child(panel));
+    let footer = h_flex()
+        .items_end()
+        .justify_between()
+        .gap_4()
+        .px_5()
+        .py_3()
+        .border_t_1()
+        .border_color(palette.border)
+        .child(footer_left)
+        .child(footer_right);
+    let on_drop = cx.listener(|this, paths: &ExternalPaths, _, cx| {
+        let paths = paths.paths().to_vec();
+        this.sql_runner_add_paths(&paths, cx);
+    });
+
+    render_modal(
+        "sql-runner-overlay",
+        "sql-runner-backdrop",
+        palette,
+        cx,
+        |this: &mut KoyoApp, window: &mut Window, cx: &mut Context<KoyoApp>| {
+            this.close_sql_runner(window, cx)
+        },
+        |overlay| {
+            overlay
+                .track_focus(&dialog.focus)
+                .on_drop::<ExternalPaths>(on_drop)
+        },
+        |card| {
+            card.w(px(760.0))
+                .max_h(relative(0.92))
+                .when(!files_empty, |this| this.h(px(620.0)))
+                .child(header)
+                .child(body)
+                .child(footer)
+        },
+    )
 }
 
 fn render_preview(

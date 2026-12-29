@@ -402,6 +402,104 @@ pub(super) fn field_label(label: &'static str, palette: &Palette) -> impl IntoEl
     div().text_xs().text_color(palette.muted).child(label)
 }
 
+/// Shared modal frame: dimmed click-to-close backdrop, Escape-to-close overlay,
+/// and a centered card. Callers configure the card's size and contents.
+pub(super) fn render_modal<F, O, C>(
+    overlay_id: &'static str,
+    backdrop_id: &'static str,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+    on_close: F,
+    configure_overlay: O,
+    configure_card: C,
+) -> AnyElement
+where
+    F: Fn(&mut KoyoApp, &mut Window, &mut Context<KoyoApp>) + Copy + 'static,
+    O: FnOnce(gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div>,
+    C: FnOnce(Div) -> Div,
+{
+    let overlay = configure_overlay(
+        div()
+            .id(overlay_id)
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center(),
+    );
+    overlay
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                on_close(this, window, cx);
+            }
+        }))
+        .child(
+            div()
+                .id(backdrop_id)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    on_close(this, window, cx);
+                })),
+        )
+        .child(configure_card(
+            v_flex()
+                .relative()
+                .occlude()
+                .max_w(relative(0.94))
+                .rounded_lg()
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.background)
+                .shadow_lg()
+                .overflow_hidden(),
+        ))
+        .into_any_element()
+}
+
+/// Standard modal header with title, subtitle, and a caller-supplied close
+/// button. `truncate` keeps long subtitles on one line in constrained headers.
+pub(super) fn modal_header(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    truncate: bool,
+    palette: &Palette,
+    close: AnyElement,
+) -> AnyElement {
+    h_flex()
+        .items_center()
+        .justify_between()
+        .px_5()
+        .py_4()
+        .border_b_1()
+        .border_color(palette.border)
+        .child(
+            v_flex()
+                .when(truncate, |this| this.min_w(px(0.0)))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.muted)
+                        .when(truncate, |this| {
+                            this.overflow_hidden().whitespace_nowrap().text_ellipsis()
+                        })
+                        .child(subtitle.into()),
+                ),
+        )
+        .child(close)
+        .into_any_element()
+}
+
 /// Shared surface for text inputs: a quiet recessed well with a subtle edge
 /// that takes the theme accent on focus (the focus border uses `theme.ring`).
 pub(super) fn style_input<T: Styled>(element: T, palette: &Palette) -> T {

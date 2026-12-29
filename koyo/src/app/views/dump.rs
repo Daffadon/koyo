@@ -1,4 +1,3 @@
-use gpui_kit::InteractiveElement;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -8,7 +7,7 @@ use gpui_kit::*;
 use koyo_core::dump::{DumpFormat, DumpScope, supports_custom_format};
 use koyo_core::models::Engine;
 
-use super::widgets::{field_label, input_field};
+use super::widgets::{field_label, input_field, modal_header, render_modal};
 use crate::app::*;
 
 const SCOPES: [(DumpScope, &str); 3] = [
@@ -83,168 +82,111 @@ pub(super) fn render_dump(
         "Adds DROP ... IF EXISTS before recreating schema objects."
     };
 
-    div()
-        .id("dump-overlay")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
+    let header = modal_header(
+        "Dump database",
+        format!("{} · {}", dialog.profile_name, dialog.profile.database),
+        true,
+        palette,
+        Button::new("dump-close")
+            .ghost()
+            .compact()
+            .icon(IconName::Close)
+            .accessibility_label("Close database dump")
+            .tooltip("Close")
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.close_dump(window, cx);
-            }
-        }))
+            }))
+            .into_any_element(),
+    );
+    let body = v_flex()
+        .gap_3()
+        .px_5()
+        .py_4()
+        .child(
+            h_flex()
+                .items_end()
+                .gap_2()
+                .child(div().flex_1().min_w(px(0.0)).child(input_field(
+                    "Save to",
+                    &dialog.path,
+                    false,
+                    palette,
+                )))
+                .child(
+                    Button::new("dump-browse")
+                        .secondary()
+                        .label("Browse...")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.browse_dump_path(cx);
+                        })),
+                ),
+        )
+        .child(field_label("Scope", palette))
+        .child(scope_buttons)
+        .when_some(format_buttons, |this, format_buttons| {
+            this.child(field_label("Format", palette))
+                .child(format_buttons)
+        })
+        .child(
+            Checkbox::new("dump-clean")
+                .checked(dialog.clean && clean_available)
+                .label("Include DROP statements")
+                .disabled(!clean_available)
+                .tooltip(clean_tooltip)
+                .on_change(cx.listener(|this, checked, _, cx| {
+                    this.set_dump_clean(*checked, cx);
+                })),
+        )
         .child(
             div()
-                .id("dump-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
+                .text_xs()
+                .text_color(palette.muted)
+                .whitespace_normal()
+                .child(dump_method_note(engine)),
+        )
+        .when(!dialog.error.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(palette.danger)
+                    .whitespace_normal()
+                    .child(dialog.error.clone()),
+            )
+        });
+    let footer = h_flex()
+        .justify_end()
+        .gap_2()
+        .px_5()
+        .py_3()
+        .border_t_1()
+        .border_color(palette.border)
+        .child(
+            Button::new("dump-cancel")
+                .secondary()
+                .label("Cancel")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_dump(window, cx);
                 })),
         )
         .child(
-            v_flex()
-                .relative()
-                .occlude()
-                .w(px(560.0))
-                .max_w(relative(0.94))
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .px_5()
-                        .py_4()
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .child(
-                            v_flex()
-                                .min_w(px(0.0))
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Dump database"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.muted)
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(format!(
-                                            "{} · {}",
-                                            dialog.profile_name, dialog.profile.database
-                                        )),
-                                ),
-                        )
-                        .child(
-                            Button::new("dump-close")
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .accessibility_label("Close database dump")
-                                .tooltip("Close")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_dump(window, cx);
-                                })),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .px_5()
-                        .py_4()
-                        .child(
-                            h_flex()
-                                .items_end()
-                                .gap_2()
-                                .child(div().flex_1().min_w(px(0.0)).child(input_field(
-                                    "Save to",
-                                    &dialog.path,
-                                    false,
-                                    palette,
-                                )))
-                                .child(
-                                    Button::new("dump-browse")
-                                        .secondary()
-                                        .label("Browse...")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.browse_dump_path(cx);
-                                        })),
-                                ),
-                        )
-                        .child(field_label("Scope", palette))
-                        .child(scope_buttons)
-                        .when_some(format_buttons, |this, format_buttons| {
-                            this.child(field_label("Format", palette))
-                                .child(format_buttons)
-                        })
-                        .child(
-                            Checkbox::new("dump-clean")
-                                .checked(dialog.clean && clean_available)
-                                .label("Include DROP statements")
-                                .disabled(!clean_available)
-                                .tooltip(clean_tooltip)
-                                .on_change(cx.listener(|this, checked, _, cx| {
-                                    this.set_dump_clean(*checked, cx);
-                                })),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.muted)
-                                .whitespace_normal()
-                                .child(dump_method_note(engine)),
-                        )
-                        .when(!dialog.error.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.danger)
-                                    .whitespace_normal()
-                                    .child(dialog.error.clone()),
-                            )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .px_5()
-                        .py_3()
-                        .border_t_1()
-                        .border_color(palette.border)
-                        .child(
-                            Button::new("dump-cancel")
-                                .secondary()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_dump(window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("dump-start")
-                                .primary()
-                                .icon(IconName::ArrowDown)
-                                .label("Dump database")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.start_dump(window, cx);
-                                })),
-                        ),
-                ),
-        )
-        .into_any_element()
+            Button::new("dump-start")
+                .primary()
+                .icon(IconName::ArrowDown)
+                .label("Dump database")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.start_dump(window, cx);
+                })),
+        );
+
+    render_modal(
+        "dump-overlay",
+        "dump-backdrop",
+        palette,
+        cx,
+        |this: &mut KoyoApp, window: &mut Window, cx: &mut Context<KoyoApp>| {
+            this.close_dump(window, cx)
+        },
+        |overlay| overlay,
+        |card| card.w(px(560.0)).child(header).child(body).child(footer),
+    )
 }

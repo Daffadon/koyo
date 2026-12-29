@@ -1,11 +1,10 @@
-use gpui_kit::InteractiveElement;
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::widgets::{field_label, input_field};
+use super::widgets::{field_label, input_field, modal_header, render_modal};
 use crate::app::*;
 
 const SCOPES: [(ExportScope, &str); 4] = [
@@ -77,144 +76,90 @@ pub(super) fn render_export(
             .into_any_element(),
     };
 
-    div()
-        .id("export-overlay")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
+    let header = modal_header(
+        "Download CSV",
+        dialog.title.clone(),
+        true,
+        palette,
+        Button::new("export-close")
+            .ghost()
+            .compact()
+            .icon(IconName::Close)
+            .accessibility_label("Close CSV download")
+            .tooltip("Close")
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.close_table_export(window, cx);
-            }
-        }))
+            }))
+            .into_any_element(),
+    );
+    let body = v_flex()
+        .gap_3()
+        .px_5()
+        .py_4()
         .child(
-            div()
-                .id("export-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
+            h_flex()
+                .items_end()
+                .gap_2()
+                .child(div().flex_1().min_w(px(0.0)).child(input_field(
+                    "Save to",
+                    &dialog.path,
+                    false,
+                    palette,
+                )))
+                .child(
+                    Button::new("export-browse")
+                        .secondary()
+                        .label("Browse...")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.browse_table_export_path(window, cx);
+                        })),
+                ),
+        )
+        .child(field_label("Pages", palette))
+        .child(scope_buttons)
+        .child(detail)
+        .when(!dialog.error.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(palette.danger)
+                    .child(dialog.error.clone()),
+            )
+        });
+    let footer = h_flex()
+        .justify_end()
+        .gap_2()
+        .px_5()
+        .py_3()
+        .border_t_1()
+        .border_color(palette.border)
+        .child(
+            Button::new("export-cancel")
+                .secondary()
+                .label("Cancel")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_table_export(window, cx);
                 })),
         )
         .child(
-            v_flex()
-                .relative()
-                .occlude()
-                .w(px(520.0))
-                .max_w(relative(0.94))
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .px_5()
-                        .py_4()
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .child(
-                            v_flex()
-                                .min_w(px(0.0))
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Download CSV"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.muted)
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(dialog.title.clone()),
-                                ),
-                        )
-                        .child(
-                            Button::new("export-close")
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .accessibility_label("Close CSV download")
-                                .tooltip("Close")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_table_export(window, cx);
-                                })),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .px_5()
-                        .py_4()
-                        .child(
-                            h_flex()
-                                .items_end()
-                                .gap_2()
-                                .child(div().flex_1().min_w(px(0.0)).child(input_field(
-                                    "Save to",
-                                    &dialog.path,
-                                    false,
-                                    palette,
-                                )))
-                                .child(
-                                    Button::new("export-browse")
-                                        .secondary()
-                                        .label("Browse...")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.browse_table_export_path(window, cx);
-                                        })),
-                                ),
-                        )
-                        .child(field_label("Pages", palette))
-                        .child(scope_buttons)
-                        .child(detail)
-                        .when(!dialog.error.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.danger)
-                                    .child(dialog.error.clone()),
-                            )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .px_5()
-                        .py_3()
-                        .border_t_1()
-                        .border_color(palette.border)
-                        .child(
-                            Button::new("export-cancel")
-                                .secondary()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_table_export(window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("export-download")
-                                .primary()
-                                .icon(IconName::ArrowDown)
-                                .label("Download CSV")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.download_table_csv(window, cx);
-                                })),
-                        ),
-                ),
-        )
-        .into_any_element()
+            Button::new("export-download")
+                .primary()
+                .icon(IconName::ArrowDown)
+                .label("Download CSV")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.download_table_csv(window, cx);
+                })),
+        );
+
+    render_modal(
+        "export-overlay",
+        "export-backdrop",
+        palette,
+        cx,
+        |this: &mut KoyoApp, window: &mut Window, cx: &mut Context<KoyoApp>| {
+            this.close_table_export(window, cx)
+        },
+        |overlay| overlay,
+        |card| card.w(px(520.0)).child(header).child(body).child(footer),
+    )
 }
