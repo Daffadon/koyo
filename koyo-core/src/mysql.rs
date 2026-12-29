@@ -982,6 +982,7 @@ mod tests {
         ConnectionProfile {
             id: uuid::Uuid::new_v4(),
             name: "mysql test".into(),
+            group: String::new(),
             engine,
             host: std::env::var("KOYO_TEST_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             port,
@@ -1290,6 +1291,7 @@ mod cancel_tests {
         let profile = ConnectionProfile {
             id: uuid::Uuid::new_v4(),
             name: "mysql cancel".into(),
+            group: String::new(),
             engine: Engine::Mysql,
             host: std::env::var("KOYO_TEST_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             port: std::env::var("KOYO_TEST_MYSQL_PORT")

@@ -10,6 +10,130 @@ use super::super::widgets::{control_focus, is_activation_key};
 use super::connections::{ConnectionEntry, connection_host};
 use crate::app::{KoyoApp, Palette};
 
+enum ConnectionListEntry<'a> {
+    Group { label: String, count: usize },
+    Row(&'a ConnectionEntry<'a>),
+}
+
+fn connection_row(
+    entry: &ConnectionEntry<'_>,
+    tab_id: u64,
+    selected_profile: Option<Uuid>,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    let profile_id = entry.profile.id;
+    let selected = selected_profile == Some(profile_id);
+    let live = entry.is_live();
+    let status_color = if live {
+        palette.success
+    } else if entry.connecting {
+        palette.warning
+    } else {
+        palette.muted
+    };
+    let status_label = if live {
+        "connected"
+    } else if entry.connecting {
+        "connecting"
+    } else {
+        "disconnected"
+    };
+    let profile_name = entry.profile.name.clone();
+    let disconnect_label = format!("Disconnect {profile_name}");
+    v_flex()
+        .id(SharedString::from(format!("connection-block-{profile_id}")))
+        .rounded_md()
+        .when(selected, |this| this.bg(palette.selection.clone()))
+        .child(
+            div()
+                .id(SharedString::from(format!("connection-{profile_id}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .aria_label(format!("{} connection {status_label}", entry.profile.name))
+                .hover(|style| style.bg(palette.panel))
+                .track_focus(&control_focus(
+                    tab_id,
+                    format!("connection-row-{profile_id}"),
+                    cx,
+                ))
+                .tab_stop(true)
+                .focus(|style| style.bg(palette.accent_soft).border_color(palette.ring))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if is_activation_key(event) {
+                        this.select_sidebar_profile(profile_id, window, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_sidebar_profile(profile_id, window, cx);
+                }))
+                .child(
+                    super::super::connection::engine_icon(entry.profile.engine)
+                        .with_size(Size::Small)
+                        .text_color(palette.muted),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex_shrink(1.0)
+                        .text_sm()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(profile_name),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_xs()
+                        .text_color(palette.muted)
+                        .text_right()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(connection_host(entry.profile)),
+                )
+                .child({
+                    let dot = div().w(px(6.0)).h(px(6.0)).rounded_full().bg(status_color);
+                    if entry.connecting {
+                        dot.with_animation(
+                            SharedString::from(format!("connection-pulse-{profile_id}")),
+                            Animation::new(std::time::Duration::from_millis(1000))
+                                .repeat()
+                                .with_max_fps(2.0),
+                            |el, delta| el.opacity(if delta < 0.5 { 1.0 } else { 0.25 }),
+                        )
+                        .into_any_element()
+                    } else {
+                        dot.into_any_element()
+                    }
+                })
+                .child(
+                    Button::new(SharedString::from(format!(
+                        "connection-disconnect-{profile_id}"
+                    )))
+                    .ghost()
+                    .compact()
+                    .icon(
+                        Icon::default().data(include_bytes!("../../../../assets/icons/unplug.svg")),
+                    )
+                    .accessibility_label(disconnect_label.clone())
+                    .tooltip(disconnect_label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.request_disconnect_profile(profile_id, window, cx);
+                    })),
+                ),
+        )
+        .into_any_element()
+}
+
 impl KoyoApp {
     pub(super) fn render_connections(
         &self,
@@ -24,6 +148,23 @@ impl KoyoApp {
         } else {
             "Connect a saved profile to browse."
         };
+        let has_groups = connection_rows
+            .iter()
+            .any(|entry| !entry.profile.group.trim().is_empty());
+        let mut entries = Vec::with_capacity(connection_rows.len() + 1);
+        if has_groups {
+            for (_, label, rows) in crate::app::group_items(connection_rows.iter(), |entry| {
+                entry.profile.group.as_str()
+            }) {
+                entries.push(ConnectionListEntry::Group {
+                    label,
+                    count: rows.len(),
+                });
+                entries.extend(rows.into_iter().map(ConnectionListEntry::Row));
+            }
+        } else {
+            entries.extend(connection_rows.iter().map(ConnectionListEntry::Row));
+        }
 
         v_flex()
             .gap_1()
@@ -81,140 +222,44 @@ impl KoyoApp {
                     .gap_1()
                     .min_h(px(0.0))
                     // Keep the list from crowding the schema tree; it scrolls.
-                    .max_h(px(200.0))
+                    .max_h(px(240.0))
                     .overflow_y_scroll()
-                    .children(connection_rows.iter().map(|entry| {
-                        let profile_id = entry.profile.id;
-                        let selected = selected_profile == Some(profile_id);
-                        let live = entry.is_live();
-                        let status_color = if live {
-                            palette.success
-                        } else if entry.connecting {
-                            palette.warning
-                        } else {
-                            palette.muted
-                        };
-                        let status_label = if live {
-                            "connected"
-                        } else if entry.connecting {
-                            "connecting"
-                        } else {
-                            "disconnected"
-                        };
-                        let profile_name = entry.profile.name.clone();
-                        let disconnect_label = format!("Disconnect {profile_name}");
-                        v_flex()
-                            .id(SharedString::from(format!("connection-block-{profile_id}")))
-                            .rounded_md()
-                            .when(selected, |this| this.bg(palette.selection.clone()))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("connection-{profile_id}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .cursor_pointer()
-                                    .aria_label(format!(
-                                        "{} connection {status_label}",
-                                        entry.profile.name
-                                    ))
-                                    .hover(|style| style.bg(palette.panel))
-                                    .track_focus(&control_focus(
-                                        tab_id,
-                                        format!("connection-row-{profile_id}"),
-                                        cx,
-                                    ))
-                                    .tab_stop(true)
-                                    .focus(|style| {
-                                        style.bg(palette.accent_soft).border_color(palette.ring)
-                                    })
-                                    .on_key_down(cx.listener(
-                                        move |this, event: &KeyDownEvent, window, cx| {
-                                            if is_activation_key(event) {
-                                                this.select_sidebar_profile(profile_id, window, cx);
-                                            }
-                                        },
-                                    ))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select_sidebar_profile(profile_id, window, cx);
-                                    }))
-                                    .child(
-                                        super::super::connection::engine_icon(entry.profile.engine)
-                                            .with_size(Size::Small)
-                                            .text_color(palette.muted),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w(px(0.0))
-                                            .flex_shrink(1.0)
-                                            .text_sm()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(profile_name),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .text_xs()
-                                            .text_color(palette.muted)
-                                            .text_right()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(connection_host(entry.profile)),
-                                    )
-                                    .child({
-                                        let dot = div()
-                                            .w(px(6.0))
-                                            .h(px(6.0))
-                                            .rounded_full()
-                                            .bg(status_color);
-                                        if entry.connecting {
-                                            dot.with_animation(
-                                                SharedString::from(format!(
-                                                    "connection-pulse-{profile_id}"
-                                                )),
-                                                Animation::new(std::time::Duration::from_millis(
-                                                    1000,
-                                                ))
-                                                .repeat()
-                                                .with_max_fps(2.0),
-                                                |el, delta| {
-                                                    el.opacity(if delta < 0.5 { 1.0 } else { 0.25 })
-                                                },
-                                            )
-                                            .into_any_element()
-                                        } else {
-                                            dot.into_any_element()
-                                        }
-                                    })
-                                    .child(
-                                        Button::new(SharedString::from(format!(
-                                            "connection-disconnect-{profile_id}"
-                                        )))
-                                        .ghost()
-                                        .compact()
-                                        .icon(Icon::default().data(include_bytes!(
-                                            "../../../../assets/icons/unplug.svg"
-                                        )))
-                                        .accessibility_label(disconnect_label.clone())
-                                        .tooltip(disconnect_label)
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.request_disconnect_profile(
-                                                    profile_id, window, cx,
-                                                );
-                                            }),
-                                        ),
-                                    ),
-                            )
-                            .into_any_element()
+                    .children(entries.into_iter().map(|entry| {
+                        match entry {
+                            ConnectionListEntry::Group { label, count } => h_flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .pt_1()
+                                .pb_1()
+                                .child(
+                                    Icon::new(IconName::Folder)
+                                        .with_size(Size::Small)
+                                        .text_color(palette.muted),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.muted)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(palette.muted)
+                                        .child(format!("{count}")),
+                                )
+                                .into_any_element(),
+                            ConnectionListEntry::Row(entry) => {
+                                connection_row(entry, tab_id, selected_profile, palette, cx)
+                            }
+                        }
                     })),
             )
     }

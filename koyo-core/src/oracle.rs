@@ -1283,6 +1283,7 @@ mod tests {
         let profile = ConnectionProfile {
             id: uuid::Uuid::new_v4(),
             name: "oracle test".into(),
+            group: String::new(),
             engine: crate::models::Engine::Oracle,
             host: std::env::var("KOYO_TEST_ORACLE_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             port: std::env::var("KOYO_TEST_ORACLE_PORT")
@@ -1562,6 +1563,7 @@ mod truncation_predicate_tests {
         let mut profile = ConnectionProfile {
             id: uuid::Uuid::new_v4(),
             name: "ora".into(),
+            group: String::new(),
             engine: crate::models::Engine::Oracle,
             host: "db.example.com".into(),
             port: 1521,

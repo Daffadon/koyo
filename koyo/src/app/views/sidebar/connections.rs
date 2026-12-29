@@ -86,6 +86,7 @@ mod tests {
         ConnectionProfile {
             id: Uuid::new_v4(),
             name: name.into(),
+            group: String::new(),
             engine: Engine::Postgres,
             host: "127.0.0.1".into(),
             port: 5432,

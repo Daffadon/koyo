@@ -1263,6 +1263,7 @@ mod tests {
         let profile = ConnectionProfile {
             id: uuid::Uuid::new_v4(),
             name: "mssql test".into(),
+            group: String::new(),
             engine: Engine::SqlServer,
             host: std::env::var("KOYO_TEST_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             port: std::env::var("KOYO_TEST_MSSQL_PORT")
@@ -1560,6 +1561,7 @@ mod cancel_tests {
         let profile = ConnectionProfile {
             id: uuid::Uuid::new_v4(),
             name: "mssql cancel".into(),
+            group: String::new(),
             engine: Engine::SqlServer,
             host: std::env::var("KOYO_TEST_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             port: std::env::var("KOYO_TEST_MSSQL_PORT")

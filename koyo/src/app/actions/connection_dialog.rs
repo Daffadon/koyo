@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -16,6 +18,7 @@ impl ConnectionDialog {
         cx: &mut Context<KoyoApp>,
     ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Local development"));
+        let group = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Project A"));
         let url = cx.new(|cx| {
             InputState::new(window, cx).placeholder("postgres://user:password@host:5432/database")
         });
@@ -35,6 +38,8 @@ impl ConnectionDialog {
             editing: None,
             target_tab,
             name,
+            group,
+            collapsed_groups: BTreeSet::new(),
             url,
             host,
             port,
@@ -55,6 +60,7 @@ impl ConnectionDialog {
         };
         dialog._field_subscriptions = vec![
             clear_test_on_change(&dialog.name, cx),
+            clear_test_on_change(&dialog.group, cx),
             clear_test_on_change(&dialog.url, cx),
             clear_test_on_change(&dialog.host, cx),
             clear_test_on_change(&dialog.port, cx),
@@ -131,6 +137,7 @@ fn dialog_connection(
     let input = ProfileInput {
         id: dialog.editing,
         name: dialog.name.read(cx).value().to_string(),
+        group: dialog.group.read(cx).value().to_string(),
         engine,
         host,
         port,
@@ -253,6 +260,7 @@ fn fill_dialog_from_profile(
     dialog.engine = profile.engine;
     apply_defaults(dialog, profile.engine, window, cx);
     set_input(&dialog.name, name, window, cx);
+    set_input(&dialog.group, &profile.group, window, cx);
     set_input(&dialog.host, &profile.host, window, cx);
     set_input(&dialog.port, &profile.port.to_string(), window, cx);
     set_input(&dialog.database, &profile.database, window, cx);
@@ -433,8 +441,19 @@ impl KoyoApp {
         dialog.error_field = None;
         dialog.test_result = None;
         apply_defaults(dialog, engine, window, cx);
+        set_input(&dialog.group, "", window, cx);
         let focus = dialog.name.read(cx).focus_handle(cx);
         focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_group_collapsed(&mut self, group: String, cx: &mut Context<Self>) {
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
+            return;
+        };
+        if !dialog.collapsed_groups.remove(&group) {
+            dialog.collapsed_groups.insert(group);
+        }
         cx.notify();
     }
 
@@ -641,6 +660,7 @@ impl KoyoApp {
         let profile = ConnectionProfile {
             id: Uuid::new_v4(),
             name: input.name.trim().to_string(),
+            group: input.group.trim().to_string(),
             engine: input.engine,
             host: input.host.trim().to_string(),
             port: input.port,
@@ -786,6 +806,7 @@ mod tests {
         ConnectionProfile {
             id: Uuid::new_v4(),
             name: name.into(),
+            group: String::new(),
             engine: Engine::Postgres,
             host: "localhost".into(),
             port: 5432,

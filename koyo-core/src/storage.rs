@@ -440,6 +440,7 @@ impl ProfileStore {
         password: Option<String>,
     ) -> Result<ConnectionProfile, String> {
         let name = profile.name.trim();
+        let group = profile.group.trim();
         let sqlite_path = profile.sqlite_path.trim();
         let host = profile.host.trim();
         let database = profile.database.trim();
@@ -472,6 +473,7 @@ impl ProfileStore {
         let saved = ConnectionProfile {
             id,
             name: name.to_owned(),
+            group: group.to_owned(),
             engine: profile.engine,
             host: if profile.engine.is_sqlite() {
                 String::new()
@@ -658,6 +660,7 @@ mod tests {
         ConnectionProfile {
             id: Uuid::new_v4(),
             name: "Local".into(),
+            group: String::new(),
             engine: Engine::Postgres,
             host: "localhost".into(),
             port: 5432,
@@ -789,6 +792,14 @@ mod tests {
     }
 
     #[test]
+    fn legacy_profiles_without_group_load_as_ungrouped() {
+        let raw = br#"[{"id":"11111111-1111-1111-1111-111111111111","name":"Legacy","host":"localhost","port":5432,"database":"app","username":"app"}]"#;
+        let profiles = decode_profiles(raw).expect("decode legacy profiles");
+        assert_eq!(profiles.len(), 1);
+        assert!(profiles[0].group.is_empty());
+    }
+
+    #[test]
     fn save_profile_validates_inputs_and_handles_sqlite_crud() {
         let directory = temp_dir("sqlite-crud");
         let store = ProfileStore::with_key(&directory, [3u8; 32]);
@@ -796,6 +807,7 @@ mod tests {
             ProfileInput {
                 id: None,
                 name: "   ".into(),
+                group: String::new(),
                 engine: Engine::Sqlite,
                 host: String::new(),
                 port: 0,
@@ -813,6 +825,7 @@ mod tests {
                 ProfileInput {
                     id: None,
                     name: "Local SQLite".into(),
+                    group: "  Team A  ".into(),
                     engine: Engine::Sqlite,
                     host: String::new(),
                     port: 0,
@@ -824,11 +837,17 @@ mod tests {
                 None,
             )
             .expect("save sqlite");
+        assert_eq!(saved.group, "Team A");
+        assert_eq!(
+            store.load_profiles().expect("load grouped")[0].group,
+            "Team A"
+        );
         let updated = store
             .save_profile(
                 ProfileInput {
                     id: Some(saved.id),
                     name: "Local SQLite 2".into(),
+                    group: String::new(),
                     engine: Engine::Sqlite,
                     host: String::new(),
                     port: 0,
@@ -853,6 +872,7 @@ mod tests {
         let input = |host: &str, database: &str| ProfileInput {
             id: None,
             name: "Cloudflare D1".into(),
+            group: String::new(),
             engine: Engine::D1,
             host: host.into(),
             port: 0,

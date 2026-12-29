@@ -51,6 +51,9 @@ impl Engine {
 pub struct ConnectionProfile {
     pub id: Uuid,
     pub name: String,
+    /// Optional folder/group shown in the connection lists. Empty means ungrouped.
+    #[serde(default)]
+    pub group: String,
     #[serde(default)]
     pub engine: Engine,
     pub host: String,
@@ -67,6 +70,7 @@ pub struct ConnectionProfile {
 pub struct ProfileInput {
     pub id: Option<Uuid>,
     pub name: String,
+    pub group: String,
     pub engine: Engine,
     pub host: String,
     pub port: u16,

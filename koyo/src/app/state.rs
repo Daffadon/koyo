@@ -465,6 +465,8 @@ pub(crate) struct ConnectionDialog {
     pub(crate) editing: Option<Uuid>,
     pub(crate) target_tab: Option<u64>,
     pub(crate) name: Entity<InputState>,
+    pub(crate) group: Entity<InputState>,
+    pub(crate) collapsed_groups: BTreeSet<String>,
     pub(crate) url: Entity<InputState>,
     pub(crate) host: Entity<InputState>,
     pub(crate) port: Entity<InputState>,

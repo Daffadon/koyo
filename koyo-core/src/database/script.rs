@@ -484,6 +484,7 @@ mod tests {
         ConnectionProfile {
             id: Uuid::new_v4(),
             name: "test".into(),
+            group: String::new(),
             engine: Engine::Sqlite,
             host: String::new(),
             port: 0,

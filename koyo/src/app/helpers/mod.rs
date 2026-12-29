@@ -16,6 +16,42 @@ pub(crate) use query_diagnosis::*;
 pub(crate) use sql::*;
 pub(crate) use ui::*;
 
+/// Group items into case-insensitive named groups. Named groups are sorted
+/// alphabetically and the ungrouped bucket (empty or whitespace group) is last.
+/// Stable iteration order is preserved inside each group. Returns
+/// `(stable key, display label, items)`; the key is separate from the label so
+/// a user group named "Ungrouped" keeps its own collapse state.
+pub(crate) fn group_items<'a, T>(
+    items: impl IntoIterator<Item = &'a T>,
+    group_of: impl Fn(&'a T) -> &'a str,
+) -> Vec<(String, String, Vec<&'a T>)> {
+    let mut grouped: std::collections::BTreeMap<(bool, String), (String, Vec<&'a T>)> =
+        std::collections::BTreeMap::new();
+    for item in items {
+        let raw = group_of(item).trim();
+        let entry = grouped
+            .entry((raw.is_empty(), raw.to_lowercase()))
+            .or_insert_with(|| (raw.to_string(), Vec::new()));
+        entry.1.push(item);
+    }
+    grouped
+        .into_iter()
+        .map(|((ungrouped, normalized), (label, items))| {
+            let key = if ungrouped {
+                String::new()
+            } else {
+                format!("g:{normalized}")
+            };
+            let label = if label.is_empty() {
+                "Ungrouped".to_string()
+            } else {
+                label
+            };
+            (key, label, items)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use koyo_core::models::{
@@ -24,12 +60,45 @@ mod tests {
 
     use super::{
         default_export_path, dump_file_name, filter_suggestions, format_byte_count, format_sql,
-        insert_filter_suggestion, object_definition_sql, parse_filter_input, resolve_export_pages,
-        result_memory_bytes, results_as_csv, results_as_json, table_csv_file_name, table_ddl,
-        table_page_as_csv, table_preview_sql,
+        group_items, insert_filter_suggestion, object_definition_sql, parse_filter_input,
+        resolve_export_pages, result_memory_bytes, results_as_csv, results_as_json,
+        table_csv_file_name, table_ddl, table_page_as_csv, table_preview_sql,
     };
     use crate::app::ExportScope;
     use koyo_core::models::{Engine, ForeignKeyInfo, SchemaObjectKind};
+
+    #[test]
+    fn group_items_sorts_named_groups_and_ungrouped_last() {
+        let items = vec![
+            ("a", " Team A "),
+            ("b", ""),
+            ("c", "team a"),
+            ("d", "Beta"),
+            ("e", "   "),
+            ("f", "Ungrouped"),
+        ];
+        let groups = group_items(items.iter(), |item| item.1);
+        let summary = groups
+            .iter()
+            .map(|(_, label, rows)| {
+                (
+                    label.as_str(),
+                    rows.iter().map(|row| row.0).collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summary,
+            vec![
+                ("Beta", vec!["d"]),
+                ("Team A", vec!["a", "c"]),
+                ("Ungrouped", vec!["f"]),
+                ("Ungrouped", vec!["b", "e"]),
+            ]
+        );
+        assert_eq!(groups[2].0, "g:ungrouped");
+        assert_eq!(groups[3].0, "");
+    }
 
     fn ddl_column(name: &str, data_type: &str, primary_key: bool) -> ColumnInfo {
         ColumnInfo {

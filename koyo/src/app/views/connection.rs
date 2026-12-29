@@ -7,7 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
-use koyo_core::models::Engine;
+use koyo_core::models::{ConnectionProfile, Engine};
 
 use super::sidebar::connections::contains_ignore_ascii_case;
 use super::widgets::{
@@ -72,6 +72,192 @@ fn connection_field(
     ))
 }
 
+enum SavedListEntry<'a> {
+    Group {
+        key: String,
+        label: String,
+        count: usize,
+        collapsed: bool,
+    },
+    Profile {
+        profile: &'a ConnectionProfile,
+        index: usize,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+fn saved_profile_card(
+    app: &KoyoApp,
+    dialog: &ConnectionDialog,
+    profile: &ConnectionProfile,
+    index: usize,
+    search: &str,
+    busy: bool,
+    palette: &Palette,
+    cx: &mut Context<KoyoApp>,
+) -> AnyElement {
+    let connect_id = profile.id;
+    let edit_id = profile.id;
+    let duplicate_id = profile.id;
+    let delete_id = profile.id;
+    let connected = app.profile_is_connected(profile);
+    let connecting = app.profile_is_connecting(profile);
+    let endpoint = if profile.engine.is_sqlite() {
+        profile.sqlite_path.clone()
+    } else if profile.engine.is_d1() {
+        format!("D1 · {}", profile.database)
+    } else {
+        format!("{}@{}:{}", profile.username, profile.host, profile.port)
+    };
+    let database = if profile.engine.is_sqlite() {
+        "SQLite file".to_string()
+    } else if profile.engine.is_d1() {
+        format!("Account: {}", profile.host)
+    } else {
+        format!("Database: {}", profile.database)
+    };
+    // The list is filtered by the selected engine tab; the label only helps
+    // when search pulls in other engines.
+    let show_engine = !search.is_empty() && profile.engine != dialog.engine;
+    let row = v_flex()
+        .id(("saved-profile", index))
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(palette.border)
+        .cursor_pointer()
+        .hover(|style| style.bg(palette.panel))
+        .when(dialog.editing == Some(profile.id), |this| {
+            this.bg(palette.panel_alt)
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if busy {
+                return;
+            }
+            this.edit_profile_in_dialog(edit_id, window, cx);
+        }))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(profile.name.clone()),
+                )
+                .when(show_engine, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child(engine_label(profile.engine)),
+                    )
+                })
+                .child(button_tooltip(
+                    Button::new(("profile-edit", index))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Settings2)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.edit_profile_in_dialog(edit_id, window, cx);
+                        })),
+                    "Edit connection",
+                ))
+                .child(button_tooltip(
+                    Button::new(("profile-duplicate", index))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Copy)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.duplicate_profile_in_dialog(duplicate_id, window, cx);
+                        })),
+                    "Duplicate connection",
+                ))
+                .child(button_tooltip(
+                    Button::new(("profile-delete", index))
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Delete)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.delete_profile(delete_id, window, cx);
+                        })),
+                    "Remove connection",
+                )),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.muted)
+                .whitespace_normal()
+                .child(endpoint),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.muted)
+                .whitespace_normal()
+                .child(database),
+        )
+        .child(
+            h_flex().justify_end().child(
+                Button::new(("profile-connect", index))
+                    .primary()
+                    .when(connected || connecting, |this| this.secondary())
+                    .compact()
+                    .icon(if connected {
+                        IconName::CircleCheck
+                    } else {
+                        IconName::Globe
+                    })
+                    .label(if connecting {
+                        "Connecting..."
+                    } else if connected {
+                        "Connected"
+                    } else {
+                        "Connect"
+                    })
+                    .loading(connecting)
+                    .disabled(busy || connected || connecting)
+                    .tooltip(if connected {
+                        "This connection is already active."
+                    } else {
+                        "Connect to this saved profile."
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.connect_from_dialog(connect_id, window, cx);
+                    })),
+            ),
+        );
+    keyboard_row(
+        row,
+        SETTINGS_FOCUS_SCOPE,
+        SharedString::from(format!("saved-profile-{index}")),
+        palette,
+        cx,
+        move |this, window, cx| {
+            if !busy {
+                this.edit_profile_in_dialog(edit_id, window, cx);
+            }
+        },
+    )
+    .into_any_element()
+}
+
 pub(super) fn render_dialog(
     app: &KoyoApp,
     dialog: &ConnectionDialog,
@@ -103,6 +289,7 @@ pub(super) fn render_dialog(
                 profile.engine == dialog.engine
             } else {
                 matches_search(&profile.name)
+                    || matches_search(&profile.group)
                     || matches_search(&profile.host)
                     || matches_search(&profile.database)
                     || matches_search(&profile.username)
@@ -115,6 +302,40 @@ pub(super) fn render_dialog(
         .editing
         .and_then(|id| app.profiles.iter().find(|profile| profile.id == id))
         .map(|profile| profile.name.clone());
+    let has_groups = visible
+        .iter()
+        .any(|profile| !profile.group.trim().is_empty());
+    let mut saved_entries = Vec::new();
+    if has_groups {
+        let mut row_index = 0usize;
+        for (key, label, profiles) in
+            crate::app::group_items(visible.iter().copied(), |profile| profile.group.as_str())
+        {
+            let collapsed = dialog.collapsed_groups.contains(&key);
+            saved_entries.push(SavedListEntry::Group {
+                key,
+                label,
+                count: profiles.len(),
+                collapsed,
+            });
+            if !collapsed {
+                for profile in profiles {
+                    saved_entries.push(SavedListEntry::Profile {
+                        profile,
+                        index: row_index,
+                    });
+                    row_index += 1;
+                }
+            }
+        }
+    } else {
+        for (index, profile) in visible.iter().enumerate() {
+            saved_entries.push(SavedListEntry::Profile {
+                profile: *profile,
+                index,
+            });
+        }
+    }
 
     let engine_picker =
         h_flex()
@@ -198,171 +419,69 @@ pub(super) fn render_dialog(
                         },
                     ))
                 })
-                .children(visible.iter().enumerate().map(|(index, profile)| {
-                    let profile = *profile;
-                    let connect_id = profile.id;
-                    let edit_id = profile.id;
-                    let duplicate_id = profile.id;
-                    let delete_id = profile.id;
-                    let connected = app.profile_is_connected(profile);
-                    let connecting = app.profile_is_connecting(profile);
-                    let endpoint = if profile.engine.is_sqlite() {
-                        profile.sqlite_path.clone()
-                    } else if profile.engine.is_d1() {
-                        format!("D1 · {}", profile.database)
-                    } else {
-                        format!("{}@{}:{}", profile.username, profile.host, profile.port)
-                    };
-                    let database = if profile.engine.is_sqlite() {
-                        "SQLite file".to_string()
-                    } else if profile.engine.is_d1() {
-                        format!("Account: {}", profile.host)
-                    } else {
-                        format!("Database: {}", profile.database)
-                    };
-                    // The list is filtered by the selected engine tab; the
-                    // label only helps when search pulls in other engines.
-                    let show_engine = !search.is_empty() && profile.engine != dialog.engine;
-                    let row = v_flex()
-                        .id(("saved-profile", index))
-                        .gap_1()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(palette.border)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(palette.panel))
-                        .when(dialog.editing == Some(profile.id), |this| {
-                            this.bg(palette.panel_alt)
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if busy {
-                                return;
-                            }
-                            this.edit_profile_in_dialog(edit_id, window, cx);
-                        }))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(profile.name.clone()),
-                                )
-                                .when(show_engine, |this| {
-                                    this.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(palette.muted)
-                                            .child(engine_label(profile.engine)),
-                                    )
+                .children(saved_entries.into_iter().map(|entry| match entry {
+                    SavedListEntry::Group {
+                        key,
+                        label,
+                        count,
+                        collapsed,
+                    } => {
+                        let toggle_key = key.clone();
+                        let row_key = SharedString::from(format!("saved-group-{key}"));
+                        let header = h_flex()
+                            .id(row_key.clone())
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .pt_2()
+                            .pb_1()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(palette.panel))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_group_collapsed(toggle_key.clone(), cx);
+                            }))
+                            .child(
+                                Icon::new(if collapsed {
+                                    IconName::ChevronRight
+                                } else {
+                                    IconName::ChevronDown
                                 })
-                                .child(button_tooltip(
-                                    Button::new(("profile-edit", index))
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Settings2)
-                                        .disabled(busy)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.edit_profile_in_dialog(edit_id, window, cx);
-                                        })),
-                                    "Edit connection",
-                                ))
-                                .child(button_tooltip(
-                                    Button::new(("profile-duplicate", index))
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Copy)
-                                        .disabled(busy)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.duplicate_profile_in_dialog(
-                                                duplicate_id,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                    "Duplicate connection",
-                                ))
-                                .child(button_tooltip(
-                                    Button::new(("profile-delete", index))
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Delete)
-                                        .disabled(busy)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.delete_profile(delete_id, window, cx);
-                                        })),
-                                    "Remove connection",
-                                )),
+                                .with_size(Size::Small)
+                                .text_color(palette.muted),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.muted)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.muted)
+                                    .child(format!("{count}")),
+                            );
+                        keyboard_row(
+                            header,
+                            SETTINGS_FOCUS_SCOPE,
+                            row_key,
+                            palette,
+                            cx,
+                            move |this, _, cx| {
+                                this.toggle_group_collapsed(key.clone(), cx);
+                            },
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.muted)
-                                .whitespace_normal()
-                                .child(endpoint),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.muted)
-                                .whitespace_normal()
-                                .child(database),
-                        )
-                        .child(
-                            h_flex().justify_end().child(
-                                Button::new(("profile-connect", index))
-                                    .primary()
-                                    .when(connected || connecting, |this| this.secondary())
-                                    .compact()
-                                    .icon(if connected {
-                                        IconName::CircleCheck
-                                    } else {
-                                        IconName::Globe
-                                    })
-                                    .label(if connecting {
-                                        "Connecting..."
-                                    } else if connected {
-                                        "Connected"
-                                    } else {
-                                        "Connect"
-                                    })
-                                    .loading(connecting)
-                                    .disabled(busy || connected || connecting)
-                                    .tooltip(if connected {
-                                        "This connection is already active."
-                                    } else {
-                                        "Connect to this saved profile."
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.connect_from_dialog(connect_id, window, cx);
-                                    })),
-                            ),
-                        );
-                    keyboard_row(
-                        row,
-                        SETTINGS_FOCUS_SCOPE,
-                        SharedString::from(format!("saved-profile-{index}")),
-                        palette,
-                        cx,
-                        move |this, window, cx| {
-                            if !busy {
-                                this.edit_profile_in_dialog(edit_id, window, cx);
-                            }
-                        },
-                    )
+                        .into_any_element()
+                    }
+                    SavedListEntry::Profile { profile, index } => {
+                        saved_profile_card(app, dialog, profile, index, &search, busy, palette, cx)
+                    }
                 })),
         )
         .child(
@@ -434,6 +553,11 @@ pub(super) fn render_dialog(
                 dialog.field_error(ConnectionField::Name),
                 palette,
             ))
+            .child(
+                connection_field("Group (optional)", &dialog.group, busy, None, palette).description(
+                    "Group related connections into folders, for example Project A.",
+                ),
+            )
             .when(
                 dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),
                 |this| {

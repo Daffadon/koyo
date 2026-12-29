@@ -608,6 +608,7 @@ fn pool_test_profile(
     ConnectionProfile {
         id: Uuid::new_v4(),
         name: format!("pool test {engine:?}"),
+        group: String::new(),
         engine,
         host: std::env::var("KOYO_TEST_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
         port,
@@ -1009,6 +1010,7 @@ async fn pools_autocommit_queries_and_pins_transactions() {
     let profile = ConnectionProfile {
         id: Uuid::new_v4(),
         name: "pool test".into(),
+        group: String::new(),
         engine: Engine::Postgres,
         host,
         port: config.get_ports().first().copied().unwrap_or(5432),

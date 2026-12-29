@@ -59,6 +59,7 @@ pub(crate) fn connection_matches_query(
         return true;
     }
     profile.name.to_lowercase().contains(&query)
+        || profile.group.to_lowercase().contains(&query)
         || engine_name(profile.engine).to_lowercase().contains(&query)
         || profile.database.to_lowercase().contains(&query)
 }
@@ -987,6 +988,7 @@ mod tests {
         ConnectionProfile {
             id: Uuid::new_v4(),
             name: name.into(),
+            group: String::new(),
             engine,
             host: host.into(),
             port: 5432,

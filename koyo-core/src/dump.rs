@@ -327,6 +327,7 @@ mod tests {
         ConnectionProfile {
             id: Uuid::new_v4(),
             name: "local".into(),
+            group: String::new(),
             engine,
             host: "db.example.test".into(),
             port: 5433,

@@ -9,6 +9,7 @@ async fn ping_reports_an_open_session() {
     let profile = ConnectionProfile {
         id: Uuid::new_v4(),
         name: "ping test".into(),
+        group: String::new(),
         engine: Engine::Sqlite,
         host: String::new(),
         port: 0,
@@ -37,6 +38,7 @@ async fn disconnect_removes_the_session_entry() {
     let profile = ConnectionProfile {
         id: Uuid::new_v4(),
         name: "cleanup test".into(),
+        group: String::new(),
         engine: Engine::Sqlite,
         host: String::new(),
         port: 0,

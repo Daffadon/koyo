@@ -587,6 +587,7 @@ mod tests {
         let profile = |name: &str| ConnectionProfile {
             id: Uuid::new_v4(),
             name: name.into(),
+            group: String::new(),
             engine: Engine::Postgres,
             host: "localhost".into(),
             port: 5432,
@@ -615,6 +616,7 @@ mod tests {
         let profile = ConnectionProfile {
             id: Uuid::new_v4(),
             name: "alpha".into(),
+            group: String::new(),
             engine: Engine::Postgres,
             host: "localhost".into(),
             port: 5432,

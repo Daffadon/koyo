@@ -678,6 +678,7 @@ async fn dangerous_tools_query_and_mutate_sqlite_with_guards() {
     let profile = ConnectionProfile {
         id: Uuid::new_v4(),
         name: "ai tools test".into(),
+        group: String::new(),
         engine: Engine::Sqlite,
         host: String::new(),
         port: 0,
