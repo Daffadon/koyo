@@ -314,6 +314,24 @@ impl KoyoApp {
         cx.notify();
     }
 
+    pub(crate) fn new_profile_in_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
+        let engine = dialog.engine;
+        dialog.editing = None;
+        dialog.error.clear();
+        dialog.error_field = None;
+        dialog.test_result = None;
+        apply_defaults(dialog, engine, window, cx);
+        let focus = dialog.name.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
     pub(crate) fn browse_sqlite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.dialog.is_none() {
             return;

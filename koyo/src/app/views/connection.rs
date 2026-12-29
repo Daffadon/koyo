@@ -363,9 +363,27 @@ pub(super) fn render_dialog(
                             "New connection"
                         },
                     ))
-                    .when_some(editing_name, |this, name| {
-                        this.child(div().text_xs().text_color(palette.muted).child(name))
-                    }),
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(editing_name, |this, name| {
+                                this.child(div().text_xs().text_color(palette.muted).child(name))
+                            })
+                            .when(dialog.editing.is_some(), |this| {
+                                this.child(
+                                    Button::new("dialog-new-connection")
+                                        .secondary()
+                                        .compact()
+                                        .icon(IconName::Plus)
+                                        .label("New connection")
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.new_profile_in_dialog(window, cx);
+                                        })),
+                                )
+                            }),
+                    ),
             )
             .child(connection_field(
                 "Connection name",
