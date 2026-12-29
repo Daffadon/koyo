@@ -3,7 +3,7 @@ use crate::common::{
 };
 use crate::models::{
     ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, FilterKind, ForeignKeyInfo,
-    GridChange, GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
+    GridChange, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
     SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
@@ -607,18 +607,13 @@ pub async fn load_page(
             values.push(value);
             truncated.push(clipped);
         }
-        let key: Vec<Option<String>> = meta
-            .primary_indices
-            .iter()
-            .map(|index| values[*index].clone())
-            .collect();
-        budget.charge_bytes(key.iter().flatten().map(String::len).sum());
-        page_rows.push(GridRow {
-            version: String::new(),
-            key,
+        page_rows.push(common::grid_row(
+            &meta,
             values,
             truncated,
-        });
+            String::new(),
+            &mut budget,
+        ));
     }
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
@@ -886,7 +881,11 @@ async fn load_meta(
                     .to_string(),
                 data_type,
                 filter_type: base_type.clone(),
-                filter_kind: if is_rowversion {
+                filter_kind: if is_rowversion
+                    || matches!(base_type.as_str(), "text" | "ntext" | "xml")
+                {
+                    // Legacy LOBs and XML cannot use comparison operators in
+                    // SQL Server; expose only NULL filters for them.
                     FilterKind::Other
                 } else {
                     common::filter_kind(&base_type)
@@ -1113,6 +1112,8 @@ fn display_expression(column: &ColumnInfo) -> String {
     let identifier = quote_identifier(&column.name);
     if matches!(column.filter_type.as_str(), "float" | "real") {
         format!("CONVERT(nvarchar(max), {identifier}, 3)")
+    } else if matches!(column.filter_type.as_str(), "geography" | "geometry") {
+        format!("CONVERT(nvarchar(max), {identifier}.STAsText())")
     } else if column.filter_type.eq_ignore_ascii_case("image") {
         format!("CONVERT(nvarchar(max), CONVERT(varbinary(max), {identifier}), 2)")
     } else if is_binary(column) {

@@ -7,11 +7,13 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::common::{QUERY_ROW_LIMIT, QueryBudget, quote_identifier};
+use crate::common::{
+    self, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT, TableMeta, quote_identifier,
+};
 use crate::models::{
-    ColumnCatalogEntry, ColumnInfo, FilterConnector, FilterKind, FilterOperator, ForeignKeyInfo,
-    GridChange, GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
-    SchemaObjectKind, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
+    ColumnCatalogEntry, ColumnInfo, ForeignKeyInfo, GridChange, GridRow, MetadataGroup,
+    MetadataItem, QueryOutput, QueryResultSet, SchemaObject, SchemaObjectKind, TableFilter,
+    TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 
 pub(crate) struct D1Session {
@@ -126,7 +128,6 @@ pub(crate) async fn list_tables(session: &D1Session) -> Result<Vec<TableSummary>
         )
         .await?;
     Ok(rows(&results)
-        .into_iter()
         .filter_map(|row| {
             Some(TableSummary {
                 schema: "main".into(),
@@ -186,7 +187,6 @@ pub(crate) async fn list_columns(session: &D1Session) -> Result<Vec<ColumnCatalo
         .await;
     if let Ok(tables) = joined {
         return Ok(rows(&tables)
-            .into_iter()
             .filter_map(|row| {
                 let primary_key = row.get("pk").and_then(Value::as_i64).unwrap_or(0) > 0;
                 Some(ColumnCatalogEntry {
@@ -212,10 +212,7 @@ pub(crate) async fn list_columns(session: &D1Session) -> Result<Vec<ColumnCatalo
         )
         .await?;
     let mut columns = Vec::new();
-    for table in rows(&tables)
-        .into_iter()
-        .filter_map(|row| text(row.get("name")))
-    {
+    for table in rows(&tables).filter_map(|row| text(row.get("name"))) {
         let result = session
             .query(
                 "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?)
@@ -252,15 +249,25 @@ pub(crate) async fn list_foreign_keys(
     }
     let result = session
         .query(
-            "SELECT id, \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(?)
-             ORDER BY id, seq",
+            "SELECT f.id, f.\"table\", f.\"from\",
+                    COALESCE(
+                        f.\"to\",
+                        (
+                            SELECT i.name
+                            FROM pragma_table_info(f.\"table\") i
+                            WHERE i.pk = f.seq + 1
+                        ),
+                        ''
+                    ) AS ref_col
+             FROM pragma_foreign_key_list(?) f
+             ORDER BY f.id, f.seq",
             &[Value::String(table.to_string())],
         )
         .await?;
     let mut keys = Vec::new();
     for row in rows(&result) {
         let (Some(id), Some(target), Some(column)) = (
-            text(row.get("id")),
+            row.get("id").and_then(json_text),
             text(row.get("table")),
             text(row.get("from")),
         ) else {
@@ -272,8 +279,53 @@ pub(crate) async fn list_foreign_keys(
             column,
             referenced_schema: "main".into(),
             referenced_table: target,
-            referenced_column: text(row.get("to")).unwrap_or_default(),
+            referenced_column: text(row.get("ref_col")).unwrap_or_default(),
             constraint_name: format!("fk_{table}_{id}"),
+        });
+    }
+    let inbound = session
+        .query(
+            "SELECT m.name AS src_table, f.id AS id, f.\"table\" AS ref_table,
+                    f.\"from\" AS col,
+                    COALESCE(
+                        f.\"to\",
+                        (
+                            SELECT i.name
+                            FROM pragma_table_info(f.\"table\") i
+                            WHERE i.pk = f.seq + 1
+                        ),
+                        ''
+                    ) AS ref_col
+             FROM sqlite_schema m
+             JOIN pragma_foreign_key_list(m.name) f
+             WHERE m.type = 'table'
+               AND m.name NOT LIKE 'sqlite_%'
+               AND m.name <> ?
+               AND f.\"table\" = ?
+             ORDER BY m.name, f.id, f.seq",
+            &[
+                Value::String(table.to_string()),
+                Value::String(table.to_string()),
+            ],
+        )
+        .await?;
+    for row in rows(&inbound) {
+        let (Some(source), Some(id), Some(target), Some(column)) = (
+            text(row.get("src_table")),
+            row.get("id").and_then(json_text),
+            text(row.get("ref_table")),
+            text(row.get("col")),
+        ) else {
+            continue;
+        };
+        keys.push(ForeignKeyInfo {
+            schema: "main".into(),
+            constraint_name: format!("fk_{source}_{id}"),
+            table: source,
+            column,
+            referenced_schema: "main".into(),
+            referenced_table: target,
+            referenced_column: text(row.get("ref_col")).unwrap_or_default(),
         });
     }
     Ok(keys)
@@ -285,7 +337,16 @@ pub(crate) async fn list_all_foreign_keys(
     let joined = session
         .query(
             "SELECT m.name AS src_table, f.id AS id, f.\"table\" AS ref_table,
-                    f.\"from\" AS col, f.\"to\" AS ref_col
+                    f.\"from\" AS col,
+                    COALESCE(
+                        f.\"to\",
+                        (
+                            SELECT i.name
+                            FROM pragma_table_info(f.\"table\") i
+                            WHERE i.pk = f.seq + 1
+                        ),
+                        ''
+                    ) AS ref_col
              FROM sqlite_schema m
              JOIN pragma_foreign_key_list(m.name) f
              WHERE m.type = 'table'
@@ -326,14 +387,20 @@ pub(crate) async fn list_all_foreign_keys(
         )
         .await?;
     let mut keys = Vec::new();
-    for table in rows(&tables)
-        .into_iter()
-        .filter_map(|row| text(row.get("name")))
-    {
+    for table in rows(&tables).filter_map(|row| text(row.get("name"))) {
         let result = session
             .query(
-                "SELECT id, \"table\", \"from\", \"to\"
-                 FROM pragma_foreign_key_list(?) ORDER BY id, seq",
+                "SELECT f.id, f.\"table\", f.\"from\",
+                        COALESCE(
+                            f.\"to\",
+                            (
+                                SELECT i.name
+                                FROM pragma_table_info(f.\"table\") i
+                                WHERE i.pk = f.seq + 1
+                            ),
+                            ''
+                        ) AS ref_col
+                 FROM pragma_foreign_key_list(?) f ORDER BY f.id, f.seq",
                 &[Value::String(table.clone())],
             )
             .await?;
@@ -352,7 +419,7 @@ pub(crate) async fn list_all_foreign_keys(
                 column,
                 referenced_schema: "main".into(),
                 referenced_table,
-                referenced_column: row.get("to").and_then(json_text).unwrap_or_default(),
+                referenced_column: text(row.get("ref_col")).unwrap_or_default(),
             });
         }
     }
@@ -385,7 +452,6 @@ pub(crate) async fn list_indexes(
             )
             .await?;
         let columns = rows(&columns)
-            .into_iter()
             .map(|row| text(row.get("name")).unwrap_or_else(|| "(expression)".into()))
             .collect();
         indexes.push(TableIndexInfo {
@@ -405,7 +471,6 @@ pub(crate) async fn list_database_metadata(
         .query("SELECT sqlite_version() AS version", &[])
         .await?;
     let version = rows(&result)
-        .into_iter()
         .next()
         .and_then(|row| text(row.get("version")))
         .unwrap_or_else(|| "unknown".into());
@@ -441,41 +506,19 @@ pub(crate) async fn load_page(
     if schema != "main" {
         return Err("Cloudflare D1 only supports the main schema.".into());
     }
-    let limit = limit.clamp(1, 500);
-    let columns = table_columns(session, table).await?;
+    let limit = limit.clamp(1, TABLE_PAGE_LIMIT);
+    let meta = load_meta(session, table).await?;
     let mut params = Vec::new();
-    let mut where_clause = String::new();
-    for (index, filter) in filters.iter().enumerate() {
-        let clause = filter_clause(filter, &mut params);
-        if index > 0 {
-            where_clause.push_str(match filter.connector {
-                FilterConnector::And => " AND ",
-                FilterConnector::Or => " OR ",
-            });
-        }
-        where_clause.push_str(&clause);
-    }
-    let where_sql = if where_clause.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {where_clause}")
-    };
-    let order_sql = sort
-        .map(|sort| {
-            format!(
-                " ORDER BY {} {}",
-                quote_identifier(&sort.column),
-                if sort.descending { "DESC" } else { "ASC" }
-            )
-        })
+    let predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
+    let where_sql = predicate
+        .map(|predicate| format!(" WHERE {predicate}"))
         .unwrap_or_default();
+    let order = crate::sqlite::build_order_by(&meta, table, sort)?;
+    let table_sql = quote_identifier(table);
     let total_rows = if count_total {
-        let sql = format!(
-            "SELECT count(*) AS total FROM {}{where_sql}",
-            quote_identifier(table)
-        );
-        rows(&session.query(&sql, &params).await?)
-            .into_iter()
+        let sql = format!("SELECT count(*) AS total FROM {table_sql}{where_sql}");
+        let count_result = session.query(&sql, &params).await?;
+        rows(&count_result)
             .next()
             .and_then(|row| row.get("total").and_then(Value::as_u64))
     } else {
@@ -484,19 +527,21 @@ pub(crate) async fn load_page(
     // LIMIT/OFFSET are bound as numbers; D1 rejects quoted integers in some
     // positions, so append them after the string params.
     let sql = format!(
-        "SELECT * FROM {}{where_sql}{order_sql} LIMIT {} OFFSET {offset}",
-        quote_identifier(table),
+        "SELECT * FROM {table_sql}{where_sql} ORDER BY {order} LIMIT {} OFFSET {offset}",
         limit + 1
     );
     let result = session.query(&sql, &params).await?;
-    let rows = rows(&result);
-    let has_more = rows.len() > limit as usize;
     let mut budget = QueryBudget::new();
-    let mut grid = Vec::with_capacity(rows.len().min(limit as usize));
-    for row in rows.into_iter().take(limit as usize) {
-        let mut values = Vec::with_capacity(columns.len());
-        let mut truncated = Vec::with_capacity(columns.len());
-        for column in &columns {
+    let mut grid = Vec::with_capacity(limit as usize);
+    let mut has_more = false;
+    for (index, row) in rows(&result).enumerate() {
+        if index >= limit as usize {
+            has_more = true;
+            break;
+        }
+        let mut values = Vec::with_capacity(meta.columns.len());
+        let mut truncated = Vec::with_capacity(meta.columns.len());
+        for column in &meta.columns {
             let (value, clipped) =
                 budget.page_cell_flagged(row.get(&column.name).and_then(json_text));
             values.push(value);
@@ -510,7 +555,7 @@ pub(crate) async fn load_page(
         });
     }
     Ok(TablePage {
-        columns,
+        columns: meta.columns,
         rows: grid,
         offset,
         limit,
@@ -529,87 +574,82 @@ pub(crate) async fn apply_changes(
     Err("Cloudflare D1 tables are read-only in Koyo.".into())
 }
 
-async fn table_columns(session: &D1Session, table: &str) -> Result<Vec<ColumnInfo>, String> {
+async fn load_meta(session: &D1Session, table: &str) -> Result<TableMeta, String> {
     let result = session
         .query(
-            "SELECT name, type, \"notnull\", pk
+            "SELECT name, type, \"notnull\", pk, hidden,
+                    (SELECT m.type FROM sqlite_schema m WHERE m.name = ?) AS relation_kind
              FROM pragma_table_xinfo(?) WHERE hidden != 1 ORDER BY cid",
-            &[Value::String(table.to_string())],
+            &[
+                Value::String(table.to_string()),
+                Value::String(table.to_string()),
+            ],
         )
         .await?;
-    Ok(rows(&result)
-        .into_iter()
+    let relation_kind = rows(&result)
+        .next()
+        .and_then(|row| text(row.get("relation_kind")))
+        .filter(|kind| kind == "view")
+        .map(|_| "view".to_string());
+    let columns = rows(&result)
         .filter_map(|row| {
             let name = text(row.get("name"))?;
             let data_type = text(row.get("type")).unwrap_or_default();
+            let primary_key = row.get("pk").and_then(Value::as_i64).unwrap_or(0) != 0;
             Some(ColumnInfo {
                 filter_type: data_type.clone(),
-                filter_kind: filter_kind(&data_type),
+                filter_kind: common::filter_kind(&data_type),
                 data_type,
                 name,
                 sortable: true,
-                nullable: row.get("notnull").and_then(Value::as_i64).unwrap_or(0) == 0,
-                primary_key: row.get("pk").and_then(Value::as_i64).unwrap_or(0) != 0,
-                generated: false,
+                nullable: row.get("notnull").and_then(Value::as_i64).unwrap_or(0) == 0
+                    && !primary_key,
+                primary_key,
+                generated: matches!(row.get("hidden").and_then(Value::as_i64), Some(2 | 3)),
                 identity: false,
             })
         })
-        .collect())
+        .collect::<Vec<_>>();
+    if columns.is_empty() {
+        return Err("Relation has no visible columns.".into());
+    }
+    Ok(TableMeta::new(columns, relation_kind))
 }
 
-fn filter_clause(filter: &TableFilter, params: &mut Vec<Value>) -> String {
-    let column = quote_identifier(&filter.column);
-    let value = || filter.value.clone().unwrap_or_default();
-    if filter.operator == FilterOperator::Contains {
-        params.push(Value::String(value()));
-        return format!("instr(lower(CAST({column} AS TEXT)), lower(?)) > 0");
-    }
-    let (operator, mut param) = match filter.operator {
-        FilterOperator::Contains => unreachable!("contains filters are handled separately"),
-        FilterOperator::Equals => ("=", Some(value())),
-        FilterOperator::NotEquals => ("<>", Some(value())),
-        FilterOperator::LessThan => ("<", Some(value())),
-        FilterOperator::LessThanOrEqual => ("<=", Some(value())),
-        FilterOperator::GreaterThan => (">", Some(value())),
-        FilterOperator::GreaterThanOrEqual => (">=", Some(value())),
-        FilterOperator::IsNull => ("IS NULL", None),
-        FilterOperator::IsNotNull => ("IS NOT NULL", None),
-        FilterOperator::IsTrue => ("=", Some("1".into())),
-        FilterOperator::IsFalse => ("=", Some("0".into())),
-    };
-    match param.take() {
-        Some(value) => {
-            params.push(Value::String(value));
-            format!("{column} {operator} ?")
-        }
-        None => format!("{column} {operator}"),
-    }
+fn build_filter_predicate(
+    columns: &[ColumnInfo],
+    filters: &[TableFilter],
+    params: &mut Vec<Value>,
+) -> Result<Option<String>, String> {
+    common::build_filter_predicate(
+        columns,
+        filters,
+        params,
+        common::FilterDialect {
+            quote: quote_identifier,
+            bind: |params: &mut Vec<Value>, value: &str| {
+                params.push(Value::String(value.to_string()));
+                "?".to_string()
+            },
+            contains: |identifier: &str, placeholder: &str| {
+                format!("instr(lower(CAST({identifier} AS TEXT)), lower({placeholder})) > 0")
+            },
+            boolean: |identifier: &str, is_true: bool| {
+                if is_true {
+                    format!("({identifier} IS 1 OR lower(CAST({identifier} AS TEXT)) = 'true')")
+                } else {
+                    format!("({identifier} IS 0 OR lower(CAST({identifier} AS TEXT)) = 'false')")
+                }
+            },
+            wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+        },
+    )
 }
 
-fn filter_kind(data_type: &str) -> FilterKind {
-    let lower = data_type.to_ascii_lowercase();
-    if lower.contains("bool") {
-        FilterKind::Boolean
-    } else if lower.contains("date") || lower.contains("time") {
-        FilterKind::Temporal
-    } else if lower.contains("int")
-        || lower.contains("real")
-        || lower.contains("num")
-        || lower.contains("dec")
-        || lower.contains("float")
-        || lower.contains("double")
-    {
-        FilterKind::Number
-    } else {
-        FilterKind::Text
-    }
-}
-
-fn rows(results: &[D1QueryResult]) -> Vec<&Map<String, Value>> {
+fn rows(results: &[D1QueryResult]) -> impl Iterator<Item = &Map<String, Value>> {
     results
         .iter()
         .flat_map(|result| result.results.iter().flatten())
-        .collect()
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -669,48 +709,97 @@ impl D1Session {
 
 #[cfg(test)]
 mod tests {
-    use super::{filter_clause, filter_kind, json_text};
-    use crate::models::{FilterConnector, FilterKind, FilterOperator, TableFilter};
+    use super::{build_filter_predicate, json_text};
+    use crate::models::{ColumnInfo, FilterConnector, FilterKind, FilterOperator, TableFilter};
     use serde_json::{Value, json};
 
+    fn column(name: &str, filter_kind: FilterKind) -> ColumnInfo {
+        ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            filter_type: "text".into(),
+            filter_kind,
+            sortable: true,
+            nullable: true,
+            primary_key: false,
+            generated: false,
+            identity: false,
+        }
+    }
+
+    fn filter(column: &str, operator: FilterOperator, value: Option<&str>) -> TableFilter {
+        TableFilter {
+            connector: FilterConnector::And,
+            column: column.into(),
+            operator,
+            value: value.map(str::to_string),
+        }
+    }
+
     #[test]
-    fn builds_filter_clauses_with_bound_values() {
+    fn builds_filter_predicates_with_bound_values() {
+        let columns = vec![
+            column("name", FilterKind::Text),
+            column("id", FilterKind::Number),
+            column("active", FilterKind::Boolean),
+        ];
         let mut params = Vec::new();
-        let clause = filter_clause(
-            &TableFilter {
-                connector: FilterConnector::And,
-                column: "name".into(),
-                operator: FilterOperator::Contains,
-                value: Some("Ada".into()),
-            },
+        let predicate = build_filter_predicate(
+            &columns,
+            &[
+                filter("name", FilterOperator::Contains, Some("Ada")),
+                filter("id", FilterOperator::IsNull, None),
+                filter("active", FilterOperator::IsTrue, None),
+            ],
             &mut params,
+        )
+        .expect("predicate")
+        .expect("some");
+        assert_eq!(
+            predicate,
+            "instr(lower(CAST(\"name\" AS TEXT)), lower(?)) > 0 AND \"id\" IS NULL AND (\"active\" IS 1 OR lower(CAST(\"active\" AS TEXT)) = 'true')"
         );
-        assert_eq!(clause, "instr(lower(CAST(\"name\" AS TEXT)), lower(?)) > 0");
         assert_eq!(params, vec![Value::String("Ada".into())]);
 
         let mut params = Vec::new();
-        let clause = filter_clause(
-            &TableFilter {
-                connector: FilterConnector::And,
-                column: "name".into(),
-                operator: FilterOperator::Contains,
-                value: Some("50%".into()),
-            },
+        let predicate = build_filter_predicate(
+            &columns,
+            &[filter("name", FilterOperator::Contains, Some("50%"))],
             &mut params,
-        );
-        assert!(clause.contains("instr("));
+        )
+        .expect("predicate")
+        .expect("some");
+        assert!(predicate.contains("instr("));
         assert_eq!(params, vec![Value::String("50%".into())]);
+    }
 
-        let clause = filter_clause(
-            &TableFilter {
-                connector: FilterConnector::And,
-                column: "id".into(),
-                operator: FilterOperator::IsNull,
-                value: None,
-            },
-            &mut params,
+    #[test]
+    fn rejects_missing_columns_values_and_operators() {
+        let columns = vec![column("name", FilterKind::Text)];
+        assert!(
+            build_filter_predicate(
+                &columns,
+                &[filter("missing", FilterOperator::IsNull, None)],
+                &mut Vec::new(),
+            )
+            .is_err()
         );
-        assert_eq!(clause, "\"id\" IS NULL");
+        assert!(
+            build_filter_predicate(
+                &columns,
+                &[filter("name", FilterOperator::Equals, None)],
+                &mut Vec::new(),
+            )
+            .is_err()
+        );
+        assert!(
+            build_filter_predicate(
+                &columns,
+                &[filter("name", FilterOperator::GreaterThan, Some("a"))],
+                &mut Vec::new(),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -719,13 +808,5 @@ mod tests {
         assert_eq!(json_text(&json!("x")), Some("x".into()));
         assert_eq!(json_text(&json!(42)), Some("42".into()));
         assert_eq!(json_text(&json!(true)), Some("true".into()));
-    }
-
-    #[test]
-    fn classifies_declared_sqlite_types() {
-        assert_eq!(filter_kind("INTEGER"), FilterKind::Number);
-        assert_eq!(filter_kind("BOOLEAN"), FilterKind::Boolean);
-        assert_eq!(filter_kind("DATETIME"), FilterKind::Temporal);
-        assert_eq!(filter_kind("TEXT"), FilterKind::Text);
     }
 }

@@ -1,7 +1,7 @@
 use crate::common::{self, QUERY_ROW_LIMIT, QueryBudget, TABLE_PAGE_LIMIT, TableMeta};
 use crate::models::{
-    ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, ForeignKeyInfo, GridChange,
-    GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
+    ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, FilterKind, ForeignKeyInfo,
+    GridChange, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
     SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use oracledb::{Connection, OracleTimestamp, Row};
@@ -642,18 +642,13 @@ fn load_page_sync(
             values.push(value);
             truncated.push(clipped || placeholder);
         }
-        let key: Vec<Option<String>> = meta
-            .primary_indices
-            .iter()
-            .map(|index| values[*index].clone())
-            .collect();
-        budget.charge_bytes(key.iter().flatten().map(String::len).sum());
-        page_rows.push(GridRow {
-            version: String::new(),
-            key,
+        page_rows.push(common::grid_row(
+            &meta,
             values,
             truncated,
-        });
+            String::new(),
+            &mut budget,
+        ));
     }
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
@@ -811,7 +806,16 @@ fn load_meta(connection: &Connection, schema: &str, table: &str) -> Result<Table
             name: row.get::<String>(0).map_err(|error| error.to_string())?,
             data_type,
             filter_type: base_type.clone(),
-            filter_kind: common::filter_kind(&base_type),
+            filter_kind: if matches!(
+                base_type.as_str(),
+                "CLOB" | "NCLOB" | "JSON" | "XMLTYPE" | "OBJECT" | "BFILE" | "LONG" | "LONG RAW"
+            ) {
+                // These types cannot be compared directly or converted with
+                // TO_CHAR in a filter predicate; only NULL filters are safe.
+                FilterKind::Other
+            } else {
+                common::filter_kind(&base_type)
+            },
             sortable: !matches!(
                 base_type.as_str(),
                 "BLOB"

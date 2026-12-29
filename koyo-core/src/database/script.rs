@@ -91,6 +91,31 @@ pub enum ScriptEvent {
 
 pub type ScriptProgress = Arc<dyn Fn(ScriptEvent) + Send + Sync>;
 
+/// Whether a statement opens, commits, or rolls back a transaction. Such
+/// statements would break out of the wrapper transaction owned by the script
+/// runner, so they are refused when transaction wrapping is active.
+fn is_transaction_control(sql: &str, engine: Engine) -> bool {
+    let cleaned = sql_script::strip_comments_and_literals(sql, engine);
+    let mut words = cleaned
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase);
+    let Some(first) = words.next() else {
+        return false;
+    };
+    match first.as_str() {
+        "commit" | "abort" => true,
+        "rollback" => words.next().as_deref() != Some("to"),
+        "start" => words.next().as_deref() == Some("transaction"),
+        "end" if engine != Engine::SqlServer => true,
+        "begin" => match engine {
+            Engine::SqlServer => matches!(words.next().as_deref(), Some("transaction" | "tran")),
+            _ => true,
+        },
+        _ => false,
+    }
+}
+
 fn emit(progress: &Option<ScriptProgress>, event: ScriptEvent) {
     if let Some(callback) = progress {
         callback(event);
@@ -193,16 +218,23 @@ pub async fn run_script(
             } else {
                 transaction_state_after(before, &statement.sql, engine)
             };
-            match run_sql(
-                manager,
-                session_id,
-                operation_id,
-                statement.sql.clone(),
-                before,
-                after,
-            )
-            .await
-            {
+            let outcome = if transaction_used && is_transaction_control(&statement.sql, engine) {
+                Err(
+                    "Transaction control statements cannot run inside a transaction-wrapped script."
+                        .to_string(),
+                )
+            } else {
+                run_sql(
+                    manager,
+                    session_id,
+                    operation_id,
+                    statement.sql.clone(),
+                    before,
+                    after,
+                )
+                .await
+            };
+            match outcome {
                 Ok(output) => {
                     let rows = output.affected_rows.iter().copied().sum::<u64>();
                     let file_report = &mut report.files[file_index];
@@ -632,6 +664,63 @@ mod tests {
         .await
         .expect_err("open transaction");
         assert!(error.contains("Commit or roll back"));
+    }
+
+    #[tokio::test]
+    async fn transaction_wrapped_script_rejects_embedded_commit() {
+        let manager = SessionManager::default();
+        let connection = connect(&manager, &sqlite_profile(":memory:"), "")
+            .await
+            .expect("connect");
+        let report = run_script(
+            &manager,
+            connection.session_id,
+            Uuid::new_v4(),
+            Engine::Sqlite,
+            vec![script(
+                "0001.sql",
+                "CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t (id) VALUES (1); COMMIT; INSERT INTO t (id) VALUES (2);",
+            )],
+            true,
+            None,
+        )
+        .await
+        .expect("run");
+        let failure = report.failure.as_ref().expect("failure");
+        assert!(failure.message.contains("Transaction control"));
+        assert!(report.transaction_used);
+        assert!(report.rolled_back);
+        assert!(!report.partial);
+        let table_count = query_value(
+            &manager,
+            connection.session_id,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't'",
+        )
+        .await;
+        assert_eq!(table_count, "0");
+    }
+
+    #[test]
+    fn classifies_transaction_control_statements() {
+        assert!(is_transaction_control("COMMIT;", Engine::Sqlite));
+        assert!(is_transaction_control("-- c\n rollback", Engine::Postgres));
+        assert!(is_transaction_control(
+            "START TRANSACTION",
+            Engine::Postgres
+        ));
+        assert!(is_transaction_control(
+            "BEGIN TRANSACTION",
+            Engine::SqlServer
+        ));
+        assert!(!is_transaction_control(
+            "ROLLBACK TO SAVEPOINT s",
+            Engine::Postgres
+        ));
+        assert!(!is_transaction_control(
+            "BEGIN TRY SELECT 1 END TRY",
+            Engine::SqlServer
+        ));
+        assert!(!is_transaction_control("SELECT 'COMMIT'", Engine::Sqlite));
     }
 
     #[tokio::test]

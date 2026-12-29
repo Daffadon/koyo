@@ -4,8 +4,8 @@ use crate::common::{
 };
 use crate::models::{
     ApplySummary, ColumnCatalogEntry, ColumnInfo, ConnectionProfile, ForeignKeyInfo, GridChange,
-    GridRow, MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject,
-    SchemaObjectKind, SslMode, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
+    MetadataGroup, MetadataItem, QueryOutput, QueryResultSet, SchemaObject, SchemaObjectKind,
+    SslMode, TableFilter, TableIndexInfo, TablePage, TableSort, TableSummary,
 };
 use mysql_async::consts::{ColumnFlags, StatusFlags};
 use mysql_async::prelude::Queryable;
@@ -462,18 +462,13 @@ pub async fn load_page(
             values.push(value);
             truncated.push(clipped);
         }
-        let key: Vec<Option<String>> = meta
-            .primary_indices
-            .iter()
-            .map(|index| values[*index].clone())
-            .collect();
-        budget.charge_bytes(key.iter().flatten().map(String::len).sum());
-        page_rows.push(GridRow {
-            version: String::new(),
-            key,
+        page_rows.push(common::grid_row(
+            &meta,
             values,
             truncated,
-        });
+            String::new(),
+            &mut budget,
+        ));
     }
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
@@ -568,7 +563,13 @@ pub async fn run_sql(session: &mut MysqlSession, sql: &str) -> Result<QueryOutpu
     let mut budget = QueryBudget::new();
     let mut truncated = false;
     loop {
-        let columns = result.columns_ref().to_vec();
+        // `columns()` returns `None` only when no result set is pending;
+        // DML results report `Some(empty)`, so check it before deciding to
+        // stop instead of using `is_empty()` (which treats a trailing DML
+        // result as finished).
+        let Some(columns) = result.columns() else {
+            break;
+        };
         if columns.is_empty() {
             let affected = result.affected_rows();
             if affected > 0 {
@@ -610,7 +611,7 @@ pub async fn run_sql(session: &mut MysqlSession, sql: &str) -> Result<QueryOutpu
                 rows,
             });
         }
-        if truncated || result.is_empty() {
+        if truncated {
             break;
         }
     }
