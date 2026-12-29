@@ -433,7 +433,7 @@ impl KoyoApp {
         if dialog.busy {
             return;
         }
-        let (input, password) = match dialog_connection(dialog, cx) {
+        let (input, mut password) = match dialog_connection(dialog, cx) {
             Ok(values) => values,
             Err((field, error)) => {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
@@ -449,6 +449,13 @@ impl KoyoApp {
         let target_changed = editing
             .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
             .is_some_and(|previous| target_changed(previous, &input));
+        if target_changed
+            && engine.needs_password()
+            && password.is_empty()
+            && let Some(id) = editing
+        {
+            password = self.store.load_password(id).unwrap_or_default();
+        }
         if engine.needs_password() && password.is_empty() && target_changed {
             if let Some(dialog) = self.workspace.dialog.as_mut() {
                 dialog.error = "Re-enter the password when changing the connection target.".into();
@@ -516,6 +523,12 @@ impl KoyoApp {
                 return;
             }
         };
+        if password.is_empty()
+            && input.engine.needs_password()
+            && let Some(id) = input.id
+        {
+            password = self.store.load_password(id).unwrap_or_default();
+        }
         let changed = input
             .id
             .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
@@ -527,12 +540,6 @@ impl KoyoApp {
             }
             cx.notify();
             return;
-        }
-        if password.is_empty()
-            && input.engine.needs_password()
-            && let Some(id) = input.id
-        {
-            password = self.store.load_password(id).unwrap_or_default();
         }
         let profile = ConnectionProfile {
             id: Uuid::new_v4(),

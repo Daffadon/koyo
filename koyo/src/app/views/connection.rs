@@ -545,7 +545,7 @@ pub(super) fn render_dialog(
                         dialog.field_error(ConnectionField::Password),
                     )
                     .description(if dialog.editing.is_some() {
-                        "Blank keeps the saved password only when the target is unchanged."
+                        "Blank keeps the saved password, even after changing the connection target."
                     } else {
                         "Can be blank for passwordless authentication."
                     })
