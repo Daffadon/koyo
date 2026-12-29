@@ -189,6 +189,7 @@ pub(super) fn render_dialog(
                     let profile = profile.clone();
                     let connect_id = profile.id;
                     let edit_id = profile.id;
+                    let duplicate_id = profile.id;
                     let delete_id = profile.id;
                     let connected = app.profile_is_connected(&profile);
                     let connecting = app.profile_is_connecting(&profile);
@@ -262,6 +263,22 @@ pub(super) fn render_dialog(
                                             this.edit_profile_in_dialog(edit_id, window, cx);
                                         })),
                                     "Edit connection",
+                                ))
+                                .child(button_tooltip(
+                                    Button::new(("profile-duplicate", index))
+                                        .ghost()
+                                        .compact()
+                                        .icon(IconName::Copy)
+                                        .disabled(busy)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.duplicate_profile_in_dialog(
+                                                duplicate_id,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    "Duplicate connection",
                                 ))
                                 .child(button_tooltip(
                                     Button::new(("profile-delete", index))

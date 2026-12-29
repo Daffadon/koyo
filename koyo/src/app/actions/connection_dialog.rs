@@ -194,6 +194,27 @@ impl ConnectionDialog {
     }
 }
 
+fn duplicate_profile_name(base: &str, profiles: &[ConnectionProfile]) -> String {
+    let base = base.trim_end();
+    let taken = |candidate: &str| {
+        profiles
+            .iter()
+            .any(|profile| profile.name.eq_ignore_ascii_case(candidate))
+    };
+    let first = format!("{base} copy");
+    if !taken(&first) {
+        return first;
+    }
+    let mut suffix = 2;
+    loop {
+        let candidate = format!("{base} copy {suffix}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 fn target_changed(previous: &ConnectionProfile, input: &ProfileInput) -> bool {
     previous.engine != input.engine
         || (!input.engine.is_sqlite()
@@ -311,6 +332,51 @@ impl KoyoApp {
         set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
         set_input(&dialog.password, "", window, cx);
         dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
+        cx.notify();
+    }
+
+    pub(crate) fn duplicate_profile_in_dialog(
+        &mut self,
+        id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(profile) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        if !matches!(self.workspace.dialog.as_ref(), Some(dialog) if !dialog.busy) {
+            return;
+        }
+        let name = duplicate_profile_name(&profile.name, &self.profiles);
+        let password = if profile.engine.needs_password() {
+            self.store.load_password(id).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let Some(dialog) = self.workspace.dialog.as_mut() else {
+            return;
+        };
+        dialog.engine = profile.engine;
+        dialog.editing = None;
+        dialog.error.clear();
+        dialog.error_field = None;
+        dialog.test_result = None;
+        apply_defaults(dialog, profile.engine, window, cx);
+        set_input(&dialog.name, &name, window, cx);
+        set_input(&dialog.host, &profile.host, window, cx);
+        set_input(&dialog.port, &profile.port.to_string(), window, cx);
+        set_input(&dialog.database, &profile.database, window, cx);
+        set_input(&dialog.username, &profile.username, window, cx);
+        set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
+        set_input(&dialog.password, &password, window, cx);
+        dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
+        let focus = dialog.name.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
         cx.notify();
     }
 
@@ -589,6 +655,43 @@ impl KoyoApp {
                 }
                 cx.notify();
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::duplicate_profile_name;
+    use koyo_core::models::{ConnectionProfile, Engine, SslMode};
+    use uuid::Uuid;
+
+    fn profile(name: &str) -> ConnectionProfile {
+        ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            engine: Engine::Postgres,
+            host: "localhost".into(),
+            port: 5432,
+            database: "postgres".into(),
+            username: "postgres".into(),
+            ssl_mode: SslMode::VerifyFull,
+            sqlite_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn duplicate_names_avoid_existing_profiles() {
+        assert_eq!(
+            duplicate_profile_name("Local", &[profile("Local")]),
+            "Local copy"
+        );
+        assert_eq!(
+            duplicate_profile_name("Local", &[profile("local COPY")]),
+            "Local copy 2"
+        );
+        assert_eq!(
+            duplicate_profile_name("Local", &[profile("Local copy"), profile("Local copy 2")]),
+            "Local copy 3"
         );
     }
 }
