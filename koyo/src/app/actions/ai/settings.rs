@@ -33,6 +33,9 @@ impl KoyoApp {
         self.ai.models_error.clear();
         self.ai.models_loading = false;
         self.ai.models_generation = self.ai.models_generation.wrapping_add(1);
+        self.ai.widgets().api_key_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
         self.sync_ai_model_picker(window, cx);
         let placeholder = provider.default_base_url();
         if provider.allows_custom_base_url() {
@@ -75,15 +78,16 @@ impl KoyoApp {
             .trim()
             .to_string();
         let has_auth_header = AiConfig::parse(&self.ai.config_json)
-            .map(|config| {
+            .ok()
+            .filter(|config| config.provider == provider)
+            .is_some_and(|config| {
                 config.headers.keys().any(|header| {
                     matches!(
                         header.to_ascii_lowercase().as_str(),
                         "authorization" | "x-api-key" | "api-key"
                     )
                 })
-            })
-            .unwrap_or(false);
+            });
         if provider == AiProvider::Ollama || !api_key.is_empty() || has_auth_header {
             self.fetch_ai_models(cx);
         } else {
@@ -115,6 +119,8 @@ impl KoyoApp {
             .trim()
             .to_string();
         let headers = AiConfig::parse(&self.ai.config_json)
+            .ok()
+            .filter(|config| config.provider == provider)
             .map(|config| config.headers)
             .unwrap_or_default();
         self.ai.models_generation = self.ai.models_generation.wrapping_add(1);
@@ -284,6 +290,11 @@ impl KoyoApp {
             max_tokens = max_tokens.max(minimum);
         }
         let reasoning_json = reasoning.map(|reasoning| reasoning.as_str());
+        let headers = if seed.provider == self.ai.settings_provider {
+            seed.headers.clone()
+        } else {
+            std::collections::BTreeMap::new()
+        };
         let json = serde_json::json!({
             "provider": self.ai.settings_provider.as_str(),
             "base_url": base_url,
@@ -294,7 +305,7 @@ impl KoyoApp {
             "max_tokens": max_tokens,
             "reasoning_effort": reasoning_json,
             "supports_reasoning": model_info.supports_reasoning,
-            "headers": seed.headers,
+            "headers": headers,
         });
         let json = match serde_json::to_string_pretty(&json) {
             Ok(json) => json,

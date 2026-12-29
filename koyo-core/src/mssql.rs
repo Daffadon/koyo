@@ -1125,6 +1125,13 @@ fn original_predicate(
             params.push(value.clone());
             let placeholder = format!("@P{}", params.len());
             let expression = display_expression(column);
+            let declared = column.filter_type.to_ascii_lowercase();
+            let expression =
+                if declared.contains("char") || matches!(declared.as_str(), "text" | "ntext") {
+                    format!("{expression} COLLATE Latin1_General_100_BIN2")
+                } else {
+                    expression
+                };
             format!(
                 "({expression} = {placeholder} OR ({expression} IS NULL AND {placeholder} IS NULL))"
             )
@@ -1668,6 +1675,7 @@ mod truncation_predicate_tests {
 
         assert!(!predicate.contains("[secret]"));
         assert!(predicate.contains("[id]"));
+        assert!(predicate.contains("COLLATE Latin1_General_100_BIN2"));
         assert_eq!(params.len(), 1);
     }
 

@@ -226,12 +226,15 @@ fn rejects_dialect_comment_and_escape_bypasses() {
         sql_risk("SELECT 1-- DELETE FROM users;", Engine::Mysql),
         None
     );
-    // MySQL backslash escapes keep the next quote inside the string. The
-    // NO_BACKSLASH_ESCAPES sql_mode can be enabled per connection, so a
-    // query that relies on that mode can still bypass this guard.
+    // MySQL backslash escapes depend on sql_mode, so ambiguous quoting is
+    // treated as risky instead of trusting either interpretation.
     assert_eq!(
         sql_risk("SELECT 'x\\'; DELETE FROM users;", Engine::Mysql),
-        None
+        Some(SqlRisk::ModeDependentSql)
+    );
+    assert_eq!(
+        sql_risk("SELECT \"a\\\" \"; DELETE FROM users; -- \"", Engine::Mysql),
+        Some(SqlRisk::ModeDependentSql)
     );
     assert_eq!(
         sql_risk("/*M!100100 DELETE FROM users */", Engine::Mariadb),
@@ -263,7 +266,7 @@ fn rejects_dialect_comment_and_escape_bypasses() {
 fn mysql_escapes_and_oracle_q_quotes_do_not_leak_keywords() {
     assert_eq!(
         sql_risk("SELECT 'it\\'s a drop table'", Engine::Mysql),
-        None
+        Some(SqlRisk::ModeDependentSql)
     );
     assert_eq!(
         sql_risk("SELECT q'[it's a drop table]' FROM dual", Engine::Oracle),
@@ -539,4 +542,41 @@ fn detects_transaction_control_statements() {
         "SELECT * FROM users",
         Engine::Postgres
     ));
+    assert!(sql_has_transaction_control(
+        "UPDATE t SET a = 1 WHERE id = 1\nBEGIN TRANSACTION",
+        Engine::SqlServer
+    ));
+}
+
+#[test]
+fn detects_batch_unfiltered_dml_and_replace() {
+    assert_eq!(
+        sql_risk(
+            "DELETE FROM users\nUPDATE t SET a = 1 WHERE id = 1",
+            Engine::SqlServer
+        ),
+        Some(SqlRisk::UnfilteredDelete)
+    );
+    assert_eq!(
+        sql_risk(
+            "UPDATE t SET a = 1\nDELETE FROM users WHERE id = 1",
+            Engine::SqlServer
+        ),
+        Some(SqlRisk::UnfilteredUpdate)
+    );
+    assert_eq!(
+        sql_risk(
+            "REPLACE INTO users(id, name) VALUES (1, 'x')",
+            Engine::Mysql
+        ),
+        Some(SqlRisk::ReplaceOverwrite)
+    );
+    assert_eq!(
+        sql_risk(
+            "INSERT OR REPLACE INTO users(id, name) VALUES (1, 'x')",
+            Engine::Sqlite
+        ),
+        Some(SqlRisk::ReplaceOverwrite)
+    );
+    assert!(!sql_is_read_only("SELECT 1\nROLLBACK", Engine::SqlServer));
 }

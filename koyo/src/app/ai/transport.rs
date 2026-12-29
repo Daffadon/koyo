@@ -153,7 +153,10 @@ pub(crate) async fn request_stream(
                 done = true;
                 break;
             }
-            handle_stream_data(data, sink, config.provider, &mut round).await?;
+            if handle_stream_data(data, sink, config.provider, &mut round).await? {
+                done = true;
+                break;
+            }
         }
         if done {
             break;
@@ -168,12 +171,12 @@ pub(crate) async fn request_stream(
             if data == "[DONE]" {
                 done = true;
             } else if !data.is_empty() {
-                handle_stream_data(data, sink, config.provider, &mut round).await?;
+                done = handle_stream_data(data, sink, config.provider, &mut round).await?;
             }
         }
     }
     if !done {
-        return Err("AI stream ended before [DONE].".into());
+        return Err("AI stream ended before completion.".into());
     }
     Ok(round)
 }
@@ -199,7 +202,7 @@ pub(crate) async fn handle_stream_data(
     sink: &Sender<AiStreamEvent>,
     provider: AiProvider,
     round: &mut StreamRound,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let value: serde_json::Value = serde_json::from_str(data)
         .map_err(|error| format!("Could not decode an AI stream event: {error}"))?;
     if let Some(error) = provider_error_message(&value) {
@@ -216,7 +219,27 @@ pub(crate) async fn handle_stream_data(
             .await
             .map_err(|_| "AI stream receiver closed.".to_string())?;
     }
-    Ok(())
+    Ok(provider_stream_finished(provider, &value))
+}
+
+pub(crate) fn provider_stream_finished(provider: AiProvider, value: &serde_json::Value) -> bool {
+    match provider {
+        AiProvider::Anthropic => {
+            value.get("type").and_then(serde_json::Value::as_str) == Some("message_stop")
+        }
+        AiProvider::Gemini => value
+            .get("candidates")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|candidates| {
+                candidates.iter().any(|candidate| {
+                    candidate
+                        .get("finishReason")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|reason| !reason.is_empty())
+                })
+            }),
+        _ => false,
+    }
 }
 
 pub(crate) fn provider_error_message(value: &serde_json::Value) -> Option<&str> {

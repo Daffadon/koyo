@@ -66,7 +66,7 @@ pub struct ConnectionProfile {
     pub sqlite_path: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ProfileInput {
     pub id: Option<Uuid>,
     pub name: String,

@@ -328,11 +328,22 @@ fn rejects_missing_values_and_unknown_columns() {
         connector: FilterConnector::And,
         column: "name".into(),
         operator: FilterOperator::Equals,
-        value: Some(String::new()),
+        value: None,
     };
     assert!(
         build_table_page_query("public", "items", &meta, 0, 101, &[missing_value], None).is_err()
     );
+    let empty_string = TableFilter {
+        connector: FilterConnector::And,
+        column: "name".into(),
+        operator: FilterOperator::Equals,
+        value: Some(String::new()),
+    };
+    let (sql, params) =
+        build_table_page_query("public", "items", &meta, 0, 101, &[empty_string], None)
+            .expect("empty string filter");
+    assert!(sql.contains("WHERE \"name\" = $1"));
+    assert_eq!(params, vec![Some(String::new())]);
 
     let unknown_column = TableFilter {
         connector: FilterConnector::And,

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use koyo_core::models::{ColumnCatalogEntry, Engine};
+use koyo_core::sql_script::has_mode_dependent_quotes;
 
 use crate::app::{dollar_quoted_end, single_statement, skip_block_comment, skip_line, skip_quoted};
 
@@ -247,9 +248,41 @@ fn is_boundary_word(sql: &str, token: &Token) -> bool {
 
 fn ensure_read_only(sql: &str, tokens: &[Token]) -> Result<(), String> {
     const BLOCKED: &[&str] = &[
-        "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "ALTER", "DROP", "CREATE", "GRANT",
-        "REVOKE", "CALL", "EXEC", "EXECUTE", "COPY", "VACUUM", "ANALYZE", "ATTACH", "DETACH",
-        "PRAGMA", "REINDEX", "CLUSTER", "REFRESH", "INTO",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "TRUNCATE",
+        "ALTER",
+        "DROP",
+        "CREATE",
+        "GRANT",
+        "REVOKE",
+        "CALL",
+        "EXEC",
+        "EXECUTE",
+        "COPY",
+        "VACUUM",
+        "ANALYZE",
+        "ATTACH",
+        "DETACH",
+        "PRAGMA",
+        "REINDEX",
+        "CLUSTER",
+        "REFRESH",
+        "INTO",
+        "NEXTVAL",
+        "SETVAL",
+        "LO_IMPORT",
+        "LO_EXPORT",
+        "LO_UNLINK",
+        "LO_CREATE",
+        "LO_FROM_BYTEA",
+        "LO_PUT",
+        "DBLINK_EXEC",
+        "PG_TERMINATE_BACKEND",
+        "PG_CANCEL_BACKEND",
+        "SET_CONFIG",
     ];
     for token in tokens {
         if token.kind == TokenKind::Word
@@ -501,6 +534,12 @@ pub(crate) fn plan_empty_result_diagnosis(
     engine: Engine,
     columns: &[ColumnCatalogEntry],
 ) -> Result<DiagnosisPlan, String> {
+    if has_mode_dependent_quotes(sql, engine) {
+        return Err(
+            "Diagnosis cannot safely parse MySQL backslash-quote escapes because they depend on the server SQL mode."
+                .into(),
+        );
+    }
     let statement = single_statement(sql, engine)
         .ok_or_else(|| "Diagnosis needs a single statement.".to_string())?
         .trim();
@@ -961,6 +1000,10 @@ mod tests {
         assert!(plan_empty_result_diagnosis(update, Engine::Postgres, &[]).is_err());
         let delete = "DELETE FROM t WHERE id = 1 RETURNING *";
         assert!(plan_empty_result_diagnosis(delete, Engine::Postgres, &[]).is_err());
+        let side_effect = "SELECT * FROM t WHERE id = nextval('seq')";
+        assert!(plan_empty_result_diagnosis(side_effect, Engine::Postgres, &[]).is_err());
+        let ambiguous_mysql = "SELECT * FROM orders WHERE status = 'x\\'; DELETE FROM users; -- '";
+        assert!(plan_empty_result_diagnosis(ambiguous_mysql, Engine::Mysql, &columns()).is_err());
         let lock = "SELECT * FROM t WHERE id = 1 FOR UPDATE";
         assert!(plan_empty_result_diagnosis(lock, Engine::Postgres, &[]).is_err());
         let share = "SELECT * FROM t WHERE id = 1 FOR SHARE";

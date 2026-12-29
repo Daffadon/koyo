@@ -68,6 +68,13 @@ pub(crate) fn reveal_insert_row(tab_id: u64, insert_index: usize) {
 /// Return the tab handle and reset only its vertical offset when the table
 /// page changes. Horizontal scroll is preserved so wide tables keep column
 /// context while paging.
+/// Reset vertical scroll for a new query result (filter, sort, or first page).
+pub(crate) fn reset_table_scroll(tab_id: u64) {
+    let handle = table_scroll_handle(tab_id);
+    let current = handle.offset();
+    handle.set_offset(point(current.x, px(0.0)));
+}
+
 pub(super) fn page_scroll_handle(tab_id: u64, page_offset: u32) -> ScrollHandle {
     let handle = table_scroll_handle(tab_id);
     let changed = TABLE_PAGE_OFFSETS

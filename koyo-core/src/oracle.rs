@@ -910,7 +910,9 @@ fn load_meta(connection: &Connection, schema: &str, table: &str) -> Result<Table
 fn page_column_expression(column: &ColumnInfo) -> String {
     let identifier = quote_identifier(&column.name);
     let limit = common::MAX_CELL_CHARS;
-    if matches!(
+    if is_tz_timestamp(column) {
+        format!("TO_CHAR({identifier}, 'YYYY-MM-DD\"T\"HH24:MI:SS.FF9TZH:TZM')")
+    } else if matches!(
         column.filter_type.as_str(),
         "VARCHAR2" | "NVARCHAR2" | "CHAR" | "NCHAR"
     ) {
@@ -925,7 +927,8 @@ fn page_column_expression(column: &ColumnInfo) -> String {
 /// OCI rejects a statement terminator that SQL*Plus accepts. Strip `;` and a
 /// trailing `/` line for normal SQL, but keep PL/SQL blocks intact.
 fn strip_statement_terminator(sql: &str) -> &str {
-    if matches!(first_keyword(sql).as_str(), "begin" | "declare") {
+    let keyword = first_keyword(sql);
+    if matches!(keyword.as_str(), "begin" | "declare") || is_create_plsql(sql) {
         return sql;
     }
     let trimmed = sql.trim_end();
@@ -934,6 +937,33 @@ fn strip_statement_terminator(sql: &str) -> &str {
         _ => trimmed,
     };
     trimmed.strip_suffix(';').unwrap_or(trimmed).trim_end()
+}
+
+fn is_create_plsql(sql: &str) -> bool {
+    let cleaned =
+        crate::sql_script::strip_comments_and_literals(sql, crate::models::Engine::Oracle);
+    let mut words = cleaned.split_whitespace();
+    if words.next() != Some("create") {
+        return false;
+    }
+    for word in words {
+        if matches!(
+            word,
+            "or" | "replace" | "editionable" | "noneditionable" | "force"
+        ) {
+            continue;
+        }
+        return matches!(
+            word,
+            "procedure" | "function" | "trigger" | "package" | "type"
+        );
+    }
+    false
+}
+
+fn is_tz_timestamp(column: &ColumnInfo) -> bool {
+    let declared = column.filter_type.to_ascii_uppercase();
+    declared.starts_with("TIMESTAMP") && declared.contains("WITH TIME ZONE")
 }
 
 fn first_keyword(sql: &str) -> String {
@@ -1167,9 +1197,7 @@ fn build_delete(
 fn oracle_keyset_column_supported(column: &ColumnInfo) -> bool {
     // oracledb ignores the timezone offset when decoding TIMESTAMP WITH TIME
     // ZONE, so rendered cursors do not match the database's UTC ordering.
-    let tz_unsafe = column.filter_type.to_ascii_uppercase();
-    let tz_unsafe = tz_unsafe.starts_with("TIMESTAMP") && tz_unsafe.contains("WITH TIME ZONE");
-    common::keyset_column_supported(column) && !tz_unsafe
+    common::keyset_column_supported(column) && !is_tz_timestamp(column)
 }
 
 fn bind_expression(column: &ColumnInfo, placeholder: &str) -> String {
@@ -1237,7 +1265,9 @@ fn is_placeholder_column(column: &ColumnInfo) -> bool {
 }
 
 fn is_comparable(column: &ColumnInfo) -> bool {
-    !is_placeholder_column(column) && !matches!(column.filter_type.as_str(), "LONG" | "LONG RAW")
+    !is_placeholder_column(column)
+        && !matches!(column.filter_type.as_str(), "LONG" | "LONG RAW")
+        && !is_tz_timestamp(column)
 }
 
 fn cell_text(row: &Row, index: usize) -> Result<Option<String>, String> {
@@ -1659,6 +1689,14 @@ mod truncation_predicate_tests {
             strip_statement_terminator("BEGIN NULL; END;"),
             "BEGIN NULL; END;"
         );
+        assert_eq!(
+            strip_statement_terminator("CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;\n/\n"),
+            "CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;\n/\n"
+        );
+        assert_eq!(
+            strip_statement_terminator("CREATE TABLE t (id NUMBER);"),
+            "CREATE TABLE t (id NUMBER)"
+        );
     }
 
     #[test]
@@ -1691,6 +1729,8 @@ mod truncation_predicate_tests {
         let mut tz = column("EVENT_TS", false);
         tz.filter_type = "TIMESTAMP(6) WITH TIME ZONE".into();
         assert!(!oracle_keyset_column_supported(&tz));
+        assert!(page_column_expression(&tz).contains("TO_CHAR"));
+        assert!(!is_comparable(&tz));
         tz.filter_type = "TIMESTAMP(6) WITH LOCAL TIME ZONE".into();
         assert!(oracle_keyset_column_supported(&tz));
     }

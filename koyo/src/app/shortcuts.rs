@@ -315,6 +315,9 @@ fn is_bare_text_key(keystroke: &Keystroke) -> bool {
     if mods.control || mods.alt || mods.platform || mods.function {
         return false;
     }
+    if keystroke.key.eq_ignore_ascii_case("space") {
+        return true;
+    }
     let mut chars = keystroke.key.chars();
     matches!((chars.next(), chars.next()), (Some(ch), None) if !ch.is_control())
 }
@@ -423,12 +426,7 @@ pub(crate) fn validate_keys(id: &str, keys: &str, cx: &App) -> Result<(), String
     };
     let keystroke =
         Keystroke::parse_with_os(keys, cx.platform_info().os).map_err(|error| error.to_string())?;
-    if spec
-        .contexts
-        .iter()
-        .any(|context| *context == "Koyo" || context.starts_with("Input"))
-        && is_bare_text_key(&keystroke)
-    {
+    if is_bare_text_key(&keystroke) {
         return Err(
             "Shortcut must include a modifier key (Ctrl, Alt, or Cmd) or a function key.".into(),
         );
@@ -547,6 +545,7 @@ mod tests {
         assert!(is_bare_text_key(&parse("a")));
         assert!(is_bare_text_key(&parse("shift-a")));
         assert!(is_bare_text_key(&parse("/")));
+        assert!(is_bare_text_key(&parse("space")));
         assert!(!is_bare_text_key(&parse("ctrl-a")));
         assert!(!is_bare_text_key(&parse("f5")));
         assert!(!is_bare_text_key(&parse("tab")));

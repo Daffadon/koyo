@@ -1059,11 +1059,11 @@ async fn execute_mutation_typed(
     }
     if matches!(
         sql_risk(&sql, engine),
-        Some(SqlRisk::UnfilteredDelete | SqlRisk::UnfilteredUpdate)
+        Some(SqlRisk::UnfilteredDelete | SqlRisk::UnfilteredUpdate | SqlRisk::ReplaceOverwrite)
     ) && !args.allow_unfiltered
     {
         return Err(
-            "Refusing an unfiltered UPDATE or DELETE. Add a WHERE clause or pass `allow_unfiltered: true` if the whole-table change is intended."
+            "Refusing an unfiltered UPDATE, DELETE, or REPLACE. Add a WHERE clause or pass `allow_unfiltered: true` if the whole-table change is intended."
                 .into(),
         );
     }

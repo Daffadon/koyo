@@ -85,6 +85,14 @@ pub(crate) fn sql_risk_copy(risk: SqlRisk) -> (&'static str, &'static str) {
             "Run destructive DDL?",
             "TRUNCATE or DROP can permanently remove data. Run it?",
         ),
+        SqlRisk::ReplaceOverwrite => (
+            "REPLACE overwrite",
+            "REPLACE deletes conflicting rows before inserting. Run this statement?",
+        ),
+        SqlRisk::ModeDependentSql => (
+            "Mode-dependent SQL",
+            "This MySQL statement contains backslash-quote escapes that parse differently depending on the session SQL mode. Review it carefully.",
+        ),
         SqlRisk::DynamicSql => (
             "Run dynamic SQL?",
             "EXECUTE and DO blocks can hide destructive statements. Run it?",

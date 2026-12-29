@@ -97,6 +97,7 @@ impl KoyoApp {
             .pane_active_id(self.workspace.focus)
             .or_else(|| self.workspace.primary_tabs.first().copied())
             .or_else(|| self.workspace.secondary_tabs.first().copied());
+        self.prune_orphan_background_tabs(cx);
     }
 
     pub(crate) fn persist_state(&mut self, cx: &App) {

@@ -249,6 +249,27 @@ fn model_transcript_skips_activity_and_merges_assistant_rounds() {
 }
 
 #[test]
+fn model_transcript_drops_leading_assistants_after_trim() {
+    let mut messages = Vec::new();
+    for index in 0..AI_TRANSCRIPT_LIMIT {
+        messages.push(AiMessage::assistant(format!("answer {index}")));
+        messages.push(AiMessage::user(format!("question {index}")));
+    }
+    let transcript = model_transcript_snapshot(&messages);
+    assert!(transcript.len() <= AI_TRANSCRIPT_LIMIT);
+    assert_eq!(
+        transcript.first().map(|message| message.role),
+        Some(AiRole::User)
+    );
+    assert!(
+        transcript
+            .iter()
+            .all(|message| message.role != AiRole::Assistant || !message.content.is_empty())
+    );
+    assert!(model_transcript_snapshot(&[AiMessage::assistant("orphan")]).is_empty());
+}
+
+#[test]
 fn transcript_keeps_thinking_and_tool_bubbles() {
     let mut messages = vec![AiMessage::user("check"), AiMessage::assistant("")];
     append_ai_thinking(&mut messages, "first ");
@@ -1141,7 +1162,7 @@ fn transcript_snapshot_skips_empty_placeholders_and_caps_messages() {
         .collect::<Vec<_>>();
     messages.push(AiMessage::assistant(""));
     let snapshot = transcript_snapshot(&messages);
-    assert_eq!(snapshot.len(), AI_TRANSCRIPT_LIMIT);
+    assert_eq!(snapshot.len(), AI_TRANSCRIPT_LIMIT + 4);
     assert_eq!(
         snapshot.last().expect("last message").content,
         "message 103"
@@ -1149,7 +1170,7 @@ fn transcript_snapshot_skips_empty_placeholders_and_caps_messages() {
 
     assert!(transcript_snapshot(&[AiMessage::assistant("")]).is_empty());
     assert_eq!(
-        transcript_snapshot(&[AiMessage::user("x".repeat(AI_TRANSCRIPT_BYTES + 1))]).len(),
+        transcript_snapshot(&[AiMessage::user("x".repeat(AI_THREAD_BYTES + 1))]).len(),
         1
     );
 }
@@ -1375,7 +1396,16 @@ fn stream_without_done_is_an_error() {
         .block_on(complete(&config, &[AiMessage::user("hi")]))
         .expect_err("missing DONE must fail");
     server.join().expect("test server");
-    assert!(error.contains("before [DONE]"), "{error}");
+    assert!(error.contains("before completion"), "{error}");
+}
+
+#[test]
+fn provider_stream_end_markers_finish_anthropic_and_gemini() {
+    let anthropic = serde_json::json!({"type": "message_stop"});
+    assert!(provider_stream_finished(AiProvider::Anthropic, &anthropic));
+    let gemini = serde_json::json!({"candidates": [{"finishReason": "STOP"}]});
+    assert!(provider_stream_finished(AiProvider::Gemini, &gemini));
+    assert!(!provider_stream_finished(AiProvider::OpenAi, &anthropic));
 }
 
 #[test]

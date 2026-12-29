@@ -5,8 +5,10 @@
 //! confirmation dialog is the safety net.
 
 use koyo_core::models::Engine;
-use koyo_core::sql_script::strip_comments_and_literals;
 pub(crate) use koyo_core::sql_script::transaction_state_after;
+use koyo_core::sql_script::{
+    has_mode_dependent_quotes as mysql_mode_dependent, strip_comments_and_literals,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SqlRisk {
@@ -14,6 +16,8 @@ pub(crate) enum SqlRisk {
     UnfilteredUpdate,
     DestructiveDdl,
     DynamicSql,
+    ReplaceOverwrite,
+    ModeDependentSql,
 }
 
 /// A short title for a risk, used in runner confirmations and preview labels.
@@ -23,6 +27,8 @@ pub(crate) fn sql_risk_label(risk: SqlRisk) -> &'static str {
         SqlRisk::UnfilteredUpdate => "Unfiltered UPDATE",
         SqlRisk::DestructiveDdl => "Destructive DDL",
         SqlRisk::DynamicSql => "Dynamic SQL",
+        SqlRisk::ReplaceOverwrite => "REPLACE overwrite",
+        SqlRisk::ModeDependentSql => "Mode-dependent SQL",
     }
 }
 
@@ -31,6 +37,9 @@ pub(crate) fn sql_risk_label(risk: SqlRisk) -> &'static str {
 /// Deliberately conservative: a false positive costs a catalog reload, while
 /// a false negative leaves the explorer stale.
 pub(crate) fn sql_may_change_schema(sql: &str, engine: Engine) -> bool {
+    if mysql_mode_dependent(sql, engine) {
+        return true;
+    }
     let cleaned = strip_comments_and_literals(sql, engine);
     let mut depth = 0usize;
     let mut word = String::new();
@@ -98,10 +107,13 @@ fn sanitized_statements(sql: &str, engine: Engine) -> Vec<Vec<String>> {
 /// This is not a database permission boundary; functions with side effects
 /// still need a read-only role for hard enforcement.
 pub(crate) fn sql_is_read_only(sql: &str, engine: Engine) -> bool {
+    if mysql_mode_dependent(sql, engine) {
+        return false;
+    }
     const READ_ONLY_LEADING: [&str; 7] = [
         "select", "with", "values", "show", "describe", "desc", "table",
     ];
-    const FORBIDDEN: [&str; 24] = [
+    const FORBIDDEN: [&str; 40] = [
         "insert",
         "update",
         "delete",
@@ -119,6 +131,14 @@ pub(crate) fn sql_is_read_only(sql: &str, engine: Engine) -> bool {
         "setval",
         "lo_import",
         "lo_export",
+        "lo_unlink",
+        "lo_create",
+        "lo_from_bytea",
+        "lo_put",
+        "dblink_exec",
+        "pg_terminate_backend",
+        "pg_cancel_backend",
+        "set_config",
         "exec",
         "execute",
         "call",
@@ -126,6 +146,14 @@ pub(crate) fn sql_is_read_only(sql: &str, engine: Engine) -> bool {
         "attach",
         "detach",
         "pragma",
+        "begin",
+        "commit",
+        "rollback",
+        "savepoint",
+        "release",
+        "abort",
+        "transaction",
+        "start",
     ];
     let statements = sanitized_statements(sql, engine);
     if statements.is_empty() {
@@ -156,25 +184,50 @@ pub(crate) fn sql_is_read_only(sql: &str, engine: Engine) -> bool {
 /// Transaction boundaries are not tracked for agent SQL, so accepting them
 /// would leak session state into the connection pool.
 pub(crate) fn sql_has_transaction_control(sql: &str, engine: Engine) -> bool {
+    if mysql_mode_dependent(sql, engine) {
+        return true;
+    }
     sanitized_statements(sql, engine).iter().any(|tokens| {
         let Some(first) = tokens.first().map(String::as_str) else {
             return false;
         };
-        matches!(
+        let first_control = matches!(
             first,
             "begin" | "commit" | "rollback" | "savepoint" | "release" | "end" | "abort"
-        ) || (first == "start" && tokens.get(1).map(String::as_str) == Some("transaction"))
+        ) || (first == "start"
+            && tokens.get(1).map(String::as_str) == Some("transaction"))
             || (first == "set"
                 && tokens
                     .iter()
                     .skip(1)
                     .take(3)
-                    .any(|token| token == "transaction" || token == "autocommit"))
+                    .any(|token| token == "transaction" || token == "autocommit"));
+        first_control
+            || tokens
+                .iter()
+                .any(|token| matches!(token.as_str(), "commit" | "rollback" | "savepoint"))
+            || tokens.windows(2).any(|pair| {
+                matches!(
+                    (pair[0].as_str(), pair[1].as_str()),
+                    ("begin", "transaction" | "tran") | ("start", "transaction")
+                )
+            })
+            || tokens.iter().enumerate().any(|(index, token)| {
+                token == "set"
+                    && tokens
+                        .iter()
+                        .skip(index + 1)
+                        .take(3)
+                        .any(|next| next == "transaction" || next == "autocommit")
+            })
     })
 }
 
 /// Returns the first destructive statement that needs confirmation.
 pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
+    if mysql_mode_dependent(sql, engine) {
+        return Some(SqlRisk::ModeDependentSql);
+    }
     let cleaned = strip_comments_and_literals(sql, engine);
     for statement in cleaned.split(';') {
         let mut depth = 0usize;
@@ -206,6 +259,20 @@ pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
                             "on" | "before" | "after" | "of" | "grant" | "revoke" | "or"
                         );
                         if !non_dml {
+                            if depth == 0
+                                && deletes
+                                    .iter()
+                                    .any(|delete| delete.depth == 0 && !delete.saw_where)
+                            {
+                                return Some(SqlRisk::UnfilteredDelete);
+                            }
+                            if depth == 0
+                                && updates
+                                    .iter()
+                                    .any(|update| update.depth == 0 && !update.saw_where)
+                            {
+                                return Some(SqlRisk::UnfilteredUpdate);
+                            }
                             in_insert = false;
                             allow_upsert_update = false;
                             deletes.push(DeleteState {
@@ -213,6 +280,12 @@ pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
                                 saw_where: false,
                             });
                         }
+                    }
+                    "replace"
+                        if depth == 0
+                            && (prev_word.is_empty() || (in_insert && prev_word == "or")) =>
+                    {
+                        return Some(SqlRisk::ReplaceOverwrite);
                     }
                     "insert" => {
                         in_insert = true;
@@ -230,6 +303,20 @@ pub(crate) fn sql_risk(sql: &str, engine: Engine) -> Option<SqlRisk> {
                             allow_upsert_update = false;
                             in_insert = false;
                         } else if !non_dml {
+                            if depth == 0
+                                && updates
+                                    .iter()
+                                    .any(|update| update.depth == 0 && !update.saw_where)
+                            {
+                                return Some(SqlRisk::UnfilteredUpdate);
+                            }
+                            if depth == 0
+                                && deletes
+                                    .iter()
+                                    .any(|delete| delete.depth == 0 && !delete.saw_where)
+                            {
+                                return Some(SqlRisk::UnfilteredDelete);
+                            }
                             in_insert = false;
                             updates.push(UpdateState {
                                 depth,

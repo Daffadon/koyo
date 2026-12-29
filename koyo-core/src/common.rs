@@ -278,7 +278,7 @@ where
         let column = find_column(columns, &filter.column)?;
         ensure_filter_operator(column, filter.operator)?;
         let identifier = quote(&column.name);
-        let value = filter.value.as_deref().filter(|value| !value.is_empty());
+        let value = filter.value.as_deref();
         let predicate = match filter.operator {
             FilterOperator::Contains => {
                 let value = value
@@ -648,6 +648,13 @@ pub fn build_keyed_order_by(
         if sort_column.is_none_or(|sort| sort.name != column.name) {
             terms.push(format!("{} ASC", order_column(&column.name)));
         }
+    }
+    if primary_indices.is_empty()
+        && let Some(column) = columns.iter().find(|column| {
+            column.sortable && sort_column.is_none_or(|sort| sort.name != column.name)
+        })
+    {
+        terms.push(format!("{} ASC", order_column(&column.name)));
     }
     if terms.is_empty()
         && let Some(column) = columns.iter().find(|column| column.sortable)

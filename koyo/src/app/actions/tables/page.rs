@@ -37,6 +37,9 @@ impl KoyoApp {
         sort: Option<TableSort>,
         cx: &mut Context<Self>,
     ) {
+        if self.tab_index(tab_id).is_some() {
+            crate::app::views::table::reset_table_scroll(tab_id);
+        }
         self.load_page_request(
             tab_id,
             offset,
@@ -91,17 +94,6 @@ impl KoyoApp {
         let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
-        if self.workspace.tabs.iter().any(|tab| {
-            tab.catalog_loading
-                && tab
-                    .connection
-                    .as_ref()
-                    .is_some_and(|current| current.session_id == connection.session_id)
-        }) {
-            // Schema discovery holds the shared session. Its callback starts
-            // the focused table page when it finishes.
-            return;
-        }
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
@@ -246,13 +238,9 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        let Some(session_id) = self.workspace.tabs[index]
-            .connection
-            .as_ref()
-            .map(|connection| connection.session_id)
-        else {
+        if self.workspace.tabs[index].connection.is_none() {
             return;
-        };
+        }
         let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
@@ -263,17 +251,6 @@ impl KoyoApp {
             return;
         }
         if table.page.is_some() || table.loading {
-            return;
-        }
-        // Catalog loading owns the session for several queries. Waiting for
-        // its callback avoids a guaranteed "session is busy" failure.
-        if self.workspace.tabs.iter().any(|tab| {
-            tab.catalog_loading
-                && tab
-                    .connection
-                    .as_ref()
-                    .is_some_and(|connection| connection.session_id == session_id)
-        }) {
             return;
         }
         let filters = table.filters.clone();

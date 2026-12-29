@@ -297,11 +297,6 @@ pub async fn connect(
         .map_err(|error| format!("Could not read PostgreSQL server version: {error}"))?;
 
     let permits = Arc::new(Semaphore::new(POSTGRES_POOL_MAX));
-    let permit = permits
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| "PostgreSQL pool was closed.".to_string())?;
     let cancel = CancelState::Postgres {
         token: client.cancel_token(),
         ssl_mode: profile.ssl_mode,
@@ -313,7 +308,7 @@ pub async fn connect(
             client,
             cancel,
             connection_task,
-            _permit: permit,
+            _permit: None,
         }]),
         transaction: Mutex::new(None),
         transaction_gate: Mutex::new(()),
@@ -456,6 +451,48 @@ pub async fn ping(manager: &SessionManager, session_id: Uuid) -> Result<(), Stri
     tokio::time::timeout(Duration::from_secs(2), ping)
         .await
         .map_err(|_| "Database ping timed out.".to_string())?
+}
+
+/// Whether the session currently has an active database operation or an open
+/// transaction. Used to refuse disconnects that would interrupt agent or UI work.
+pub async fn is_session_busy(manager: &SessionManager, session_id: Uuid) -> Result<bool, String> {
+    let entry = match get_session(manager, session_id).await {
+        Ok(entry) => entry,
+        Err(_) => return Ok(false),
+    };
+    {
+        let ops = entry
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !ops.active.is_empty() {
+            return Ok(true);
+        }
+    }
+    if let Some(pool) = &entry.postgres {
+        return match pool.transaction.try_lock() {
+            Ok(transaction) => Ok(transaction.is_some()),
+            Err(_) => Ok(true),
+        };
+    }
+    if let Some(pool) = &entry.engine_pool {
+        return match pool.transaction_state(&entry.operations).await {
+            Ok(open) => Ok(open),
+            Err(_) => Ok(true),
+        };
+    }
+    let Ok(session_guard) = entry.session.try_lock() else {
+        return Ok(true);
+    };
+    let Some(session) = session_guard.as_ref() else {
+        return Ok(false);
+    };
+    match session {
+        DbSession::Sqlite(sqlite_session) => Ok(sqlite::has_open_transaction(sqlite_session)
+            .await
+            .unwrap_or(true)),
+        DbSession::D1(_) => Ok(false),
+    }
 }
 
 /// Ask the engine whether a transaction is open on this session. SQL Server

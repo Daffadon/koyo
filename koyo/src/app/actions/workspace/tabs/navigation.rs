@@ -46,13 +46,22 @@ impl KoyoApp {
         let Some(source) = source else {
             return;
         };
-        let Some(target_index) = self
+        let Some(mut target_index) = self
             .pane_tab_ids(pane)
             .iter()
             .position(|id| *id == target_id)
         else {
             return;
         };
+        if source == pane
+            && self
+                .pane_tab_ids(pane)
+                .iter()
+                .position(|id| *id == tab_id)
+                .is_some_and(|source_index| source_index < target_index)
+        {
+            target_index = target_index.saturating_sub(1);
+        }
         match source {
             Pane::Primary => {
                 self.workspace.primary_tabs.retain(|id| *id != tab_id);

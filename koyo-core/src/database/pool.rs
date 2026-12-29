@@ -26,7 +26,7 @@ pub(super) struct PostgresConnection {
     pub(super) client: Client,
     pub(super) cancel: CancelState,
     pub(super) connection_task: tokio::task::JoinHandle<()>,
-    pub(super) _permit: OwnedSemaphorePermit,
+    pub(super) _permit: Option<OwnedSemaphorePermit>,
 }
 
 impl Drop for PostgresConnection {
@@ -88,21 +88,21 @@ pub(super) fn should_release_pinned(
 
 impl PostgresPool {
     pub(super) async fn acquire(&self) -> Result<PostgresConnection, String> {
-        loop {
-            let idle = self.idle.lock().await.pop();
-            let Some(connection) = idle else {
-                break;
-            };
-            if !connection.client.is_closed() {
-                return Ok(connection);
-            }
-        }
         let permit = self
             .permits
             .clone()
             .acquire_owned()
             .await
             .map_err(|_| "PostgreSQL pool was closed.".to_string())?;
+        {
+            let mut idle = self.idle.lock().await;
+            while let Some(mut connection) = idle.pop() {
+                if !connection.client.is_closed() {
+                    connection._permit = Some(permit);
+                    return Ok(connection);
+                }
+            }
+        }
         let (client, connection_task) =
             open_postgres_connection(&self.config, self.ssl_mode).await?;
         let cancel = CancelState::Postgres {
@@ -113,11 +113,12 @@ impl PostgresPool {
             client,
             cancel,
             connection_task,
-            _permit: permit,
+            _permit: Some(permit),
         })
     }
 
-    pub(super) async fn release(&self, connection: PostgresConnection) {
+    pub(super) async fn release(&self, mut connection: PostgresConnection) {
+        connection._permit.take();
         let mut idle = self.idle.lock().await;
         if idle.len() < POSTGRES_IDLE_MAX {
             idle.push(connection);
@@ -194,12 +195,6 @@ impl PostgresPool {
             return result;
         }
         drop(pinned);
-        let _permit = self
-            .permits
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| "Connection pool was closed.".to_string())?;
         let mut connection = self.acquire().await?;
         let guard = QueryGuard::try_begin(operations, operation_id, connection.cancel.clone())?;
         let result = f(&mut connection.client, connection.cancel.clone()).await;
@@ -465,15 +460,15 @@ fn reset_mysql(session: &mut MysqlPoolConnection) -> PoolFuture<'_, Result<(), S
 }
 
 fn reset_mssql(_session: &mut MssqlPoolConnection) -> PoolFuture<'_, Result<(), String>> {
-    // SQL Server has no SQL-level equivalent to DISCARD ALL; sp_reset_connection
-    // is a TDS pool handshake and cannot be executed directly.
-    Box::pin(async { Ok(()) })
+    // SQL Server exposes no complete session reset, so drop the connection
+    // after SQL rather than leaking USE/NOCOUNT/session settings.
+    Box::pin(async { Err("SQL Server connections are not reused after SQL.".into()) })
 }
 
 fn reset_oracle(_session: &mut OraclePoolConnection) -> PoolFuture<'_, Result<(), String>> {
-    // Oracle has no session-wide reset equivalent to DISCARD ALL. Keep the
-    // connection; transaction state is still released on COMMIT/ROLLBACK.
-    Box::pin(async { Ok(()) })
+    // Oracle session settings such as NLS parameters cannot be fully reset.
+    // Drop the connection after SQL instead of leaking them to another query.
+    Box::pin(async { Err("Oracle connections are not reused after SQL.".into()) })
 }
 
 fn transaction_state_mssql(

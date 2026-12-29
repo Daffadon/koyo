@@ -933,10 +933,18 @@ fn original_predicate(
         .map(|(_, (column, value))| {
             params.push(string_value(value.clone()));
             let identifier = quote_identifier(&column.name);
+            let declared = column.filter_type.to_ascii_lowercase();
             let expression = if is_binary(column) {
                 format!("HEX({identifier})")
-            } else if column.filter_type.eq_ignore_ascii_case("bit") {
+            } else if declared == "bit" {
                 format!("CAST({identifier} + 0 AS CHAR)")
+            } else if !declared.contains("json")
+                && (declared.contains("char")
+                    || declared.contains("text")
+                    || declared == "enum"
+                    || declared == "set")
+            {
+                identifier
             } else {
                 format!("CAST({identifier} AS CHAR)")
             };
@@ -1397,7 +1405,7 @@ mod truncation_predicate_tests {
             .expect("predicate");
 
         assert!(!predicate.contains("`secret`"));
-        assert!(predicate.contains("CAST(`id` AS CHAR) <=> ?"));
+        assert!(predicate.contains("`id` <=> ?"));
         assert_eq!(params.len(), 1);
     }
 

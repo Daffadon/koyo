@@ -144,6 +144,15 @@ pub async fn run_script(
     if transaction_open(manager, session_id).await? {
         return Err("Commit or roll back the open transaction before running SQL files.".into());
     }
+    if files
+        .iter()
+        .any(|file| sql_script::has_mode_dependent_quotes(&file.sql, engine))
+    {
+        return Err(
+            "A file contains MySQL backslash-quote escapes that parse differently depending on the server SQL mode. Rewrite the string or set the session sql_mode before running it as a script."
+                .into(),
+        );
+    }
 
     let split: Vec<Vec<ScriptStatement>> = files
         .iter()

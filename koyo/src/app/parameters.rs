@@ -272,6 +272,11 @@ pub(crate) fn sql_literal(value: &str, engine: Engine) -> String {
             format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
         }
         Engine::SqlServer => format!("N'{}'", value.replace('\'', "''")),
+        Engine::Postgres if value.contains('\\') => {
+            // Regular PostgreSQL literals depend on standard_conforming_strings;
+            // E'...' always treats backslash as an escape.
+            format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+        }
         _ => format!("'{}'", value.replace('\'', "''")),
     }
 }
@@ -636,5 +641,7 @@ mod tests {
         assert_eq!(sql_literal("a\\b'c", Engine::Mysql), "'a\\\\b''c'");
         assert_eq!(sql_literal("plain", Engine::SqlServer), "N'plain'");
         assert_eq!(sql_literal("O'Brien", Engine::Sqlite), "'O''Brien'");
+        assert_eq!(sql_literal("O'Brien", Engine::Postgres), "'O''Brien'");
+        assert_eq!(sql_literal("a\\b'c", Engine::Postgres), "E'a\\\\b''c'");
     }
 }

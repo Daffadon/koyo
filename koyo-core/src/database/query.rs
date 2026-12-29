@@ -294,10 +294,7 @@ pub async fn load_table_page_with_cursor(
             )
             .await;
     }
-    let mut session_guard = entry.session.try_lock().map_err(|_| {
-        "The session is busy with another statement. Wait for it to finish or cancel it."
-            .to_string()
-    })?;
+    let mut session_guard = entry.session.lock().await;
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "Session is no longer connected.".to_string())?;

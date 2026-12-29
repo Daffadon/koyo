@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use koyo_core::database;
-use koyo_core::models::{ColumnCatalogEntry, MetadataGroup, SchemaObject, TableSummary};
 
 use crate::app::*;
 
@@ -42,17 +41,35 @@ impl KoyoApp {
             *generation
         };
         let manager = self.manager.clone();
+        let timeout = super::tables::TABLE_IO_TIMEOUT;
         self.spawn_task(
             cx,
             tab_id,
             async move {
-                let tables: Vec<TableSummary> = database::list_tables(&manager, session_id).await?;
-                let objects: Vec<SchemaObject> =
-                    database::list_schema_objects(&manager, session_id).await?;
-                let metadata: Vec<MetadataGroup> =
-                    database::list_database_metadata(&manager, session_id).await?;
-                let columns: Vec<ColumnCatalogEntry> =
-                    database::list_column_catalog(&manager, session_id).await?;
+                let tables = tokio::time::timeout(
+                    timeout,
+                    database::list_tables(&manager, session_id),
+                )
+                .await
+                .map_err(|_| "Loading database objects timed out.".to_string())??;
+                let objects = tokio::time::timeout(
+                    timeout,
+                    database::list_schema_objects(&manager, session_id),
+                )
+                .await
+                .map_err(|_| "Loading database objects timed out.".to_string())??;
+                let metadata = tokio::time::timeout(
+                    timeout,
+                    database::list_database_metadata(&manager, session_id),
+                )
+                .await
+                .map_err(|_| "Loading database objects timed out.".to_string())??;
+                let columns = tokio::time::timeout(
+                    timeout,
+                    database::list_column_catalog(&manager, session_id),
+                )
+                .await
+                .map_err(|_| "Loading database objects timed out.".to_string())??;
                 Ok::<_, String>((tables, objects, metadata, columns))
             },
             move |this, cx, result| {
@@ -101,6 +118,8 @@ impl KoyoApp {
                                         || table.diagram_metadata_loaded
                                         || !table.foreign_keys.is_empty();
                                     table.page = None;
+                                    table.page_cursor = None;
+                                    table.page_cursor_history.clear();
                                     table.staged.clear();
                                     table.selected_keys.clear();
                                     table.total_rows_cache = None;

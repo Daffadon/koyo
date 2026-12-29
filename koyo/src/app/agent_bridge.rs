@@ -4,13 +4,14 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AsyncApp, WeakEntity};
+use koyo_core::database;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -28,6 +29,8 @@ const MCP_PATH: &str = "/mcp";
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HTTP_BODY_BYTES: usize = 64 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+const BRIDGE_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_BRIDGE_CONNECTIONS: usize = 16;
 
 pub(crate) fn generate_bridge_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
@@ -558,6 +561,14 @@ impl Drop for BridgeServer {
     }
 }
 
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn accept_loop(
     listener: TcpListener,
     addr: SocketAddr,
@@ -565,6 +576,7 @@ fn accept_loop(
     request_tx: UnboundedSender<BridgeRequest>,
     stop: Arc<AtomicBool>,
 ) {
+    let active = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -572,12 +584,21 @@ fn accept_loop(
         let Ok(stream) = incoming else {
             continue;
         };
+        if active.load(Ordering::SeqCst) >= MAX_BRIDGE_CONNECTIONS {
+            drop(stream);
+            continue;
+        }
+        active.fetch_add(1, Ordering::SeqCst);
+        let slot = ConnectionSlot(active.clone());
         let token = token.clone();
         let request_tx = request_tx.clone();
         let stop = stop.clone();
         let _ = std::thread::Builder::new()
             .name("koyo-agent-request".into())
-            .spawn(move || handle_connection(stream, addr.port(), &token, &request_tx, &stop));
+            .spawn(move || {
+                let _slot = slot;
+                handle_connection(stream, addr.port(), &token, &request_tx, &stop);
+            });
     }
 }
 
@@ -591,7 +612,8 @@ fn handle_connection(
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
-    let response = match read_http_request(&mut stream) {
+    let deadline = Instant::now() + HTTP_TIMEOUT;
+    let response = match read_http_request(&mut stream, deadline) {
         Ok(request) => respond_to_request(&request, port, token, request_tx, stop),
         Err(response) => response,
     };
@@ -655,7 +677,10 @@ impl HttpResponse {
     }
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpResponse> {
+fn read_http_request(
+    stream: &mut TcpStream,
+    deadline: Instant,
+) -> Result<HttpRequest, HttpResponse> {
     let mut buffer = Vec::with_capacity(4096);
     let mut chunk = [0u8; 2048];
     let header_end = loop {
@@ -665,6 +690,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpResponse
         if buffer.len() > MAX_HTTP_HEADER_BYTES {
             return Err(HttpResponse::text(431, "Request headers too large."));
         }
+        read_before_deadline(stream, deadline)?;
         match stream.read(&mut chunk) {
             Ok(0) => return Err(HttpResponse::text(400, "Incomplete request.")),
             Ok(read) => buffer.extend_from_slice(&chunk[..read]),
@@ -721,6 +747,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpResponse
     let mut body = buffer[body_start..].to_vec();
     body.truncate(content_length);
     while body.len() < content_length {
+        read_before_deadline(stream, deadline)?;
         let remaining = (content_length - body.len()).min(chunk.len());
         match stream.read(&mut chunk[..remaining]) {
             Ok(0) => return Err(HttpResponse::text(400, "Incomplete request body.")),
@@ -734,6 +761,18 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpResponse
         headers,
         body,
     })
+}
+
+fn read_before_deadline(stream: &mut TcpStream, deadline: Instant) -> Result<(), HttpResponse> {
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(HttpResponse::text(408, "Request timed out."));
+    };
+    if remaining.is_zero() {
+        return Err(HttpResponse::text(408, "Request timed out."));
+    }
+    stream
+        .set_read_timeout(Some(remaining))
+        .map_err(|_| HttpResponse::text(400, "Could not configure request timeout."))
 }
 
 fn write_http_response(stream: &mut TcpStream, response: HttpResponse) {
@@ -764,6 +803,7 @@ fn status_reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         411 => "Length Required",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
@@ -823,7 +863,7 @@ fn respond_to_request(
         if stop.load(Ordering::SeqCst) {
             return HttpResponse::text(503, "Agent Bridge is stopping.");
         }
-        let (reply_tx, reply_rx) = oneshot::channel();
+        let (reply_tx, mut reply_rx) = oneshot::channel();
         if request_tx
             .send(BridgeRequest {
                 message,
@@ -833,10 +873,22 @@ fn respond_to_request(
         {
             return HttpResponse::text(503, "Koyo is not available.");
         }
-        match reply_rx.blocking_recv() {
-            Ok(response) => responses.push(response),
-            Err(_) => return HttpResponse::text(503, "Koyo did not answer the request."),
-        }
+        let deadline = Instant::now() + BRIDGE_REPLY_TIMEOUT;
+        let response = loop {
+            match reply_rx.try_recv() {
+                Ok(response) => break response,
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    return HttpResponse::text(503, "Koyo did not answer the request.");
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    if Instant::now() >= deadline {
+                        return HttpResponse::text(503, "Koyo did not answer the request in time.");
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        };
+        responses.push(response);
     }
     let body = if batch {
         Value::Array(responses)
@@ -1171,6 +1223,26 @@ async fn execute_connection_tool(
                     app.resolve_bridge_profile(args.profile_id.as_deref(), args.name.as_deref())
                 })
                 .map_err(|_| "Koyo is not available.".to_string())??;
+            let (manager, sessions) = this
+                .update(cx, |app, _| {
+                    (app.manager.clone(), app.profile_session_ids(profile.id))
+                })
+                .map_err(|_| "Koyo is not available.".to_string())?;
+            for session_id in sessions {
+                let busy = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    database::is_session_busy(&manager, session_id),
+                )
+                .await
+                .map_err(|_| "Timed out checking connection activity.".to_string())?
+                .map_err(|error| format!("Could not check connection activity: {error}"))?;
+                if busy {
+                    return Err(
+                        "Connection has a database operation in progress. Wait for it to finish before disconnecting."
+                            .into(),
+                    );
+                }
+            }
             let disconnected = this
                 .update(cx, |app, cx| {
                     app.disconnect_profile_for_bridge(profile.id, cx)

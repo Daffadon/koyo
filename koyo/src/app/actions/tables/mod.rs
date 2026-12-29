@@ -25,7 +25,7 @@ mod open;
 mod page;
 
 /// A dead TCP session can otherwise leave a page load spinning forever.
-const TABLE_IO_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const TABLE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) fn table_tab_to_focus(
     candidates: &[(u64, Pane, Option<uuid::Uuid>, &str, &str)],
@@ -60,7 +60,6 @@ pub(super) fn stage_row_delete_change(
     {
         return false;
     }
-    staged.retain(|change| !matches!(change, StagedChange::Update { key: staged_key, .. } if staged_key == &key));
     staged.push(StagedChange::Delete {
         key,
         version,
@@ -141,7 +140,6 @@ async fn export_table_csv(
             .ok_or_else(|| "Page range is too large.".to_string())?;
         let mut cursor = start_cursor;
         let mut rows = 0usize;
-        let mut truncated = false;
         let mut first_chunk = true;
         loop {
             if last_page.is_some_and(|last| page_number > last) {
@@ -179,6 +177,20 @@ async fn export_table_csv(
                 },
             )
             .await?;
+            let clipped = page.rows.iter().any(|row| {
+                row.truncated.iter().any(|value| *value)
+                    || row
+                        .values
+                        .iter()
+                        .flatten()
+                        .any(|value| value.ends_with(" [truncated]"))
+            });
+            if clipped {
+                return Err(
+                    "CSV export stopped because a cell was truncated by Koyo's limits. Use SQL to export that value or narrow the rows."
+                        .into(),
+                );
+            }
             let chunk = table_page_as_csv(&page, first_chunk);
             if !chunk.is_empty() {
                 file.write_all(chunk.as_bytes())
@@ -186,10 +198,6 @@ async fn export_table_csv(
             }
             first_chunk = false;
             rows += page.rows.len();
-            truncated |= page
-                .rows
-                .iter()
-                .any(|row| row.truncated.iter().any(|value| *value));
             if !page.has_more || page.rows.is_empty() {
                 break;
             }
@@ -202,7 +210,7 @@ async fn export_table_csv(
             cursor = page.next_cursor;
         }
         finish_private_export(file, &temporary_path, &destination)?;
-        Ok((rows, truncated))
+        Ok((rows, false))
     }
     .await;
     if result.is_ok() {
@@ -325,8 +333,69 @@ mod tests {
         let _ = fs::remove_file(csv_path);
     }
 
+    #[tokio::test]
+    async fn export_refuses_truncated_cells() {
+        let database_path = std::env::temp_dir().join(format!("koyo-export-{}.db", Uuid::new_v4()));
+        let csv_path = std::env::temp_dir().join(format!("koyo-export-{}.csv", Uuid::new_v4()));
+        let manager = Arc::new(SessionManager::default());
+        let profile = ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: "export big test".into(),
+            group: String::new(),
+            engine: Engine::Sqlite,
+            host: String::new(),
+            port: 0,
+            database: String::new(),
+            username: String::new(),
+            ssl_mode: SslMode::Disable,
+            sqlite_path: database_path.display().to_string(),
+        };
+        let connection = database::connect(&manager, &profile, "")
+            .await
+            .expect("connect sqlite");
+        database::run_sql(
+            &manager,
+            connection.session_id,
+            Uuid::new_v4(),
+            "CREATE TABLE big (id INTEGER PRIMARY KEY, body TEXT)".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("create sqlite table");
+        database::run_sql(
+            &manager,
+            connection.session_id,
+            Uuid::new_v4(),
+            "INSERT INTO big(body) VALUES (replace(hex(zeroblob(35000)), '0', 'x'))".into(),
+            false,
+            false,
+        )
+        .await
+        .expect("seed sqlite");
+        let error = export_table_csv(
+            manager,
+            connection.session_id,
+            Engine::Sqlite,
+            "main".into(),
+            "big".into(),
+            1,
+            None,
+            50,
+            Vec::new(),
+            None,
+            None,
+            csv_path.clone(),
+        )
+        .await
+        .expect_err("clipped cell must fail export");
+        assert!(error.contains("truncated"));
+        assert!(!csv_path.exists());
+        let _ = fs::remove_file(database_path);
+    }
+
     #[test]
-    fn delete_supersedes_update_and_toggles() {
+    fn delete_keeps_update_and_restore_recovers_it() {
         let key = vec![Some("7".to_string())];
         let mut staged = vec![StagedChange::Update {
             key: key.clone(),
@@ -343,7 +412,10 @@ mod tests {
             vec![Some("7".to_string()), Some("old".to_string())],
             vec![false, false],
         ));
-        assert!(matches!(staged.as_slice(), [StagedChange::Delete { .. }]));
+        assert!(matches!(
+            staged.as_slice(),
+            [StagedChange::Update { .. }, StagedChange::Delete { .. }]
+        ));
 
         assert!(!stage_row_delete(
             &mut staged,
@@ -352,7 +424,7 @@ mod tests {
             vec![Some("7".to_string()), Some("old".to_string())],
             vec![false, false],
         ));
-        assert!(staged.is_empty());
+        assert!(matches!(staged.as_slice(), [StagedChange::Update { .. }]));
 
         assert!(stage_row_delete_change(
             &mut staged,
@@ -368,6 +440,9 @@ mod tests {
             vec![Some("7".to_string()), Some("old".to_string())],
             vec![false, false],
         ));
-        assert!(matches!(staged.as_slice(), [StagedChange::Delete { .. }]));
+        assert!(matches!(
+            staged.as_slice(),
+            [StagedChange::Update { .. }, StagedChange::Delete { .. }]
+        ));
     }
 }

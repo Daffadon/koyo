@@ -394,6 +394,8 @@ fn collect_archive<R: Read + Seek>(
     }
     let mut entries = Vec::new();
     let mut non_sql = 0usize;
+    let existing_total: usize = scripts.iter().map(|file| file.size_bytes).sum();
+    let mut read_total = 0usize;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -423,6 +425,16 @@ fn collect_archive<R: Read + Seek>(
                 MAX_SCRIPT_FILE_BYTES / (1024 * 1024)
             ));
         }
+        if existing_total
+            .saturating_add(read_total)
+            .saturating_add(entry.size() as usize)
+            > MAX_SCRIPT_TOTAL_BYTES
+        {
+            return Err(format!(
+                "The uploaded SQL files exceed the {} MB total limit.",
+                MAX_SCRIPT_TOTAL_BYTES / (1024 * 1024)
+            ));
+        }
         let mut bytes = Vec::new();
         entry
             .by_ref()
@@ -433,6 +445,13 @@ fn collect_archive<R: Read + Seek>(
             return Err(format!(
                 "{name} in {archive_name} is larger than the {} MB per-file limit.",
                 MAX_SCRIPT_FILE_BYTES / (1024 * 1024)
+            ));
+        }
+        read_total = read_total.saturating_add(bytes.len());
+        if existing_total.saturating_add(read_total) > MAX_SCRIPT_TOTAL_BYTES {
+            return Err(format!(
+                "The uploaded SQL files exceed the {} MB total limit.",
+                MAX_SCRIPT_TOTAL_BYTES / (1024 * 1024)
             ));
         }
         entries.push((name, bytes));
@@ -937,6 +956,31 @@ mod tests {
         )
         .expect_err("too big");
         assert!(error.contains("larger than"));
+    }
+
+    #[test]
+    fn zip_archive_rejects_total_size_before_reading_all_entries() {
+        let chunk = vec![b'x'; MAX_SCRIPT_FILE_BYTES];
+        let entries = (0..11)
+            .map(|index| (format!("{index}.sql"), chunk.as_slice()))
+            .collect::<Vec<_>>();
+        let refs = entries
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), *bytes))
+            .collect::<Vec<_>>();
+        let bytes = zip_bytes(&refs);
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("open zip");
+        let mut scripts = Vec::new();
+        let mut warnings = Vec::new();
+        let error = collect_archive(
+            "total.zip",
+            &mut archive,
+            &mut scripts,
+            &mut warnings,
+            Engine::Postgres,
+        )
+        .expect_err("total too big");
+        assert!(error.contains("total limit"));
     }
 
     #[test]

@@ -500,7 +500,8 @@ impl KoyoApp {
             .is_some_and(|previous| target_changed(previous, input));
         if input.engine.needs_password()
             && password.is_empty()
-            && (target_changed || reuse_unchanged)
+            && !target_changed
+            && reuse_unchanged
             && let Some(id) = input.id
         {
             password = self.store.load_password(id).unwrap_or_default();
@@ -558,6 +559,51 @@ impl KoyoApp {
         } else {
             None
         };
+        if target_changed
+            && input
+                .id
+                .is_some_and(|id| self.profile_needs_disconnect_confirm(id))
+        {
+            let input_for_confirm = input.clone();
+            let password_for_confirm = password.clone();
+            let window_handle = self.window_handle;
+            self.confirm(
+                window,
+                cx,
+                "Change connection target?",
+                "Changing the connection target closes this profile's sessions and discards staged table edits.",
+                move |_this, cx| {
+                    let input = input_for_confirm.clone();
+                    let password = password_for_confirm.clone();
+                    let weak = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        let _ = cx.update_window(window_handle, |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.finish_save_dialog(
+                                    input,
+                                    password,
+                                    target_changed,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        });
+                    });
+                },
+            );
+            return;
+        }
+        self.finish_save_dialog(input, password, target_changed, window, cx);
+    }
+
+    fn finish_save_dialog(
+        &mut self,
+        input: ProfileInput,
+        password: Option<String>,
+        target_changed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.clone();
         match store.save_profile(input, password) {
             Ok(saved) => {

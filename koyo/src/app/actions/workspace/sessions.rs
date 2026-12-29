@@ -225,7 +225,7 @@ impl KoyoApp {
             .collect()
     }
 
-    fn profile_session_ids(&self, profile_id: Uuid) -> Vec<Uuid> {
+    pub(crate) fn profile_session_ids(&self, profile_id: Uuid) -> Vec<Uuid> {
         let mut sessions = self
             .workspace
             .tabs
@@ -249,7 +249,7 @@ impl KoyoApp {
         sessions
     }
 
-    fn profile_needs_disconnect_confirm(&self, profile_id: Uuid) -> bool {
+    pub(crate) fn profile_needs_disconnect_confirm(&self, profile_id: Uuid) -> bool {
         self.workspace
             .tabs
             .iter()
@@ -311,6 +311,17 @@ impl KoyoApp {
         if ids.is_empty() && !had_parked && sessions.is_empty() {
             return;
         }
+        let filter_inputs = if keep_staged {
+            Vec::new()
+        } else {
+            ids.iter()
+                .filter_map(|tab_id| self.tab_index(*tab_id))
+                .filter_map(|index| match &self.workspace.tabs[index].body {
+                    TabBody::Table(table) => Some(table.filter_input.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         self.workspace
             .parked_connections
             .retain(|parked| parked.profile.id != profile_id);
@@ -372,6 +383,15 @@ impl KoyoApp {
                     query.operation_id = None;
                     query.pending_run = false;
                     query.clear_diagnosis();
+                    if !keep_staged {
+                        query.output = None;
+                        query.cached_json_result.borrow_mut().take();
+                        query.last_sql = None;
+                        query.error.clear();
+                        query.duration_ms = None;
+                        query.memory_bytes = None;
+                        query.active_result = 0;
+                    }
                 }
                 TabBody::Erd(erd) => {
                     erd.clear_graph();
@@ -387,7 +407,17 @@ impl KoyoApp {
                     table.exporting = false;
                     table.export_generation = table.export_generation.wrapping_add(1);
                     if !keep_staged {
+                        table.page = None;
+                        table.page_cursor = None;
+                        table.page_cursor_history.clear();
+                        table.total_rows_cache = None;
+                        table.filters.clear();
+                        table.sort = None;
                         table.staged.clear();
+                        table.foreign_keys.clear();
+                        table.foreign_keys_revision = table.foreign_keys_revision.wrapping_add(1);
+                        table.indexes.clear();
+                        table.diagram_metadata_loaded = false;
                     }
                     table.selected_keys.clear();
                 }
@@ -430,6 +460,16 @@ impl KoyoApp {
         if dialog_target_in_group && let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.busy = false;
             dialog.error = notice.to_string();
+        }
+        if !filter_inputs.is_empty() {
+            let window_handle = self.window_handle;
+            cx.defer(move |cx| {
+                let _ = cx.update_window(window_handle, |_, window, cx| {
+                    for input in filter_inputs {
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                });
+            });
         }
         if !ids.is_empty() {
             self.workspace.status = notice.to_string();
@@ -524,6 +564,8 @@ impl KoyoApp {
             }
             TabBody::Table(table) => {
                 table.page = None;
+                table.page_cursor = None;
+                table.page_cursor_history.clear();
                 table.total_rows_cache = None;
                 if !preserve_staged {
                     table.staged.clear();
@@ -813,7 +855,12 @@ impl KoyoApp {
         if self.profile_session_ids(profile_id).is_empty() {
             return Ok(false);
         }
-        if self.profile_needs_disconnect_confirm(profile_id) {
+        if self.profile_needs_disconnect_confirm(profile_id)
+            || self
+                .profile_session_ids(profile_id)
+                .into_iter()
+                .any(|session_id| self.session_is_busy(session_id))
+        {
             return Err("Connection has running work, staged edits, an export, or an open transaction. Finish or cancel it in Koyo before disconnecting.".into());
         }
         self.disconnect_profile(

@@ -17,7 +17,9 @@ pub use script::{
     ScriptEvent, ScriptFailure, ScriptFile, ScriptFileReport, ScriptFileStatus, ScriptProgress,
     ScriptRunReport, run_script,
 };
-pub use session::{SessionManager, cancel_query, connect, disconnect, ping, transaction_open};
+pub use session::{
+    SessionManager, cancel_query, connect, disconnect, is_session_busy, ping, transaction_open,
+};
 
 pub use crate::sql_script::supports_transactional_script;
 

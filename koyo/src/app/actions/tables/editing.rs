@@ -73,6 +73,14 @@ impl KoyoApp {
         let changes = table
             .staged
             .iter()
+            .filter(|change| {
+                match change {
+                StagedChange::Update { key, .. } => !table.staged.iter().any(|other| {
+                    matches!(other, StagedChange::Delete { key: deleted, .. } if deleted == key)
+                }),
+                _ => true,
+            }
+            })
             .map(|change| match change.clone() {
                 StagedChange::Insert(insert) => GridChange::Insert {
                     values: insert.values,

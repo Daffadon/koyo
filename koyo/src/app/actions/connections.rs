@@ -145,19 +145,21 @@ where
                 .await
                 .unwrap_or(false);
             let finished = tokio::time::timeout(Duration::from_secs(5), &mut task).await;
-            task.abort();
-            if !timeout_message.starts_with("COMMIT_OUTCOME_UNKNOWN:") {
-                if let Ok(Ok(Err(error))) = finished
-                    && database::is_connection_lost(&error)
-                {
-                    return Err(error);
+            match finished {
+                Ok(Ok(result)) => return result,
+                Ok(Err(error)) => {
+                    return Err(format!("Database task failed after timeout: {error}"));
                 }
-                if cancelled && engine == Engine::SqlServer {
-                    return Err(
-                        "Operation timed out and SQL Server closed the session (connection closed). Reconnect to continue."
-                            .into(),
-                    );
-                }
+                Err(_) => task.abort(),
+            }
+            if !timeout_message.starts_with("COMMIT_OUTCOME_UNKNOWN:")
+                && cancelled
+                && engine == Engine::SqlServer
+            {
+                return Err(
+                    "Operation timed out and SQL Server closed the session (connection closed). Reconnect to continue."
+                        .into(),
+                );
             }
             Err(timeout_message.into())
         }
@@ -236,6 +238,7 @@ impl KoyoApp {
         let tab_id = tab.id;
         self.workspace.tabs.push(tab);
         self.workspace.sidebar_tab = Some(tab_id);
+        self.prune_orphan_background_tabs(cx);
         if catalog.tables.is_empty() {
             self.load_tables(tab_id, cx);
         }
@@ -659,6 +662,8 @@ impl KoyoApp {
                                 // previous session. Never let Apply use them
                                 // against the newly connected server.
                                 table.page = None;
+                                table.page_cursor = None;
+                                table.page_cursor_history.clear();
                                 table.total_rows_cache = None;
                                 if !preserve_staged {
                                     table.staged.clear();
@@ -845,6 +850,7 @@ impl KoyoApp {
             // The explorer follows the selected connection; the editor tab
             // stays where the user left it.
             self.workspace.sidebar_tab = Some(tab_id);
+            self.prune_orphan_background_tabs(cx);
             cx.notify();
             return;
         }
@@ -872,6 +878,7 @@ impl KoyoApp {
         let tab = self.make_query_tab(Some(profile), window, cx);
         let tab_id = self.add_tab(tab, self.workspace.focus);
         self.workspace.sidebar_tab = Some(tab_id);
+        self.prune_orphan_background_tabs(cx);
         self.connect_profile(profile_id, Some(tab_id), false, window, cx);
         self.persist_state(cx);
         cx.notify();

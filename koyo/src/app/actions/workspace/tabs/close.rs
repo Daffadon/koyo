@@ -102,6 +102,19 @@ impl KoyoApp {
         {
             abort.abort();
         }
+        let running = match &self.workspace.tabs[index].body {
+            TabBody::Query(query) if query.running => query.operation_id,
+            TabBody::Table(table) if table.loading => table.operation_id,
+            _ => None,
+        };
+        if let (Some(connection), Some(operation_id)) =
+            (self.workspace.tabs[index].connection.clone(), running)
+        {
+            let manager = self.manager.clone();
+            self.runtime.spawn(async move {
+                let _ = database::cancel_query(&manager, connection.session_id, operation_id).await;
+            });
+        }
         if self
             .workspace
             .cell_edit
@@ -162,31 +175,37 @@ impl KoyoApp {
             && close_session_action(self.session_in_use(connection.session_id, Some(tab_id)))
                 == CloseSessionAction::Park
         {
-            let profile = self.workspace.tabs[index]
-                .profile
-                .clone()
-                .unwrap_or_else(|| connection.profile.clone());
-            // The idle pool holds at most one parked session per profile. Drop
-            // any older entry so this session becomes the reusable one.
-            let mut replaced = Vec::new();
-            self.workspace.parked_connections.retain(|parked| {
-                if parked.profile.id == profile.id {
-                    replaced.push(parked.connection.session_id);
-                    false
-                } else {
-                    true
+            if self.session_transaction_open(connection.session_id) {
+                // Closing the connection rolls the server transaction back
+                // instead of parking a locked session with hidden state.
+                self.disconnect_session(connection.session_id);
+            } else {
+                let profile = self.workspace.tabs[index]
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| connection.profile.clone());
+                // The idle pool holds at most one parked session per profile. Drop
+                // any older entry so this session becomes the reusable one.
+                let mut replaced = Vec::new();
+                self.workspace.parked_connections.retain(|parked| {
+                    if parked.profile.id == profile.id {
+                        replaced.push(parked.connection.session_id);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for session_id in replaced {
+                    self.disconnect_session(session_id);
                 }
-            });
-            for session_id in replaced {
-                self.disconnect_session(session_id);
+                self.workspace.parked_connections.push(LiveConnection {
+                    profile,
+                    connection,
+                    catalog: Arc::clone(&self.workspace.tabs[index].catalog),
+                    parked_at: std::time::Instant::now(),
+                });
+                self.prune_parked_connections(cx);
             }
-            self.workspace.parked_connections.push(LiveConnection {
-                profile,
-                connection,
-                catalog: Arc::clone(&self.workspace.tabs[index].catalog),
-                parked_at: std::time::Instant::now(),
-            });
-            self.prune_parked_connections(cx);
         }
         self.workspace.tabs[index].connection = None;
         self.workspace.tabs.remove(index);
@@ -215,5 +234,29 @@ impl KoyoApp {
         }
         self.persist_state(cx);
         cx.notify();
+    }
+
+    /// Drop explorer-only tabs that are no longer in a pane or backing the
+    /// sidebar, parking or closing their sessions instead of leaking them.
+    pub(crate) fn prune_orphan_background_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some(sidebar) = self.workspace.sidebar_tab else {
+            return;
+        };
+        let orphans = self
+            .workspace
+            .tabs
+            .iter()
+            .filter(|tab| {
+                tab.id != sidebar
+                    && !self.workspace.primary_tabs.contains(&tab.id)
+                    && !self.workspace.secondary_tabs.contains(&tab.id)
+            })
+            .map(|tab| tab.id)
+            .collect::<Vec<_>>();
+        for tab_id in orphans {
+            if self.tab_index(tab_id).is_some() {
+                self.close_tab_now(tab_id, cx);
+            }
+        }
     }
 }

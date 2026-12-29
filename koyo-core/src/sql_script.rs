@@ -30,6 +30,32 @@ pub fn split_statements(sql: &str, engine: Engine) -> Vec<ScriptStatement> {
     }
 }
 
+/// MySQL and MariaDB treat backslash as an escape unless the session enables
+/// `NO_BACKSLASH_ESCAPES`. A quote preceded by an odd run of backslashes parses
+/// differently depending on that mode, so guards and script splitting must not
+/// trust either interpretation.
+pub fn has_mode_dependent_quotes(sql: &str, engine: Engine) -> bool {
+    if !matches!(engine, Engine::Mysql | Engine::Mariadb) {
+        return false;
+    }
+    let bytes = sql.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'\\' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index] == b'\\' {
+            index += 1;
+        }
+        if (index - start) % 2 == 1 && matches!(bytes.get(index), Some(b'\'' | b'"')) {
+            return true;
+        }
+    }
+    false
+}
+
 /// A transaction-wrapped script is only safe when DDL is transactional.
 pub fn supports_transactional_script(engine: Engine) -> bool {
     matches!(
@@ -325,6 +351,7 @@ struct ScanState {
     leading_words: Vec<String>,
     block_mode: bool,
     block_depth: usize,
+    pending_end: bool,
 }
 
 impl ScanState {
@@ -342,6 +369,7 @@ impl ScanState {
         self.leading_words.clear();
         self.block_mode = false;
         self.block_depth = 0;
+        self.pending_end = false;
     }
 
     fn finish_word(&mut self, engine: Engine) {
@@ -349,6 +377,19 @@ impl ScanState {
             return;
         }
         let word = std::mem::take(&mut self.word);
+        if self.block_mode && self.pending_end {
+            self.pending_end = false;
+            match word.as_str() {
+                "if" | "loop" | "while" | "repeat" => return,
+                "case" => {
+                    self.block_depth = self.block_depth.saturating_sub(1);
+                    return;
+                }
+                _ => {
+                    self.block_depth = self.block_depth.saturating_sub(1);
+                }
+            }
+        }
         if self.leading_words.len() < 8 {
             self.leading_words.push(word.clone());
         }
@@ -369,9 +410,16 @@ impl ScanState {
         if self.block_mode {
             match word.as_str() {
                 "begin" | "case" => self.block_depth += 1,
-                "end" => self.block_depth = self.block_depth.saturating_sub(1),
+                "end" => self.pending_end = true,
                 _ => {}
             }
+        }
+    }
+
+    fn flush_pending_end(&mut self) {
+        if self.pending_end {
+            self.pending_end = false;
+            self.block_depth = self.block_depth.saturating_sub(1);
         }
     }
 }
@@ -492,6 +540,7 @@ fn split_semicolon_region(
             }
             b';' => {
                 state.finish_word(engine);
+                state.flush_pending_end();
                 let suppress = supports_blocks && state.block_mode && state.block_depth > 0;
                 if suppress {
                     state.mark_content(i);
@@ -843,6 +892,16 @@ mod tests {
     }
 
     #[test]
+    fn mysql_procedure_with_if_block_stays_one_statement() {
+        let sql =
+            "CREATE PROCEDURE p() BEGIN IF 1=1 THEN SELECT 1; END IF; SELECT 2; END; SELECT 3;";
+        let statements = split_statements(sql, Engine::Mysql);
+        assert_eq!(statements.len(), 2);
+        assert!(statements[0].sql.contains("END IF; SELECT 2; END"));
+        assert_eq!(statements[1].sql, "SELECT 3");
+    }
+
+    #[test]
     fn oracle_plsql_blocks_split_on_slash() {
         let sql = "BEGIN NULL; END;\n/\nSELECT 1 FROM dual;\nSELECT 2 FROM dual;";
         let statements = split_statements(sql, Engine::Oracle);
@@ -869,6 +928,22 @@ mod tests {
         assert_eq!(statements.len(), 2);
         assert!(statements[0].sql.contains("it\\'s; fine"));
         assert_eq!(statements[1].sql, "SELECT 2");
+    }
+
+    #[test]
+    fn detects_mode_dependent_mysql_quotes() {
+        assert!(has_mode_dependent_quotes(
+            "SELECT 'x\\'; DELETE FROM users;",
+            Engine::Mysql
+        ));
+        assert!(!has_mode_dependent_quotes(
+            "SELECT 'x\\\\'; DELETE FROM users;",
+            Engine::Mysql
+        ));
+        assert!(!has_mode_dependent_quotes(
+            "SELECT 'x\\'; DELETE FROM users;",
+            Engine::Postgres
+        ));
     }
 
     #[test]

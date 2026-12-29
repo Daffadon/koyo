@@ -147,10 +147,10 @@ pub(crate) fn transcript_snapshot(messages: &[AiMessage]) -> Vec<AiMessage> {
             continue;
         }
         let size = message_size(message);
-        if snapshot.len() >= AI_TRANSCRIPT_LIMIT {
+        if snapshot.len() >= AI_THREAD_MESSAGES {
             break;
         }
-        if bytes + size > AI_TRANSCRIPT_BYTES {
+        if bytes + size > AI_THREAD_BYTES {
             // Keep the newest message even when one answer exceeds the soft
             // byte budget; otherwise a single long reply erases the transcript.
             if snapshot.is_empty() {
@@ -203,6 +203,13 @@ pub(crate) fn model_transcript_snapshot(messages: &[AiMessage]) -> Vec<AiMessage
             continue;
         }
         merged.push(message);
+    }
+    let leading_assistants = merged
+        .iter()
+        .take_while(|message| message.role == AiRole::Assistant)
+        .count();
+    if leading_assistants > 0 {
+        merged.drain(..leading_assistants);
     }
     merged
 }

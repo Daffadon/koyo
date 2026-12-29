@@ -12,7 +12,6 @@ use rusqlite::{
     types::ValueRef,
 };
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -462,17 +461,59 @@ fn write_sql_dump(
     output: &Path,
     options: DumpOptions,
 ) -> Result<(), String> {
-    let file =
-        File::create(output).map_err(|error| format!("Could not create the dump file: {error}"))?;
+    let started = connection.is_autocommit();
+    if started {
+        connection
+            .execute_batch("BEGIN DEFERRED")
+            .map_err(|error| error.to_string())?;
+    }
+    let result = write_sql_dump_to(connection, output, options);
+    if started {
+        let finish = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
+        let _ = connection.execute_batch(finish);
+    }
+    result
+}
+
+fn write_sql_dump_to(
+    connection: &Connection,
+    output: &Path,
+    options: DumpOptions,
+) -> Result<(), String> {
+    let file_name = output
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("dump");
+    let temporary = output.with_file_name(format!(".{file_name}-{}.tmp", uuid::Uuid::new_v4()));
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let file = open
+        .open(&temporary)
+        .map_err(|error| format!("Could not create the dump file: {error}"))?;
     let mut writer = BufWriter::new(file);
-    write_sql_dump_to(connection, &mut writer, options)?;
-    writer
-        .flush()
-        .map_err(|error| format!("Could not write the dump file: {error}"))?;
+    let write_result = write_dump_contents(connection, &mut writer, options).and_then(|()| {
+        writer
+            .flush()
+            .map_err(|error| format!("Could not write the dump file: {error}"))
+    });
+    drop(writer);
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temporary, output) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("Could not replace the dump file: {error}"));
+    }
     Ok(())
 }
 
-fn write_sql_dump_to<W: Write>(
+fn write_dump_contents<W: Write>(
     connection: &Connection,
     writer: &mut W,
     options: DumpOptions,
@@ -535,6 +576,7 @@ fn dump_objects(connection: &Connection) -> Result<Vec<DumpObject>, String> {
             "SELECT type, name, sql FROM sqlite_master
              WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
                AND type IN ('table', 'index', 'trigger', 'view')
+               AND name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow')
              ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, name",
         )
         .map_err(|error| error.to_string())?;
@@ -2131,7 +2173,7 @@ mod truncation_predicate_tests {
             .expect("seed");
 
         let mut full = Vec::new();
-        write_sql_dump_to(
+        write_dump_contents(
             &connection,
             &mut full,
             DumpOptions {
@@ -2163,7 +2205,7 @@ mod truncation_predicate_tests {
         assert!(!full.contains("\"body_upper\""));
 
         let mut schema = Vec::new();
-        write_sql_dump_to(
+        write_dump_contents(
             &connection,
             &mut schema,
             DumpOptions {
@@ -2179,7 +2221,7 @@ mod truncation_predicate_tests {
         assert!(!schema.contains("DROP TABLE"));
 
         let mut data = Vec::new();
-        write_sql_dump_to(
+        write_dump_contents(
             &connection,
             &mut data,
             DumpOptions {
@@ -2193,6 +2235,48 @@ mod truncation_predicate_tests {
         assert!(data.contains("INSERT INTO \"notes\""));
         assert!(!data.contains("CREATE TABLE"));
         assert!(!data.contains("DROP TABLE"));
+    }
+
+    #[test]
+    fn sql_dump_keeps_virtual_tables_without_shadow_tables() {
+        let connection = Connection::open_in_memory().expect("open");
+        if connection
+            .execute_batch(
+                "CREATE VIRTUAL TABLE docs USING fts5(body);
+                 INSERT INTO docs(body) VALUES ('hello world');",
+            )
+            .is_err()
+        {
+            return;
+        }
+        let mut dump = Vec::new();
+        write_dump_contents(
+            &connection,
+            &mut dump,
+            DumpOptions {
+                format: crate::dump::DumpFormat::Sql,
+                scope: DumpScope::All,
+                clean: true,
+            },
+        )
+        .expect("dump fts");
+        let dump = String::from_utf8(dump).expect("utf8 dump");
+        assert!(dump.contains("CREATE VIRTUAL TABLE docs"));
+        assert!(dump.contains("INSERT INTO \"docs\""));
+        assert!(!dump.contains("CREATE TABLE 'docs_data'"));
+        assert!(!dump.contains("CREATE TABLE docs_data"));
+        assert!(!dump.contains("INSERT INTO \"docs_data\""));
+
+        let restored = Connection::open_in_memory().expect("open restored");
+        restored.execute_batch(&dump).expect("restore dump");
+        let count: i64 = restored
+            .query_row(
+                "SELECT count(*) FROM docs WHERE docs MATCH 'hello'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query restored fts");
+        assert_eq!(count, 1);
     }
 
     #[tokio::test]

@@ -408,6 +408,11 @@ impl KoyoApp {
                             });
                         }
                         None => {
+                            if final_result.is_none() {
+                                final_result = Some(result_rx.await.unwrap_or_else(|_| {
+                                    Err("The SQL run task stopped unexpectedly.".into())
+                                }));
+                            }
                             if let Some(result) = final_result.take() {
                                 let _ = this.update(cx, |app, cx| {
                                     app.finish_sql_run(
