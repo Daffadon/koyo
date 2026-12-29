@@ -98,6 +98,8 @@ pub(crate) struct PersistedState {
     pub(crate) split_ratio: f32,
     pub(crate) history: Vec<QueryHistoryEntry>,
     #[serde(default)]
+    pub(crate) saved_queries: Vec<SavedQuery>,
+    #[serde(default)]
     pub(crate) history_collapsed: bool,
     pub(crate) workspace: WorkspaceSnapshot,
     #[serde(default)]
@@ -195,6 +197,7 @@ impl Default for PersistedState {
             ai_state: None,
             split_ratio: 0.5,
             history: Vec::new(),
+            saved_queries: Vec::new(),
             history_collapsed: false,
             workspace: WorkspaceSnapshot::default(),
             notifications: NotificationPreferences::default(),
@@ -210,6 +213,36 @@ impl Default for PersistedState {
             agent_bridge_tools: AgentBridgeTools::default(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedQuery {
+    pub(crate) name: String,
+    pub(crate) sql: String,
+    #[serde(default)]
+    pub(crate) profile_id: Option<String>,
+    #[serde(default)]
+    pub(crate) at: u64,
+}
+
+pub(crate) const MAX_SAVED_QUERIES: usize = 100;
+const MAX_SAVED_QUERY_BYTES: usize = 512 * 1024;
+
+/// Keep the saved query library within bounded size for `state.enc`.
+pub(crate) fn trim_saved_queries(queries: &mut Vec<SavedQuery>) {
+    queries.truncate(MAX_SAVED_QUERIES);
+    let mut total = 0usize;
+    let mut keep = 0usize;
+    for query in queries.iter() {
+        let size =
+            query.name.len() + query.sql.len() + query.profile_id.as_deref().map_or(0, str::len);
+        if keep > 0 && total.saturating_add(size) > MAX_SAVED_QUERY_BYTES {
+            break;
+        }
+        total = total.saturating_add(size);
+        keep += 1;
+    }
+    queries.truncate(keep);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -571,9 +604,9 @@ pub(crate) fn retain_known_recent_profiles(
 mod tests {
     use super::{
         AgentBridgeTools, AiMessage, AiThread, MAX_HISTORY_ENTRY_BYTES, MAX_HISTORY_TOTAL_BYTES,
-        NotificationPreferences, PersistedAiState, PersistedState, QueryHistoryEntry,
+        NotificationPreferences, PersistedAiState, PersistedState, QueryHistoryEntry, SavedQuery,
         SettingsSection, SettingsStore, StateSaveQueue, TabSnapshot, WorkspaceSnapshot,
-        spawn_state_save_worker, trim_history,
+        spawn_state_save_worker, trim_history, trim_saved_queries,
     };
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -595,6 +628,8 @@ mod tests {
             username: "postgres".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         let alpha = profile("alpha");
         let beta = profile("beta");
@@ -624,6 +659,8 @@ mod tests {
             username: "postgres".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         let mut recent = vec![Uuid::new_v4(), profile.id];
         retain_known_recent_profiles(&mut recent, std::slice::from_ref(&profile));
@@ -662,6 +699,12 @@ mod tests {
                 success: true,
                 duration_ms: 3,
                 at: 42,
+            }],
+            saved_queries: vec![SavedQuery {
+                name: "Daily report".into(),
+                sql: "select * from orders".into(),
+                profile_id: Some("profile".into()),
+                at: 43,
             }],
             history_collapsed: true,
             notifications: NotificationPreferences {
@@ -977,6 +1020,38 @@ mod tests {
         let guard = queue.lock();
         assert_eq!(guard.saved_generation, 2);
         assert_eq!(guard.error, None);
+    }
+
+    #[test]
+    fn trim_saved_queries_caps_count_and_bytes() {
+        let mut queries = (0..150)
+            .map(|index| SavedQuery {
+                name: format!("Query {index}"),
+                sql: "SELECT 1".into(),
+                profile_id: None,
+                at: index,
+            })
+            .collect::<Vec<_>>();
+        trim_saved_queries(&mut queries);
+        assert_eq!(queries.len(), 100);
+
+        let mut huge = vec![
+            SavedQuery {
+                name: "Huge".into(),
+                sql: "x".repeat(600 * 1024),
+                profile_id: None,
+                at: 1,
+            },
+            SavedQuery {
+                name: "Small".into(),
+                sql: "SELECT 1".into(),
+                profile_id: None,
+                at: 2,
+            },
+        ];
+        trim_saved_queries(&mut huge);
+        assert_eq!(huge.len(), 1);
+        assert_eq!(huge[0].name, "Huge");
     }
 
     #[test]

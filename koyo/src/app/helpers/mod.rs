@@ -517,6 +517,45 @@ mod tests {
     }
 
     #[test]
+    fn filter_input_supports_parenthesized_groups() {
+        let columns = vec![
+            filter_column("content", FilterKind::Text),
+            filter_column("age", FilterKind::Number),
+        ];
+        let filters = parse_filter_input(
+            &columns,
+            "(content contains 'a' OR age >= 30) AND content = 'ok'",
+        )
+        .expect("grouped filter");
+        assert_eq!(filters.len(), 3);
+        assert_eq!(filters[0].open_groups, 1);
+        assert_eq!(filters[0].close_groups, 0);
+        assert_eq!(filters[0].connector, FilterConnector::And);
+        assert_eq!(filters[1].open_groups, 0);
+        assert_eq!(filters[1].close_groups, 1);
+        assert_eq!(filters[1].connector, FilterConnector::Or);
+        assert_eq!(filters[2].connector, FilterConnector::And);
+        assert_eq!(filters[2].open_groups, 0);
+        assert_eq!(filters[2].close_groups, 0);
+
+        let nested = parse_filter_input(&columns, "((content = 'a' OR content = 'b') AND age > 1)")
+            .expect("nested groups");
+        assert_eq!(nested[0].open_groups, 2);
+        assert_eq!(nested[1].close_groups, 1);
+        assert_eq!(nested[2].close_groups, 1);
+
+        for invalid in [
+            "(age = 1",
+            "age = 1)",
+            "()",
+            "age = 1 AND",
+            "(age = 1) (age = 2)",
+        ] {
+            assert!(parse_filter_input(&columns, invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn filter_input_rejects_unknown_columns() {
         let columns = vec![filter_column("name", FilterKind::Text)];
         assert!(parse_filter_input(&columns, "missing = 1").is_err());

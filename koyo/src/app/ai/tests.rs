@@ -707,6 +707,8 @@ async fn dangerous_tools_query_and_mutate_sqlite_with_guards() {
         username: String::new(),
         ssl_mode: SslMode::Disable,
         sqlite_path: database_path.display().to_string(),
+        color: String::new(),
+        read_only: false,
     };
     let connection = database::connect(&manager, &profile, "")
         .await

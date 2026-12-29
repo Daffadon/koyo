@@ -17,6 +17,8 @@ async fn ping_reports_an_open_session() {
         username: String::new(),
         ssl_mode: SslMode::Disable,
         sqlite_path: path.display().to_string(),
+        color: String::new(),
+        read_only: false,
     };
     let connection = connect(&manager, &profile, "")
         .await
@@ -46,6 +48,8 @@ async fn disconnect_removes_the_session_entry() {
         username: String::new(),
         ssl_mode: SslMode::Disable,
         sqlite_path: path.display().to_string(),
+        color: String::new(),
+        read_only: false,
     };
     let connection = connect(&manager, &profile, "")
         .await

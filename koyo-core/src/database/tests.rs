@@ -162,23 +162,30 @@ fn builds_parameterized_filters_and_sorted_order() {
             column: "name".into(),
             operator: FilterOperator::Contains,
             value: Some("a_b%".into()),
+            open_groups: 0,
+            close_groups: 0,
         },
         TableFilter {
             connector: FilterConnector::And,
             column: "id".into(),
             operator: FilterOperator::GreaterThan,
             value: Some("2".into()),
+            open_groups: 0,
+            close_groups: 0,
         },
         TableFilter {
             connector: FilterConnector::And,
             column: "active".into(),
             operator: FilterOperator::IsTrue,
             value: None,
+            open_groups: 0,
+            close_groups: 0,
         },
     ];
     let sort = TableSort {
         column: "name".into(),
         descending: true,
+        additional: Vec::new(),
     };
     let (sql, params) =
         build_table_page_query("public", "items", &meta, 10, 101, &filters, Some(&sort))
@@ -202,6 +209,7 @@ fn keyset_page_query_uses_cursor_and_drops_offset() {
     let sort = TableSort {
         column: "name".into(),
         descending: false,
+        additional: Vec::new(),
     };
     let cursor = vec![Some("Ada".into()), Some("7".into())];
     let (sql, params) = build_table_page_query_with_cursor(
@@ -244,6 +252,8 @@ fn casts_use_type_without_typmod() {
         column: "code".into(),
         operator: FilterOperator::Equals,
         value: Some("abcdef".into()),
+        open_groups: 0,
+        close_groups: 0,
     };
     let (sql, _) = build_table_page_query("public", "items", &meta, 0, 101, &[filter], None)
         .expect("build filter query");
@@ -265,6 +275,49 @@ fn casts_use_type_without_typmod() {
 }
 
 #[test]
+fn builds_multi_column_sort_and_parenthesized_filters() {
+    let meta = table_meta(
+        vec![
+            column("id", "integer", FilterKind::Number, true),
+            column("name", "text", FilterKind::Text, false),
+            column("active", "boolean", FilterKind::Boolean, false),
+        ],
+        "r",
+    );
+    let filters = vec![
+        TableFilter {
+            connector: FilterConnector::And,
+            column: "name".into(),
+            operator: FilterOperator::Contains,
+            value: Some("ann".into()),
+            open_groups: 1,
+            close_groups: 0,
+        },
+        TableFilter {
+            connector: FilterConnector::Or,
+            column: "active".into(),
+            operator: FilterOperator::IsTrue,
+            value: None,
+            open_groups: 0,
+            close_groups: 1,
+        },
+    ];
+    let sort = TableSort {
+        column: "name".into(),
+        descending: true,
+        additional: vec![crate::models::TableSortKey {
+            column: "id".into(),
+            descending: false,
+        }],
+    };
+    let (sql, _) = build_table_page_query("public", "items", &meta, 0, 10, &filters, Some(&sort))
+        .expect("build multi sort query");
+    assert!(sql.contains("WHERE ("));
+    assert!(sql.contains(")"));
+    assert!(sql.contains("ORDER BY \"items\".\"name\" DESC, \"items\".\"id\" ASC"));
+}
+
+#[test]
 fn rejects_sort_on_column_without_btree_order() {
     let mut payload = column("payload", "json", FilterKind::Other, false);
     payload.sortable = false;
@@ -272,6 +325,7 @@ fn rejects_sort_on_column_without_btree_order() {
     let sort = TableSort {
         column: "payload".into(),
         descending: false,
+        additional: Vec::new(),
     };
     assert!(build_table_page_query("public", "items", &meta, 0, 101, &[], Some(&sort)).is_err());
 }
@@ -296,6 +350,7 @@ fn keyless_tables_use_ctid_for_stable_paging() {
     let sort = TableSort {
         column: "label".into(),
         descending: false,
+        additional: Vec::new(),
     };
     let (sorted_sql, _) =
         build_table_page_query("public", "items", &meta, 0, 101, &[], Some(&sort))
@@ -317,6 +372,8 @@ fn rejects_operator_that_does_not_fit_column_type() {
         column: "id".into(),
         operator: FilterOperator::Contains,
         value: Some("1".into()),
+        open_groups: 0,
+        close_groups: 0,
     };
     assert!(build_table_page_query("public", "items", &meta, 0, 101, &[filter], None).is_err());
 }
@@ -329,6 +386,8 @@ fn rejects_missing_values_and_unknown_columns() {
         column: "name".into(),
         operator: FilterOperator::Equals,
         value: None,
+        open_groups: 0,
+        close_groups: 0,
     };
     assert!(
         build_table_page_query("public", "items", &meta, 0, 101, &[missing_value], None).is_err()
@@ -338,6 +397,8 @@ fn rejects_missing_values_and_unknown_columns() {
         column: "name".into(),
         operator: FilterOperator::Equals,
         value: Some(String::new()),
+        open_groups: 0,
+        close_groups: 0,
     };
     let (sql, params) =
         build_table_page_query("public", "items", &meta, 0, 101, &[empty_string], None)
@@ -350,6 +411,8 @@ fn rejects_missing_values_and_unknown_columns() {
         column: "missing".into(),
         operator: FilterOperator::IsNull,
         value: None,
+        open_groups: 0,
+        close_groups: 0,
     };
     assert!(
         build_table_page_query("public", "items", &meta, 0, 101, &[unknown_column], None).is_err()
@@ -358,6 +421,7 @@ fn rejects_missing_values_and_unknown_columns() {
     let unknown_sort = TableSort {
         column: "missing".into(),
         descending: false,
+        additional: Vec::new(),
     };
     assert!(
         build_table_page_query("public", "items", &meta, 0, 101, &[], Some(&unknown_sort)).is_err()
@@ -375,6 +439,8 @@ fn other_columns_only_accept_null_filters() {
         column: "payload".into(),
         operator: FilterOperator::IsNull,
         value: None,
+        open_groups: 0,
+        close_groups: 0,
     };
     assert!(build_table_page_query("public", "items", &meta, 0, 101, &[null_filter], None).is_ok());
 
@@ -383,6 +449,8 @@ fn other_columns_only_accept_null_filters() {
         column: "payload".into(),
         operator: FilterOperator::Equals,
         value: Some("{}".into()),
+        open_groups: 0,
+        close_groups: 0,
     };
     assert!(
         build_table_page_query("public", "items", &meta, 0, 101, &[equals_filter], None).is_err()
@@ -493,10 +561,13 @@ async fn applies_staged_grid_changes_and_rejects_stale_rows() {
         column: "name".into(),
         operator: FilterOperator::Contains,
         value: Some("see".into()),
+        open_groups: 0,
+        close_groups: 0,
     }];
     let sort = TableSort {
         column: "name".into(),
         descending: true,
+        additional: Vec::new(),
     };
     let (page_sql, page_params) =
         build_table_page_query("public", &table, &meta, 0, 10, &filters, Some(&sort))
@@ -518,6 +589,8 @@ async fn applies_staged_grid_changes_and_rejects_stale_rows() {
         column: "code".into(),
         operator: FilterOperator::Equals,
         value: Some("abcdef".into()),
+        open_groups: 0,
+        close_groups: 0,
     };
     let (code_sql, code_params) =
         build_table_page_query("public", &table, &meta, 0, 10, &[over_length], None)
@@ -666,6 +739,8 @@ fn pool_test_profile(
         username: username.into(),
         ssl_mode: SslMode::Disable,
         sqlite_path: String::new(),
+        color: String::new(),
+        read_only: false,
     }
 }
 
@@ -1068,6 +1143,8 @@ async fn pools_autocommit_queries_and_pins_transactions() {
         username: config.get_user().unwrap_or("postgres").into(),
         ssl_mode: SslMode::Disable,
         sqlite_path: String::new(),
+        color: String::new(),
+        read_only: false,
     };
     use uuid::Uuid;
     let password = config

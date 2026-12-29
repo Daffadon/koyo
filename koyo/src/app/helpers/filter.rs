@@ -170,6 +170,17 @@ fn filter_operator_suggestions(kind: FilterKind) -> &'static [(&'static str, &'s
     }
 }
 
+fn strip_group_prefix(text: &str) -> (usize, &str) {
+    let mut rest = text;
+    loop {
+        let Some(after_paren) = rest.strip_prefix('(') else {
+            break;
+        };
+        rest = after_paren.trim_start();
+    }
+    (text.len() - rest.len(), rest)
+}
+
 pub(crate) fn filter_suggestions(
     columns: &[ColumnInfo],
     input: &str,
@@ -179,7 +190,7 @@ pub(crate) fn filter_suggestions(
     let cond_start = current_filter_condition_start(input, cursor);
     let cond_raw = &input[cond_start..cursor];
     let trimmed_offset = cond_raw.len() - cond_raw.trim_start().len();
-    let cond = &cond_raw[trimmed_offset..];
+    let (_, cond) = strip_group_prefix(&cond_raw[trimmed_offset..]);
 
     let Some((column_name, after_column)) = split_leading_column(cond) else {
         return columns
@@ -231,8 +242,9 @@ pub(crate) fn insert_filter_suggestion(
     let cursor = input.floor_char_boundary(cursor.min(input.len()));
     let cond_start = current_filter_condition_start(input, cursor);
     let cond_raw = &input[cond_start..cursor];
-    let trimmed_start = cond_start + (cond_raw.len() - cond_raw.trim_start().len());
-    let cond = &input[trimmed_start..cursor];
+    let mut trimmed_start = cond_start + (cond_raw.len() - cond_raw.trim_start().len());
+    let (skip, cond) = strip_group_prefix(&input[trimmed_start..cursor]);
+    trimmed_start += skip;
 
     let start = if let Some((_, after_column)) = split_leading_column(cond) {
         if after_column == cond.len() {
@@ -262,6 +274,93 @@ pub(crate) fn insert_filter_suggestion(
     (value, start + insert.len())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum FilterToken {
+    Text(String),
+    And,
+    Or,
+    LParen,
+    RParen,
+}
+
+fn tokenize_filter(input: &str) -> Vec<FilterToken> {
+    let bytes = input.as_bytes();
+    let mut tokens = Vec::new();
+    let mut text = String::new();
+    let mut index = 0;
+    let flush = |text: &mut String, tokens: &mut Vec<FilterToken>| {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            tokens.push(FilterToken::Text(trimmed.to_string()));
+        }
+        text.clear();
+    };
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'\'' || byte == b'"' {
+            let quote = byte;
+            let start = index;
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == quote {
+                    if bytes.get(index + 1) == Some(&quote) {
+                        index += 2;
+                        continue;
+                    }
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            text.push_str(&input[start..index]);
+            continue;
+        }
+        if byte == b'(' {
+            flush(&mut text, &mut tokens);
+            tokens.push(FilterToken::LParen);
+            index += 1;
+            continue;
+        }
+        if byte == b')' {
+            flush(&mut text, &mut tokens);
+            tokens.push(FilterToken::RParen);
+            index += 1;
+            continue;
+        }
+        let boundary = index > 0 && bytes[index - 1].is_ascii_whitespace();
+        let connector = if boundary
+            && index + 3 <= bytes.len()
+            && bytes[index..index + 3].eq_ignore_ascii_case(b"and")
+            && bytes
+                .get(index + 3)
+                .is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'(')
+        {
+            Some((FilterToken::And, 3))
+        } else if boundary
+            && index + 2 <= bytes.len()
+            && bytes[index..index + 2].eq_ignore_ascii_case(b"or")
+            && bytes
+                .get(index + 2)
+                .is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'(')
+        {
+            Some((FilterToken::Or, 2))
+        } else {
+            None
+        };
+        if let Some((token, len)) = connector {
+            flush(&mut text, &mut tokens);
+            tokens.push(token);
+            index += len;
+            continue;
+        }
+        let ch = input[index..].chars().next().expect("valid char boundary");
+        text.push(ch);
+        index += ch.len_utf8();
+    }
+    flush(&mut text, &mut tokens);
+    tokens
+}
+
 pub(crate) fn parse_filter_input(
     columns: &[ColumnInfo],
     input: &str,
@@ -270,26 +369,83 @@ pub(crate) fn parse_filter_input(
     if input.is_empty() {
         return Ok(Vec::new());
     }
-    let mut filters = Vec::new();
-    for (connector, condition) in split_filter_conditions(input) {
-        let mut filter = parse_filter_condition(columns, condition)?;
-        filter.connector = connector;
-        filters.push(filter);
-    }
-    Ok(filters)
+    let tokens = tokenize_filter(input);
+    let mut position = 0;
+    parse_filter_group(&tokens, &mut position, columns, false)
 }
 
-fn split_filter_conditions(input: &str) -> Vec<(FilterConnector, &str)> {
-    let mut parts = Vec::new();
-    let mut start = 0;
+fn parse_filter_group(
+    tokens: &[FilterToken],
+    position: &mut usize,
+    columns: &[ColumnInfo],
+    expect_rparen: bool,
+) -> Result<Vec<TableFilter>, String> {
+    let mut filters = Vec::new();
     let mut connector = FilterConnector::And;
-    for (index, len, next_connector) in filter_connector_positions(input) {
-        parts.push((connector, input[start..index].trim()));
-        start = index + len;
-        connector = next_connector;
+    let mut need_item = true;
+    loop {
+        let Some(token) = tokens.get(*position) else {
+            if expect_rparen {
+                return Err("Unclosed filter group. Add a matching ')'.".into());
+            }
+            if need_item && !filters.is_empty() {
+                return Err("Filter connector needs a condition after it.".into());
+            }
+            return Ok(filters);
+        };
+        match token {
+            FilterToken::RParen => {
+                if !expect_rparen {
+                    return Err("Unexpected ')' in filter.".into());
+                }
+                if need_item {
+                    return Err("Empty filter group.".into());
+                }
+                *position += 1;
+                return Ok(filters);
+            }
+            FilterToken::And | FilterToken::Or => {
+                if need_item {
+                    return Err("Filter connector needs a condition before it.".into());
+                }
+                connector = if matches!(token, FilterToken::And) {
+                    FilterConnector::And
+                } else {
+                    FilterConnector::Or
+                };
+                *position += 1;
+                need_item = true;
+            }
+            FilterToken::LParen => {
+                if !need_item {
+                    return Err("Add AND or OR before a filter group.".into());
+                }
+                *position += 1;
+                let mut group = parse_filter_group(tokens, position, columns, true)?;
+                if group.is_empty() {
+                    return Err("Empty filter group.".into());
+                }
+                let last = group.len() - 1;
+                group[0].connector = connector;
+                group[0].open_groups = group[0].open_groups.saturating_add(1);
+                group[last].close_groups = group[last].close_groups.saturating_add(1);
+                filters.extend(group);
+                connector = FilterConnector::And;
+                need_item = false;
+            }
+            FilterToken::Text(text) => {
+                if !need_item {
+                    return Err("Add AND or OR between filter conditions.".into());
+                }
+                let mut filter = parse_filter_condition(columns, text)?;
+                filter.connector = connector;
+                filters.push(filter);
+                connector = FilterConnector::And;
+                need_item = false;
+                *position += 1;
+            }
+        }
     }
-    parts.push((connector, input[start..].trim()));
-    parts
 }
 
 fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<TableFilter, String> {
@@ -316,6 +472,8 @@ fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<Tab
             column: column.name.clone(),
             operator,
             value: None,
+            open_groups: 0,
+            close_groups: 0,
         });
     }
 
@@ -336,6 +494,8 @@ fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<Tab
             column: column.name.clone(),
             operator: FilterOperator::Contains,
             value: Some(value),
+            open_groups: 0,
+            close_groups: 0,
         });
     }
 
@@ -371,6 +531,8 @@ fn parse_filter_condition(columns: &[ColumnInfo], condition: &str) -> Result<Tab
         column: column.name.clone(),
         operator,
         value: filter_needs_value(operator).then_some(value),
+        open_groups: 0,
+        close_groups: 0,
     })
 }
 

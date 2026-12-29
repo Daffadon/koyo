@@ -43,6 +43,7 @@ pub(crate) struct AiToolContext {
     pub(crate) session_id: Option<Uuid>,
     pub(crate) engine: Option<Engine>,
     pub(crate) database: String,
+    pub(crate) read_only: bool,
     pub(crate) tables: Vec<TableSummary>,
     pub(crate) objects: Vec<SchemaObject>,
     pub(crate) columns: Vec<ColumnCatalogEntry>,
@@ -1040,6 +1041,9 @@ async fn execute_mutation_typed(
     args: SqlArgs,
     context: &AiToolContext,
 ) -> Result<serde_json::Value, String> {
+    if context.read_only {
+        return Err("The active connection is marked read-only. Mutations are blocked.".into());
+    }
     let (manager, session_id) = active_session(context)?;
     let engine = context
         .engine

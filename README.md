@@ -27,15 +27,16 @@ It is built for long sessions: compact, quiet, and fast enough that the interfac
 ### Move at the speed of thought
 
 - SQL editor with schema, table, column, and alias completion.
-- Run the selection or the whole editor, format SQL, and jump between results without leaving the keyboard.
-- Persistent query history you can search, collapse, and replay.
+- Run the selection or the whole editor, format SQL, explain the current query, and commit or roll back transactions from the editor header.
+- Persistent query history you can search, collapse, and replay, plus a saved-query library.
+- Connection colors, read-only connection profiles, and paste-a-URL autofill in the connection dialog.
 - Group saved connections into collapsible folders, with optional groups in both the connection dialog and sidebar.
 - Split panes, tab drag between panes, quick open, and every shortcut rebindable from Settings.
 
 ### See the whole picture
 
 - A sidebar that lists only live connections, with the schema tree for the selected one directly below.
-- Browse tables, views, functions, and triggers per schema, with server-side filtering, sorting, and paging.
+- Browse tables, views, functions, and triggers per schema, with server-side filtering (including parenthesized groups), multi-column sorting, and paging.
 - Foreign-key diagram for the open table, plus CSV export for a page, a range, or every page.
 - Dump databases from the explorer toolbar: PostgreSQL via `pg_dump`, MySQL/MariaDB via `mysqldump`/`mariadb-dump`, and SQLite with a built-in SQL dump.
 - “Why is this empty?” probes a zero-row `SELECT` to show which `WHERE` condition filtered everything out, using bounded read-only queries and static hints.
@@ -166,7 +167,8 @@ Build each platform on its own host. A Windows release cannot be cross-compiled 
 ## Known limits
 
 - Keyed tables page with stable keyset cursors; keyless tables and nullable sort columns still use offset paging, which can skip or repeat rows when data changes during the read.
-- Multi-column sorting, filter groups, SSH tunnels, client certificates, and schema editing are not implemented.
+- SSH tunnels, client certificates, and schema editing are not implemented.
+- Explain plans are not supported for Oracle beta yet.
 - Query results are capped at 1,000 rows; table pages at 100 rows.
 - SQL Server cancel closes the session; reconnect to continue.
 - Binary editing is not supported.

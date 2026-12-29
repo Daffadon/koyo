@@ -572,22 +572,33 @@ fn build_order_by(
 ) -> Result<String, String> {
     let order_column =
         |name: &str| format!("{}.{}", quote_identifier(table), quote_identifier(name));
-    let sort_column = sort
-        .map(|sort| find_column(&meta.columns, &sort.column))
-        .transpose()?;
+    let mut sort_columns: Vec<&ColumnInfo> = Vec::new();
     let mut terms = Vec::with_capacity(meta.columns.len() + 1);
-    if let (Some(sort), Some(column)) = (sort, sort_column) {
-        if !column.sortable {
-            return Err(format!("Column {} cannot be sorted.", column.name));
+    if let Some(sort) = sort {
+        for (name, descending) in sort.keys() {
+            let column = find_column(&meta.columns, name)?;
+            if !column.sortable {
+                return Err(format!("Column {} cannot be sorted.", column.name));
+            }
+            if sort_columns
+                .iter()
+                .any(|existing| existing.name == column.name)
+            {
+                continue;
+            }
+            sort_columns.push(column);
+            terms.push(format!(
+                "{} {}",
+                order_column(&column.name),
+                if descending { "DESC" } else { "ASC" }
+            ));
         }
-        terms.push(format!(
-            "{} {}",
-            order_column(&column.name),
-            if sort.descending { "DESC" } else { "ASC" }
-        ));
     }
     for column in meta.primary_columns() {
-        if sort_column.is_some_and(|sort| sort.name == column.name) {
+        if sort_columns
+            .iter()
+            .any(|existing| existing.name == column.name)
+        {
             continue;
         }
         terms.push(format!("{} ASC", order_column(&column.name)));
@@ -595,7 +606,10 @@ fn build_order_by(
     if meta.primary_columns().next().is_none() {
         if is_view {
             if let Some(column) = meta.columns.iter().find(|column| {
-                column.sortable && sort_column.is_none_or(|sort| sort.name != column.name)
+                column.sortable
+                    && sort_columns
+                        .iter()
+                        .all(|existing| existing.name != column.name)
             }) {
                 terms.push(format!("{} ASC", order_column(&column.name)));
             }

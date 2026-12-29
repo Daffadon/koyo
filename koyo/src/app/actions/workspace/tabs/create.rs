@@ -99,7 +99,7 @@ impl KoyoApp {
         self.workspace.next_tab_id += 1;
         let filter_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Filter: column = value AND column2 contains text")
+                .placeholder("Filter: column = value AND (column2 contains text OR ...)")
         });
         cx.observe(&filter_input, |_, _, cx| cx.notify()).detach();
         Tab {

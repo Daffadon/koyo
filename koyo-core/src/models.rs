@@ -64,6 +64,12 @@ pub struct ConnectionProfile {
     pub ssl_mode: SslMode,
     #[serde(default)]
     pub sqlite_path: String,
+    /// Optional UI accent: none, red, amber, green, blue, or purple.
+    #[serde(default)]
+    pub color: String,
+    /// When true, Koyo blocks writes, DDL, staged table edits, and SQL scripts.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +84,8 @@ pub struct ProfileInput {
     pub username: String,
     pub ssl_mode: SslMode,
     pub sqlite_path: String,
+    pub color: String,
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -177,6 +185,10 @@ pub struct TableFilter {
     pub value: Option<String>,
     /// How this condition joins to the previous condition in the filter list.
     pub connector: FilterConnector,
+    /// Opening parentheses emitted immediately before this condition.
+    pub open_groups: u8,
+    /// Closing parentheses emitted immediately after this condition.
+    pub close_groups: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,10 +206,36 @@ pub enum FilterOperator {
     IsFalse,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableSortKey {
+    pub column: String,
+    pub descending: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableSort {
     pub column: String,
     pub descending: bool,
+    /// Further sort keys applied after the primary key, in order.
+    pub additional: Vec<TableSortKey>,
+}
+
+impl TableSort {
+    pub fn single(column: impl Into<String>, descending: bool) -> Self {
+        Self {
+            column: column.into(),
+            descending,
+            additional: Vec::new(),
+        }
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = (&str, bool)> {
+        std::iter::once((self.column.as_str(), self.descending)).chain(
+            self.additional
+                .iter()
+                .map(|key| (key.column.as_str(), key.descending)),
+        )
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -4,6 +4,25 @@ use koyo_core::models::Engine;
 
 use crate::app::{ConnectionDialog, Tab};
 
+pub(crate) const PROFILE_COLORS: [(&str, &str); 5] = [
+    ("red", "Red"),
+    ("amber", "Amber"),
+    ("green", "Green"),
+    ("blue", "Blue"),
+    ("purple", "Purple"),
+];
+
+pub(crate) fn profile_color_swatch(color: &str) -> Option<gpui_kit::Hsla> {
+    match color.trim().to_ascii_lowercase().as_str() {
+        "red" => Some(gpui_kit::rgb(0xE5484D).into()),
+        "amber" => Some(gpui_kit::rgb(0xF5A524).into()),
+        "green" => Some(gpui_kit::rgb(0x30A46C).into()),
+        "blue" => Some(gpui_kit::rgb(0x3E8BFF).into()),
+        "purple" => Some(gpui_kit::rgb(0x8E4EC6).into()),
+        _ => None,
+    }
+}
+
 pub(crate) fn set_input(
     input: &Entity<InputState>,
     value: &str,

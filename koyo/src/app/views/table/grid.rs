@@ -52,7 +52,12 @@ pub(super) fn render_grid(
                     let name = column.name.clone();
                     let data_type = column.data_type.clone();
                     let sortable = column.sortable && !header_locked && connected;
-                    let active_sort = sort.as_ref().filter(|sort| sort.column == column.name);
+                    let active_sort = sort.as_ref().and_then(|sort| {
+                        sort.keys()
+                            .enumerate()
+                            .find(|(_, (name, _))| *name == column.name)
+                            .map(|(index, (_, descending))| (index, descending))
+                    });
                     h_flex()
                         .id(SharedString::from(format!("thead-{tab_id}-{column_index}")))
                         .relative()
@@ -73,7 +78,7 @@ pub(super) fn render_grid(
                             "{} column{}",
                             column.name,
                             if sortable {
-                                ", press Enter to sort"
+                                ", press Enter to sort; Shift-click to add another sort column"
                             } else {
                                 ""
                             }
@@ -92,14 +97,24 @@ pub(super) fn render_grid(
                             if is_activation_key(event) && sortable {
                                 let resized = this.take_column_resized(tab_id);
                                 if !resized {
-                                    this.request_sort(tab_id, column_index, cx);
+                                    this.request_sort(
+                                        tab_id,
+                                        column_index,
+                                        event.keystroke.modifiers.shift,
+                                        cx,
+                                    );
                                 }
                             }
                         }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                             let resized = this.take_column_resized(tab_id);
                             if sortable && !resized {
-                                this.request_sort(tab_id, column_index, cx);
+                                this.request_sort(
+                                    tab_id,
+                                    column_index,
+                                    event.modifiers().shift,
+                                    cx,
+                                );
                             }
                         }))
                         .on_mouse_up(
@@ -133,15 +148,28 @@ pub(super) fn render_grid(
                                         .child(data_type),
                                 ),
                         )
-                        .when_some(active_sort, |this, sort| {
+                        .when_some(active_sort, |this, (index, descending)| {
                             this.child(
-                                gpui_kit::component::Icon::new(if sort.descending {
-                                    IconName::ArrowDown
-                                } else {
-                                    IconName::ArrowUp
-                                })
-                                .with_size(Size::Small)
-                                .text_color(palette.accent),
+                                h_flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .when(index > 0, |this| {
+                                        this.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(palette.muted)
+                                                .child(format!("{}", index + 1)),
+                                        )
+                                    })
+                                    .child(
+                                        gpui_kit::component::Icon::new(if descending {
+                                            IconName::ArrowDown
+                                        } else {
+                                            IconName::ArrowUp
+                                        })
+                                        .with_size(Size::Small)
+                                        .text_color(palette.accent),
+                                    ),
                             )
                         })
                         .child(

@@ -24,7 +24,8 @@ use super::helpers::{
 };
 use super::parameters::{ParameterKey, Placeholder};
 use super::settings::{
-    NotificationPreferences, QueryHistoryEntry, SettingsSection, SettingsStore, StateSaveQueue,
+    NotificationPreferences, QueryHistoryEntry, SavedQuery, SettingsSection, SettingsStore,
+    StateSaveQueue,
 };
 use super::sql_files::{SqlRunAction, SqlScriptFile};
 use super::theme::ThemeChoice;
@@ -479,6 +480,8 @@ pub(crate) struct ConnectionDialog {
     pub(crate) password: Entity<InputState>,
     pub(crate) sqlite_path: Entity<InputState>,
     pub(crate) ssl_disable: bool,
+    pub(crate) color: String,
+    pub(crate) read_only: bool,
     pub(crate) busy: bool,
     /// Tab owned by the in-flight dialog connection, including tabs created
     /// by the dialog when no target tab existed.
@@ -717,6 +720,7 @@ pub(crate) struct SettingsState {
     pub(crate) query_timeout_secs: u64,
     pub(crate) history_limit: usize,
     pub(crate) history: Vec<QueryHistoryEntry>,
+    pub(crate) saved_queries: Vec<SavedQuery>,
     pub(crate) recent_profiles: Vec<Uuid>,
     pub(crate) history_filter: Entity<InputState>,
     pub(crate) history_collapsed: bool,

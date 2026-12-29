@@ -107,7 +107,7 @@ A connection profile is the saved address of one database. Profiles are grouped 
 2. Choose an engine: PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle, or Cloudflare D1.
 3. Enter a **Connection name**. This is the label used in the sidebar and tab titles.
 4. Optionally enter a **Group** to place the connection in a folder.
-5. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, and `oracle://` are accepted.
+5. Fill in the connection fields, or paste a connection URL into **Connection URL (optional)**. A supported URL immediately fills the engine and the fields below it; `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`, and `oracle://` are accepted.
 6. Optionally click **Test connection** to check the target without saving the profile or opening a tab.
 7. Click **Save and connect**.
 
@@ -123,6 +123,8 @@ For server databases, the form asks for:
 | Username | Login name. |
 | Password | Login password. Stored in the operating system credential store, not in the profile file. |
 | Disable TLS | Only for trusted local connections. Traffic will not be encrypted. |
+| Connection color | Optional accent shown on the saved profile, sidebar row, tab, and editor header. |
+| Read-only connection | Blocks writes, DDL, SQL scripts, staged table edits, and agent mutations. Read-only SELECT queries still run. |
 
 For SQLite, choose a database file with **Browse**, or type its path.
 
@@ -145,7 +147,7 @@ A profile can stay connected without a visible tab. Settings → Connections sho
 
 ### Transactions
 
-Run `BEGIN` to start a transaction. The SQL editor header shows **Transaction open** until you run `COMMIT` or `ROLLBACK`.
+Use the **Begin**, **Commit**, and **Rollback** buttons in the SQL editor header, or run `BEGIN` / `COMMIT` / `ROLLBACK` in SQL. The header shows **Transaction open** until the transaction ends. Oracle opens transactions implicitly, so it shows Commit and Rollback but no Begin button.
 
 While a transaction is open:
 
@@ -181,6 +183,7 @@ When a statement is ready:
 - With text selected, only the selection runs.
 - With no selection, the statement under the cursor runs. Statements end at `;` or at a blank line, like DBeaver's default delimiter.
 - **Format** formats the selection or the whole editor.
+- **Explain** shows the query plan for the selected statement where supported (not yet for Oracle beta). SQL Server Explain only accepts read-only statements.
 - **Cancel** stops a running query where the engine supports it.
 
 The editor keeps the usual working conveniences:
@@ -351,9 +354,11 @@ Quote values containing spaces, `AND`, or `OR`:
 name contains 'A OR B' OR quantity >= 30
 ```
 
+Group conditions with parentheses, for example `(status = 'open' OR status = 'pending') AND total >= 100`.
+
 Press `Enter` in the filter field or click **Apply**. **Clear** resets the filter.
 
-Click a sortable column header to sort ascending or descending. Only one sort column is active at a time. Primary-key columns break ties. Columns without a safe ordering operator stay unsortable.
+Click a sortable column header to sort ascending or descending. **Shift-click** (or Shift+Enter on a focused header) adds or toggles another sort column; numbered arrows show the sort order. Primary-key columns break ties. Columns without a safe ordering operator stay unsortable.
 
 ---
 
@@ -432,6 +437,8 @@ The sidebar records successful and failed statements.
 - **Clear history** removes saved entries after confirmation.
 
 History is capped by Settings → Data → Query history. Lowering the limit trims older entries immediately.
+
+The **Saved queries** panel in the sidebar stores up to 100 reusable snippets, with the current SQL selection or editor contents saved by clicking **+**. Click a saved query to load it into the editor, or use its trash action to remove it.
 
 ---
 

@@ -309,7 +309,13 @@ where
                 FilterConnector::Or => " OR ",
             });
         }
+        for _ in 0..filter.open_groups {
+            predicates.push('(');
+        }
         predicates.push_str(&predicate);
+        for _ in 0..filter.close_groups {
+            predicates.push(')');
+        }
     }
     Ok((!predicates.is_empty()).then_some(predicates))
 }
@@ -423,34 +429,44 @@ pub(crate) fn keyset_order_columns_with(
     sort: Option<&TableSort>,
     supported: impl Fn(&ColumnInfo) -> bool,
 ) -> Result<Option<Vec<PageOrderColumn>>, String> {
-    let sort_entry = match sort {
-        Some(sort) => {
+    let mut sort_entries = Vec::new();
+    if let Some(sort) = sort {
+        for (name, descending) in sort.keys() {
             let index = columns
                 .iter()
-                .position(|column| column.name == sort.column)
-                .ok_or_else(|| format!("Column {} does not exist in this table.", sort.column))?;
+                .position(|column| column.name == name)
+                .ok_or_else(|| format!("Column {name} does not exist in this table."))?;
             let column = &columns[index];
             if !column.sortable {
                 return Err(format!("Column {} cannot be sorted.", column.name));
             }
-            Some((index, column, sort.descending))
+            if sort_entries
+                .iter()
+                .any(|(sort_index, _)| *sort_index == index)
+            {
+                continue;
+            }
+            if column.nullable || !supported(column) {
+                return Ok(None);
+            }
+            sort_entries.push((index, descending));
         }
-        None => None,
-    };
+    }
     if primary_indices.is_empty() {
         return Ok(None);
     }
-    if let Some((_, column, _)) = sort_entry
-        && (column.nullable || !supported(column))
-    {
-        return Ok(None);
-    }
-    let mut order = Vec::with_capacity(primary_indices.len() + 1);
-    if let Some((index, _, descending)) = sort_entry {
-        order.push(PageOrderColumn { index, descending });
+    let mut order = Vec::with_capacity(primary_indices.len() + sort_entries.len());
+    for (index, descending) in &sort_entries {
+        order.push(PageOrderColumn {
+            index: *index,
+            descending: *descending,
+        });
     }
     for &index in primary_indices {
-        if sort_entry.is_some_and(|(sort_index, _, _)| sort_index == index) {
+        if sort_entries
+            .iter()
+            .any(|(sort_index, _)| *sort_index == index)
+        {
             continue;
         }
         let column = columns
@@ -629,29 +645,43 @@ pub fn build_keyed_order_by(
     quote: impl Fn(&str) -> String,
 ) -> Result<String, String> {
     let order_column = |name: &str| format!("{}.{}", quote(table), quote(name));
-    let sort_column = sort
-        .map(|sort| find_column(columns, &sort.column))
-        .transpose()?;
+    let mut sort_columns: Vec<&ColumnInfo> = Vec::new();
     let mut terms = Vec::with_capacity(primary_indices.len() + 1);
-    if let (Some(sort), Some(column)) = (sort, sort_column) {
-        if !column.sortable {
-            return Err(format!("Column {} cannot be sorted.", column.name));
+    if let Some(sort) = sort {
+        for (name, descending) in sort.keys() {
+            let column = find_column(columns, name)?;
+            if !column.sortable {
+                return Err(format!("Column {} cannot be sorted.", column.name));
+            }
+            if sort_columns
+                .iter()
+                .any(|existing| existing.name == column.name)
+            {
+                continue;
+            }
+            sort_columns.push(column);
+            terms.push(format!(
+                "{} {}",
+                order_column(&column.name),
+                if descending { "DESC" } else { "ASC" }
+            ));
         }
-        terms.push(format!(
-            "{} {}",
-            order_column(&column.name),
-            if sort.descending { "DESC" } else { "ASC" }
-        ));
     }
     for index in primary_indices {
         let column = &columns[*index];
-        if sort_column.is_none_or(|sort| sort.name != column.name) {
+        if sort_columns
+            .iter()
+            .all(|existing| existing.name != column.name)
+        {
             terms.push(format!("{} ASC", order_column(&column.name)));
         }
     }
     if primary_indices.is_empty()
         && let Some(column) = columns.iter().find(|column| {
-            column.sortable && sort_column.is_none_or(|sort| sort.name != column.name)
+            column.sortable
+                && sort_columns
+                    .iter()
+                    .all(|existing| existing.name != column.name)
         })
     {
         terms.push(format!("{} ASC", order_column(&column.name)));
@@ -882,6 +912,7 @@ mod tests {
         let sort = TableSort {
             column: "created".into(),
             descending: true,
+            additional: Vec::new(),
         };
         let order = keyset_order_columns(&columns, &[0], Some(&sort))
             .expect("order")
@@ -902,6 +933,7 @@ mod tests {
         let sort = TableSort {
             column: "id".into(),
             descending: true,
+            additional: Vec::new(),
         };
         let order = keyset_order_columns(&columns, &[0], Some(&sort))
             .expect("order")
@@ -927,6 +959,7 @@ mod tests {
                 Some(&TableSort {
                     column: "created".into(),
                     descending: false,
+                    additional: Vec::new(),
                 })
             )
             .expect("order"),
@@ -1165,6 +1198,8 @@ mod tests {
             column: "missing".into(),
             operator: FilterOperator::IsNull,
             value: None,
+            open_groups: 0,
+            close_groups: 0,
         }];
         let error = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
             .expect_err("missing column");
@@ -1180,11 +1215,94 @@ mod tests {
             column: "name".into(),
             operator: FilterOperator::GreaterThan,
             value: Some("a".into()),
+            open_groups: 0,
+            close_groups: 0,
         }];
         let error = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
             .expect_err("unsupported operator");
         assert!(error.contains("not valid for column name"));
         assert!(params.is_empty());
+    }
+
+    #[test]
+    fn filter_predicate_groups_conditions_with_parentheses() {
+        let columns = vec![
+            typed_column("id", FilterKind::Number),
+            typed_column("active", FilterKind::Boolean),
+            typed_column("name", FilterKind::Text),
+        ];
+        let filters = vec![
+            TableFilter {
+                connector: FilterConnector::And,
+                column: "id".into(),
+                operator: FilterOperator::GreaterThan,
+                value: Some("1".into()),
+                open_groups: 1,
+                close_groups: 0,
+            },
+            TableFilter {
+                connector: FilterConnector::Or,
+                column: "active".into(),
+                operator: FilterOperator::IsTrue,
+                value: None,
+                open_groups: 0,
+                close_groups: 1,
+            },
+            TableFilter {
+                connector: FilterConnector::And,
+                column: "name".into(),
+                operator: FilterOperator::IsNull,
+                value: None,
+                open_groups: 0,
+                close_groups: 0,
+            },
+        ];
+        let mut params = Vec::new();
+        let predicate = build_test_predicate(&columns, &filters, &mut params)
+            .expect("predicate")
+            .expect("some predicate");
+        assert_eq!(
+            predicate,
+            "(\"id\" > $1 OR \"active\" IS TRUE) AND \"name\" IS NULL"
+        );
+        assert_eq!(params, vec![Some("1".to_string())]);
+    }
+
+    #[test]
+    fn keyset_order_supports_multiple_sort_columns() {
+        let columns = vec![
+            keyset_column("id", FilterKind::Number, true),
+            keyset_column("created", FilterKind::Temporal, false),
+            keyset_column("name", FilterKind::Text, false),
+        ];
+        let sort = TableSort {
+            column: "created".into(),
+            descending: true,
+            additional: vec![crate::models::TableSortKey {
+                column: "name".into(),
+                descending: false,
+            }],
+        };
+        let order = keyset_order_columns(&columns, &[0], Some(&sort))
+            .expect("order")
+            .expect("keyset");
+        assert_eq!(
+            order,
+            vec![
+                PageOrderColumn {
+                    index: 1,
+                    descending: true
+                },
+                PageOrderColumn {
+                    index: 2,
+                    descending: false
+                },
+                PageOrderColumn {
+                    index: 0,
+                    descending: false
+                },
+            ]
+        );
     }
 
     #[test]
@@ -1195,6 +1313,8 @@ mod tests {
             column: "name".into(),
             operator: FilterOperator::IsNull,
             value: None,
+            open_groups: 0,
+            close_groups: 0,
         }];
         let predicate = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
             .expect("predicate")
@@ -1211,6 +1331,8 @@ mod tests {
             column: "name".into(),
             operator: FilterOperator::Contains,
             value: Some("a_b%".into()),
+            open_groups: 0,
+            close_groups: 0,
         }];
         let predicate = build_test_predicate(&[column("name", false, true)], &filters, &mut params)
             .expect("predicate")
@@ -1231,12 +1353,16 @@ mod tests {
                 column: "id".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2".into()),
+                open_groups: 0,
+                close_groups: 0,
             },
             TableFilter {
                 connector: FilterConnector::And,
                 column: "active".into(),
                 operator: FilterOperator::IsTrue,
                 value: None,
+                open_groups: 0,
+                close_groups: 0,
             },
         ];
         let mut params = Vec::new();
@@ -1259,12 +1385,16 @@ mod tests {
                 column: "id".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2".into()),
+                open_groups: 0,
+                close_groups: 0,
             },
             TableFilter {
                 connector: FilterConnector::Or,
                 column: "active".into(),
                 operator: FilterOperator::IsTrue,
                 value: None,
+                open_groups: 0,
+                close_groups: 0,
             },
         ];
         let mut params = Vec::new();

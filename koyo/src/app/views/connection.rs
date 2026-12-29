@@ -14,7 +14,10 @@ use super::widgets::{
     SETTINGS_FOCUS_SCOPE, button_tooltip, input_box, keyboard_row, modal_header, render_modal,
     search_input,
 };
-use crate::app::{ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label, recency_rank};
+use crate::app::{
+    ConnectionDialog, ConnectionField, KoyoApp, PROFILE_COLORS, Palette, engine_label,
+    profile_color_swatch, recency_rank,
+};
 
 const ENGINES: [Engine; 7] = [
     Engine::Postgres,
@@ -142,6 +145,9 @@ fn saved_profile_card(
             h_flex()
                 .items_center()
                 .gap_2()
+                .when_some(profile_color_swatch(&profile.color), |this, color| {
+                    this.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -153,6 +159,15 @@ fn saved_profile_card(
                         .text_ellipsis()
                         .child(profile.name.clone()),
                 )
+                .when(profile.read_only, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.warning)
+                            .child("RO"),
+                    )
+                })
                 .when(show_engine, |this| {
                     this.child(
                         div()
@@ -557,6 +572,55 @@ pub(super) fn render_dialog(
                 connection_field("Group (optional)", &dialog.group, busy, None, palette).description(
                     "Group related connections into folders, for example Project A.",
                 ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child("Connection color"),
+                    )
+                    .child(
+                        h_flex().items_center().gap_2().child(
+                            Button::new("profile-color-none")
+                                .compact()
+                                .when(dialog.color.is_empty(), |this| this.primary())
+                                .when(!dialog.color.is_empty(), |this| this.ghost())
+                                .label("None")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_dialog_color("", cx);
+                                })),
+                        )
+                        .children(PROFILE_COLORS.iter().map(|(value, label)| {
+                            let value = *value;
+                            Button::new(SharedString::from(format!("profile-color-{value}")))
+                                .compact()
+                                .when(dialog.color == value, |this| this.primary())
+                                .when(dialog.color != value, |this| this.ghost())
+                                .label(*label)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_dialog_color(value, cx);
+                                }))
+                        })),
+                    )
+                    .child(
+                        Checkbox::new("profile-read-only")
+                            .checked(dialog.read_only)
+                            .label("Read-only connection (block writes, scripts, and table edits)")
+                            .disabled(busy)
+                            .on_change(cx.listener(|this, checked, _, cx| {
+                                this.set_dialog_read_only(*checked, cx);
+                            })),
+                    )
+                    .when(dialog.read_only, |this| {
+                        this.child(div().text_xs().text_color(palette.warning).child(
+                            "Only read-only SELECT queries can run. Writes and staged table edits are refused.",
+                        ))
+                    }),
             )
             .when(
                 dialog.engine != Engine::Sqlite && !dialog.engine.is_d1(),

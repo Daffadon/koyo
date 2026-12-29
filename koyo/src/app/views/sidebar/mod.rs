@@ -9,6 +9,7 @@ use crate::app::{KoyoApp, NAME, Palette, TabBody, profile_order_by_recency};
 pub(crate) mod connections;
 mod history;
 mod list;
+mod saved;
 mod status;
 mod toolbar;
 mod tree;
@@ -81,6 +82,7 @@ impl KoyoApp {
         let connection_rows = merge_connection_entries(candidates, &saved_order);
         let history_panel =
             self.render_history_panel(0, history, &history_search, &history_indices, palette, cx);
+        let saved_panel = self.render_saved_queries_panel(palette, cx);
 
         v_flex()
             .w(px(self.workspace.sidebar_width))
@@ -91,6 +93,7 @@ impl KoyoApp {
                 this.child(self.render_sidebar_header(palette, false, cx))
             })
             .child(self.render_connections(palette, 0, &connection_rows, None, cx))
+            .when_some(saved_panel, |this, panel| this.child(panel))
             .when_some(history_panel, |this, panel| this.child(panel))
             .child(render_status_bar(None, false, palette))
             .into_any_element()
@@ -249,6 +252,7 @@ impl KoyoApp {
             palette,
             cx,
         );
+        let saved_panel = self.render_saved_queries_panel(palette, cx);
 
         // The explorer belongs to the connection's source tab, but the
         // highlight follows the table shown in the focused pane.
@@ -357,6 +361,7 @@ impl KoyoApp {
                         ),
                 )
             })
+            .when_some(saved_panel, |this, panel| this.child(panel))
             .when_some(history_panel, |this, panel| this.child(panel))
             .child(render_status_bar(connection.as_ref(), live, palette))
             .into_any_element()

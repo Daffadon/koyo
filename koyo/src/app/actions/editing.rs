@@ -16,7 +16,12 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.workspace.tabs[index].connection.is_none() {
+        if self.workspace.tabs[index].connection.is_none()
+            || self.workspace.tabs[index]
+                .connection
+                .as_ref()
+                .is_some_and(|connection| connection.profile.read_only)
+        {
             return;
         }
         let TabBody::Table(table) = &self.workspace.tabs[index].body else {
@@ -111,6 +116,13 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
+        if self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only)
+        {
+            return;
+        }
         let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
@@ -238,6 +250,13 @@ impl KoyoApp {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
+        if self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only)
+        {
+            return;
+        }
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };

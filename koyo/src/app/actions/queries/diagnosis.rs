@@ -253,6 +253,8 @@ mod tests {
             username: String::new(),
             ssl_mode: SslMode::Disable,
             sqlite_path: path.display().to_string(),
+            color: String::new(),
+            read_only: false,
         };
         let connection = database::connect(&manager, &profile, "")
             .await

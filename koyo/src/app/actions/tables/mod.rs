@@ -11,7 +11,7 @@ use gpui_kit::*;
 use koyo_core::SessionManager;
 use koyo_core::database;
 use koyo_core::models::{
-    ColumnCatalogEntry, Engine, GridChange, SchemaObjectKind, TableFilter, TableSort,
+    ColumnCatalogEntry, Engine, GridChange, SchemaObjectKind, TableFilter, TableSort, TableSortKey,
 };
 use uuid::Uuid;
 
@@ -278,6 +278,8 @@ mod tests {
             username: String::new(),
             ssl_mode: SslMode::Disable,
             sqlite_path: database_path.display().to_string(),
+            color: String::new(),
+            read_only: false,
         };
         let connection = database::connect(&manager, &profile, "")
             .await
@@ -349,6 +351,8 @@ mod tests {
             username: String::new(),
             ssl_mode: SslMode::Disable,
             sqlite_path: database_path.display().to_string(),
+            color: String::new(),
+            read_only: false,
         };
         let connection = database::connect(&manager, &profile, "")
             .await

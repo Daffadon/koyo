@@ -181,6 +181,41 @@ pub(crate) fn sql_is_read_only(sql: &str, engine: Engine) -> bool {
     })
 }
 
+/// True only for a plain single transaction command, so a read-only
+/// connection can still close an already-open transaction.
+pub(crate) fn sql_is_transaction_control(sql: &str, engine: Engine) -> bool {
+    if mysql_mode_dependent(sql, engine) {
+        return false;
+    }
+    let statements = sanitized_statements(sql, engine);
+    !statements.is_empty()
+        && statements.iter().all(|tokens| {
+            let Some(first) = tokens.first().map(String::as_str) else {
+                return false;
+            };
+            match first {
+                "commit" | "rollback" | "abort" => tokens.len() <= 2,
+                "end" => engine != Engine::SqlServer && tokens.len() == 1,
+                "begin" => {
+                    tokens.len() <= 2
+                        && tokens.get(1).is_none_or(|next| {
+                            matches!(next.as_str(), "transaction" | "tran" | "work")
+                        })
+                }
+                "start" => {
+                    tokens.len() == 2 && tokens.get(1).map(String::as_str) == Some("transaction")
+                }
+                "savepoint" => tokens.len() == 2,
+                "release" => {
+                    (tokens.len() == 2)
+                        || (tokens.len() == 3
+                            && tokens.get(1).map(String::as_str) == Some("savepoint"))
+                }
+                _ => false,
+            }
+        })
+}
+
 /// Transaction boundaries are not tracked for agent SQL, so accepting them
 /// would leak session state into the connection pool.
 pub(crate) fn sql_has_transaction_control(sql: &str, engine: Engine) -> bool {

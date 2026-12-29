@@ -146,12 +146,20 @@ pub(super) fn render(
 
     let title = format!("{}.{}", table.schema, table.table);
     let title_for_copy = title.clone();
+    let read_only_connection = tab
+        .connection
+        .as_ref()
+        .map(|connection| connection.profile.read_only)
+        .or_else(|| tab.profile.as_ref().map(|profile| profile.read_only))
+        .unwrap_or(false);
     let subtitle = if !connected {
         if tab.connecting {
             "Connecting to this table..."
         } else {
             "Reconnect to edit or filter this table."
         }
+    } else if read_only_connection {
+        "Read-only connection. Writing is disabled."
     } else if page.is_some_and(|page| page.editable) {
         "Edits are staged until you apply them."
     } else {
@@ -164,7 +172,7 @@ pub(super) fn render(
         "Connect"
     };
 
-    let editable = page.is_some_and(|page| page.editable) && connected;
+    let editable = page.is_some_and(|page| page.editable) && connected && !read_only_connection;
     let columns = page.map(|page| page.columns.as_slice()).unwrap_or(&[]);
     let offset = page.map(|page| page.offset).unwrap_or(0);
     let limit = page

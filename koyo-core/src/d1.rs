@@ -768,6 +768,8 @@ mod tests {
             column: column.into(),
             operator,
             value: value.map(str::to_string),
+            open_groups: 0,
+            close_groups: 0,
         }
     }
 

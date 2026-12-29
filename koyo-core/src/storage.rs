@@ -505,6 +505,8 @@ impl ProfileStore {
             } else {
                 String::new()
             },
+            color: profile.color.trim().to_ascii_lowercase(),
+            read_only: profile.read_only,
         };
         let target_changed = previous.as_ref().is_some_and(|previous| {
             previous.engine != saved.engine
@@ -668,6 +670,8 @@ mod tests {
             username: "app_user".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         }
     }
 
@@ -797,6 +801,37 @@ mod tests {
         let profiles = decode_profiles(raw).expect("decode legacy profiles");
         assert_eq!(profiles.len(), 1);
         assert!(profiles[0].group.is_empty());
+        assert!(profiles[0].color.is_empty());
+        assert!(!profiles[0].read_only);
+    }
+
+    #[test]
+    fn profile_color_and_read_only_round_trip() {
+        let directory = temp_dir("profile-flags");
+        let store = ProfileStore::with_key(&directory, [5u8; 32]);
+        let input = ProfileInput {
+            id: None,
+            name: "Staging".into(),
+            group: String::new(),
+            engine: Engine::Postgres,
+            host: "localhost".into(),
+            port: 5432,
+            database: "app".into(),
+            username: "app".into(),
+            ssl_mode: SslMode::VerifyFull,
+            sqlite_path: String::new(),
+            color: " Amber ".into(),
+            read_only: true,
+        };
+        let saved = store
+            .save_profile(input, Some("secret".into()))
+            .expect("save");
+        assert_eq!(saved.color, "amber");
+        assert!(saved.read_only);
+        let loaded = store.load_profiles().expect("load");
+        assert_eq!(loaded[0].color, "amber");
+        assert!(loaded[0].read_only);
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -815,6 +850,8 @@ mod tests {
                 username: String::new(),
                 ssl_mode: SslMode::Disable,
                 sqlite_path: "/tmp/a.db".into(),
+                color: String::new(),
+                read_only: false,
             },
             None,
         );
@@ -833,6 +870,8 @@ mod tests {
                     username: String::new(),
                     ssl_mode: SslMode::Disable,
                     sqlite_path: "/tmp/a.db".into(),
+                    color: String::new(),
+                    read_only: false,
                 },
                 None,
             )
@@ -855,6 +894,8 @@ mod tests {
                     username: String::new(),
                     ssl_mode: SslMode::Disable,
                     sqlite_path: "/tmp/b.db".into(),
+                    color: String::new(),
+                    read_only: false,
                 },
                 None,
             )
@@ -880,6 +921,8 @@ mod tests {
             username: String::new(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         assert!(store.save_profile(input("", "db"), None).is_err());
         let saved = store

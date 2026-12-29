@@ -501,6 +501,8 @@ mod tests {
             username: String::new(),
             ssl_mode: SslMode::Disable,
             sqlite_path: path.into(),
+            color: String::new(),
+            read_only: false,
         }
     }
 

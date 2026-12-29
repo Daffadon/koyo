@@ -189,6 +189,7 @@ impl KoyoApp {
                     .history_limit
                     .clamp(MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT),
                 history: saved.history.clone(),
+                saved_queries: saved.saved_queries.clone(),
                 recent_profiles,
                 history_filter,
                 history_collapsed: saved.history_collapsed,
@@ -226,6 +227,7 @@ impl KoyoApp {
             agent_bridge,
         };
         trim_history(&mut app.settings.history, app.settings.history_limit);
+        trim_saved_queries(&mut app.settings.saved_queries);
         if app.ai.open {
             app.ensure_ai_loaded(cx);
             app.ensure_ai_widgets(window, cx);
@@ -527,6 +529,8 @@ mod tests {
             username: "koyo".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         }
     }
 

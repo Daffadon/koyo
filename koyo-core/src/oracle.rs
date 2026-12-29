@@ -1391,6 +1391,8 @@ mod tests {
             username: std::env::var("KOYO_TEST_ORACLE_USER").unwrap_or_else(|_| "system".into()),
             ssl_mode: SslMode::Disable,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         let password = std::env::var("KOYO_TEST_ORACLE_PASSWORD").unwrap_or_else(|_| "koyo".into());
         let (session, _version, _user) = connect(&profile, &password).await.expect("connect");
@@ -1462,10 +1464,13 @@ mod tests {
                 column: "EMAIL".into(),
                 operator: FilterOperator::Equals,
                 value: Some("ada@example.com".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             Some(&TableSort {
                 column: "NAME".into(),
                 descending: false,
+                additional: Vec::new(),
             }),
             true,
         )
@@ -1488,6 +1493,8 @@ mod tests {
                 column: "ID".into(),
                 operator: FilterOperator::GreaterThanOrEqual,
                 value: Some("1".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             None,
             true,
@@ -1507,6 +1514,8 @@ mod tests {
                 column: "CREATED_AT".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2000-01-01T00:00:00.000000000".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             None,
             true,
@@ -1667,6 +1676,8 @@ mod truncation_predicate_tests {
             username: "system".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         assert_eq!(
             build_connect_string(&profile).expect("valid"),

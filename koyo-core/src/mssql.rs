@@ -1331,6 +1331,8 @@ mod tests {
             username: "sa".into(),
             ssl_mode: SslMode::Disable,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         let (mut session, _version, _user, _config) =
             connect(&profile, "Koyo!Passw0rd").await.expect("connect");
@@ -1394,10 +1396,13 @@ mod tests {
                 column: "email".into(),
                 operator: FilterOperator::Equals,
                 value: Some("ada@example.com".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             Some(&TableSort {
                 column: "name".into(),
                 descending: false,
+                additional: Vec::new(),
             }),
             true,
         )
@@ -1420,6 +1425,8 @@ mod tests {
                 column: "id".into(),
                 operator: FilterOperator::GreaterThanOrEqual,
                 value: Some("1".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             None,
             true,
@@ -1439,6 +1446,8 @@ mod tests {
                 column: "created_at".into(),
                 operator: FilterOperator::GreaterThan,
                 value: Some("2000-01-01T00:00:00".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             None,
             true,
@@ -1629,6 +1638,8 @@ mod cancel_tests {
             username: "sa".into(),
             ssl_mode: SslMode::Disable,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         };
         let (mut session, _version, _user, config) =
             connect(&profile, "Koyo!Passw0rd").await.expect("connect");

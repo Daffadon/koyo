@@ -1,6 +1,6 @@
 use super::{
-    SqlRisk, sql_has_transaction_control, sql_is_read_only, sql_may_change_schema, sql_risk,
-    transaction_state_after,
+    SqlRisk, sql_has_transaction_control, sql_is_read_only, sql_is_transaction_control,
+    sql_may_change_schema, sql_risk, transaction_state_after,
 };
 use koyo_core::models::Engine;
 
@@ -579,4 +579,18 @@ fn detects_batch_unfiltered_dml_and_replace() {
         Some(SqlRisk::ReplaceOverwrite)
     );
     assert!(!sql_is_read_only("SELECT 1\nROLLBACK", Engine::SqlServer));
+    assert!(sql_is_transaction_control("COMMIT", Engine::Postgres));
+    assert!(sql_is_transaction_control(
+        "BEGIN TRANSACTION",
+        Engine::SqlServer
+    ));
+    assert!(!sql_is_transaction_control("SELECT 1", Engine::Postgres));
+    assert!(!sql_is_transaction_control(
+        "BEGIN DELETE FROM users",
+        Engine::Postgres
+    ));
+    assert!(!sql_is_transaction_control(
+        "COMMIT; DELETE FROM users",
+        Engine::Postgres
+    ));
 }

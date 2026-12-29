@@ -1003,6 +1003,8 @@ mod tests {
             username: "koyo".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         }
     }
 

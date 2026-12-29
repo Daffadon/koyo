@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use super::widgets::empty_state;
 use crate::app::{
     KoyoApp, Palette, ResultView, TabBody, can_diagnose_empty_result, format_byte_count,
+    profile_color_swatch,
 };
 
 mod diagnosis;
@@ -75,6 +76,21 @@ pub(super) fn render(
     };
     let tab_id = tab.id;
     let connected = tab.connection.is_some();
+    let read_only_connection = tab
+        .connection
+        .as_ref()
+        .map(|connection| connection.profile.read_only)
+        .or_else(|| tab.profile.as_ref().map(|profile| profile.read_only))
+        .unwrap_or(false);
+    let profile_color = tab
+        .connection
+        .as_ref()
+        .and_then(|connection| profile_color_swatch(&connection.profile.color))
+        .or_else(|| {
+            tab.profile
+                .as_ref()
+                .and_then(|profile| profile_color_swatch(&profile.color))
+        });
     let reconnect_profile = tab.profile.as_ref().map(|profile| profile.id);
     let engine = tab.engine();
     let mono = cx.theme().mono_font_family.clone();
@@ -516,6 +532,9 @@ pub(super) fn render(
                     h_flex()
                         .items_center()
                         .gap_2()
+                        .when_some(profile_color, |this, color| {
+                            this.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                        })
                         .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if connected {
                             palette.success
                         } else {
@@ -527,6 +546,15 @@ pub(super) fn render(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("SQL editor"),
                         )
+                        .when(read_only_connection, |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.warning)
+                                    .child("Read-only"),
+                            )
+                        })
                         .when(transaction_open, |this| {
                             this.child(
                                 div()
@@ -560,11 +588,72 @@ pub(super) fn render(
                                 .child("Oracle beta cannot cancel")
                                 .into_any_element()
                         })
+                        .when(connected && transaction_open, |this| {
+                            this.child(
+                                Button::new(("commit-transaction", tab_id))
+                                    .secondary()
+                                    .compact()
+                                    .label("Commit")
+                                    .tooltip("Commit the open transaction")
+                                    .disabled(running)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.commit_transaction(tab_id, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(("rollback-transaction", tab_id))
+                                    .ghost()
+                                    .compact()
+                                    .label("Rollback")
+                                    .tooltip("Roll back the open transaction")
+                                    .disabled(running)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.rollback_transaction(tab_id, cx);
+                                    })),
+                            )
+                        })
+                        .when(
+                            connected
+                                && !read_only_connection
+                                && !transaction_open
+                                && !matches!(engine, Some(Engine::Oracle) | Some(Engine::D1)),
+                            |this| {
+                                this.child(
+                                    Button::new(("begin-transaction", tab_id))
+                                        .secondary()
+                                        .compact()
+                                        .label("Begin")
+                                        .tooltip("Start a transaction on this connection")
+                                        .disabled(running)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.begin_transaction(tab_id, cx);
+                                        })),
+                                )
+                            },
+                        )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(palette.muted)
                                 .child("Ctrl / ⌘ + Enter to run"),
+                        )
+                        .child(
+                            Button::new(("explain-query", tab_id))
+                                .secondary()
+                                .compact()
+                                .label("Explain")
+                                .tooltip(if matches!(engine, Some(Engine::Oracle)) {
+                                    "Explain is not supported for Oracle beta yet"
+                                } else {
+                                    "Show the query plan for the selected statement"
+                                })
+                                .tooltip_show_delay(std::time::Duration::from_millis(120))
+                                .disabled(
+                                    !connected || running || matches!(engine, Some(Engine::Oracle)),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.explain_query(tab_id, cx);
+                                })),
                         )
                         .child(
                             Button::new(("format-sql", tab_id))

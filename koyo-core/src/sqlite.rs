@@ -1196,23 +1196,33 @@ pub(crate) fn build_order_by(
 ) -> Result<String, String> {
     let order_column =
         |name: &str| format!("{}.{}", quote_identifier(table), quote_identifier(name));
-    let sort_column = sort
-        .map(|sort| find_column(&meta.columns, &sort.column))
-        .transpose()?;
+    let mut sort_columns: Vec<&ColumnInfo> = Vec::new();
     let mut terms = Vec::with_capacity(meta.columns.len() + 1);
-    if let (Some(sort), Some(column)) = (sort, sort_column) {
-        if !column.sortable {
-            return Err(format!("Column {} cannot be sorted.", column.name));
+    if let Some(sort) = sort {
+        for (name, descending) in sort.keys() {
+            let column = find_column(&meta.columns, name)?;
+            if !column.sortable {
+                return Err(format!("Column {} cannot be sorted.", column.name));
+            }
+            if sort_columns
+                .iter()
+                .any(|existing| existing.name == column.name)
+            {
+                continue;
+            }
+            sort_columns.push(column);
+            terms.push(format!(
+                "{} {}",
+                order_column(&column.name),
+                if descending { "DESC" } else { "ASC" }
+            ));
         }
-        terms.push(format!(
-            "{} {}",
-            order_column(&column.name),
-            if sort.descending { "DESC" } else { "ASC" }
-        ));
     }
     for (index, column) in meta.columns.iter().enumerate() {
         if meta.primary_indices.contains(&index)
-            && sort_column.is_none_or(|sort| sort.name != column.name)
+            && sort_columns
+                .iter()
+                .all(|existing| existing.name != column.name)
         {
             terms.push(format!("{} ASC", order_column(&column.name)));
         }
@@ -1220,7 +1230,10 @@ pub(crate) fn build_order_by(
     if meta.primary_indices.is_empty() {
         if meta.relation_kind.as_deref() == Some("view") {
             if let Some(column) = meta.columns.iter().find(|column| {
-                column.sortable && sort_column.is_none_or(|sort| sort.name != column.name)
+                column.sortable
+                    && sort_columns
+                        .iter()
+                        .all(|existing| existing.name != column.name)
             }) {
                 terms.push(format!("{} ASC", order_column(&column.name)));
             }
@@ -1469,6 +1482,7 @@ mod tests {
         let sort = TableSort {
             column: "id".into(),
             descending: true,
+            additional: Vec::new(),
         };
         let first = load_page_with_cursor(
             &session,
@@ -1616,6 +1630,7 @@ mod tests {
             Some(&TableSort {
                 column: "id".into(),
                 descending: false,
+                additional: Vec::new(),
             }),
             true,
         )
@@ -1800,10 +1815,13 @@ mod tests {
                 column: "name".into(),
                 operator: FilterOperator::Contains,
                 value: Some("li".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             Some(&TableSort {
                 column: "name".into(),
                 descending: false,
+                additional: Vec::new(),
             }),
             true,
         )
@@ -2113,6 +2131,8 @@ mod truncation_predicate_tests {
                 column: "note".into(),
                 operator: FilterOperator::NotEquals,
                 value: Some("one".into()),
+                open_groups: 0,
+                close_groups: 0,
             }],
             None,
             true,

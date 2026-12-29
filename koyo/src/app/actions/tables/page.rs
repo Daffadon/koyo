@@ -14,6 +14,16 @@ enum PageHistoryUpdate {
     Pop,
 }
 
+fn sort_from_keys(keys: Vec<TableSortKey>) -> Option<TableSort> {
+    let mut keys = keys.into_iter();
+    let first = keys.next()?;
+    Some(TableSort {
+        column: first.column,
+        descending: first.descending,
+        additional: keys.collect(),
+    })
+}
+
 fn page_step_target(page: &TablePage, total_rows_cache: Option<u64>, delta: i32) -> Option<u32> {
     let limit = page.limit.max(1);
     if delta < 0 {
@@ -495,7 +505,13 @@ impl KoyoApp {
         }
     }
 
-    pub(crate) fn request_sort(&mut self, tab_id: u64, column: usize, cx: &mut Context<Self>) {
+    pub(crate) fn request_sort(
+        &mut self,
+        tab_id: u64,
+        column: usize,
+        additive: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
@@ -524,16 +540,40 @@ impl KoyoApp {
             return;
         }
         let name = info.name.clone();
-        let next = match &table.sort {
-            Some(sort) if sort.column == name && !sort.descending => Some(TableSort {
-                column: name,
-                descending: true,
-            }),
-            Some(sort) if sort.column == name && sort.descending => None,
-            _ => Some(TableSort {
-                column: name,
-                descending: false,
-            }),
+        let mut keys = table
+            .sort
+            .as_ref()
+            .map(|sort| {
+                sort.keys()
+                    .map(|(column, descending)| TableSortKey {
+                        column: column.to_string(),
+                        descending,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let existing = keys.iter().position(|key| key.column == name);
+        let next = if additive {
+            match existing {
+                Some(index) if !keys[index].descending => keys[index].descending = true,
+                Some(index) => {
+                    keys.remove(index);
+                }
+                None => keys.push(TableSortKey {
+                    column: name,
+                    descending: false,
+                }),
+            }
+            sort_from_keys(keys)
+        } else {
+            let single = keys.len() == 1 && keys[0].column == name;
+            if single && !keys[0].descending {
+                Some(TableSort::single(name, true))
+            } else if single && keys[0].descending {
+                None
+            } else {
+                Some(TableSort::single(name, false))
+            }
         };
         let filters = table.filters.clone();
         self.load_page(tab_id, 0, filters, next, cx);

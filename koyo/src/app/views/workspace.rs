@@ -12,7 +12,7 @@ use gpui_kit::*;
 use gpui_kit::{CursorStyle, DragMoveEvent, InteractiveElement, StatefulInteractiveElement};
 
 use super::{erd, query, table, widgets};
-use crate::app::{KoyoApp, Palette, Pane, SplitAxis, TabBody, engine_label};
+use crate::app::{KoyoApp, Palette, Pane, SplitAxis, TabBody, engine_label, profile_color_swatch};
 
 struct PaneSplitDrag;
 
@@ -312,7 +312,7 @@ impl KoyoApp {
             },
             None => self.render_empty_editor(pane, palette, cx),
         };
-        let (tabs, tab_meta) = self.tab_elements(pane, cx);
+        let (tabs, tab_meta) = self.tab_elements(pane, palette, cx);
         let selected = self.pane_selected(pane);
         let focused = self.workspace.focus == pane;
         let sidebar_open = self.workspace.sidebar_open;
@@ -654,6 +654,7 @@ impl KoyoApp {
     fn tab_elements(
         &self,
         pane: Pane,
+        palette: &Palette,
         cx: &mut Context<Self>,
     ) -> (Vec<BarTab>, Vec<(u64, String)>) {
         let mut elements = Vec::new();
@@ -673,6 +674,16 @@ impl KoyoApp {
             };
             let title = tab.title.clone();
             let tab_id = tab.id;
+            let profile_color = tab
+                .profile
+                .as_ref()
+                .and_then(|profile| profile_color_swatch(&profile.color));
+            let read_only = tab
+                .connection
+                .as_ref()
+                .map(|connection| connection.profile.read_only)
+                .or_else(|| tab.profile.as_ref().map(|profile| profile.read_only))
+                .unwrap_or(false);
             let drag = TabDrag {
                 tab_id,
                 title: title.clone(),
@@ -691,28 +702,45 @@ impl KoyoApp {
                         this.reorder_tab(drag.tab_id, tab_id, pane, cx);
                     }))
                     .prefix(
-                        div()
+                        h_flex()
                             .id(("tab-drag", tab_id))
-                            .flex()
                             .items_center()
+                            .gap_1()
                             .tooltip(|window, cx| {
                                 Tooltip::new("Drag to reorder tabs or move to another pane")
                                     .build(window, cx)
                             })
+                            .when_some(profile_color, |this, color| {
+                                this.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                            })
                             .child(icon.with_size(Size::Small)),
                     )
                     .label(title)
-                    .suffix(widgets::button_tooltip(
-                        Button::new(("tab-close", tab_id))
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Close)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(tab_id, window, cx);
-                            })),
-                        "Close tab",
-                    ))
+                    .suffix(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .when(read_only, |this| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.warning)
+                                        .child("RO"),
+                                )
+                            })
+                            .child(widgets::button_tooltip(
+                                Button::new(("tab-close", tab_id))
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::Close)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(tab_id, window, cx);
+                                    })),
+                                "Close tab",
+                            )),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.switch_tab(pane, order, window, cx);
                     })),

@@ -28,6 +28,7 @@ impl KoyoApp {
             session_id: Some(connection.session_id),
             engine: Some(profile.engine),
             database: profile.database.clone(),
+            read_only: connection.profile.read_only,
             tables: tab.catalog.tables.clone(),
             objects: tab.catalog.schema_objects.clone(),
             columns: tab.catalog.columns.clone(),

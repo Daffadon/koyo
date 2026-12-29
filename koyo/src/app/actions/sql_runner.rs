@@ -320,6 +320,18 @@ impl KoyoApp {
             cx.notify();
             return;
         }
+        let read_only = self
+            .tab_index(tab_id)
+            .and_then(|index| self.workspace.tabs.get(index))
+            .and_then(|tab| tab.connection.as_ref())
+            .is_some_and(|connection| connection.profile.read_only);
+        if read_only {
+            if let Some(dialog) = self.workspace.sql_runner.as_mut() {
+                dialog.error = "This connection is read-only. SQL scripts cannot run.".into();
+            }
+            cx.notify();
+            return;
+        }
         if self.session_transaction_open(session_id) {
             if let Some(dialog) = self.workspace.sql_runner.as_mut() {
                 dialog.error =

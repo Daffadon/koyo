@@ -139,6 +139,7 @@ impl KoyoApp {
             ai_state,
             split_ratio: self.workspace.split_ratio,
             history: self.settings.history.clone(),
+            saved_queries: self.settings.saved_queries.clone(),
             history_collapsed: self.settings.history_collapsed,
             workspace: self.workspace_snapshot(cx),
             notifications: self.settings.notifications.clone(),

@@ -48,6 +48,8 @@ impl ConnectionDialog {
             password,
             sqlite_path,
             ssl_disable: engine.is_sqlite(),
+            color: String::new(),
+            read_only: false,
             busy: false,
             attempt_tab: None,
             attempt_abort: None,
@@ -58,10 +60,11 @@ impl ConnectionDialog {
             error: String::new(),
             error_field: None,
         };
+        let url_subscription = subscribe_url_autofill(&dialog.url, cx);
         dialog._field_subscriptions = vec![
             clear_test_on_change(&dialog.name, cx),
             clear_test_on_change(&dialog.group, cx),
-            clear_test_on_change(&dialog.url, cx),
+            url_subscription,
             clear_test_on_change(&dialog.host, cx),
             clear_test_on_change(&dialog.port, cx),
             clear_test_on_change(&dialog.database, cx),
@@ -88,6 +91,50 @@ fn clear_test_on_change(
                     cx.notify();
                 }
             }
+        }
+        InputEvent::PressEnter { .. } => this.save_dialog_deferred(cx),
+        _ => {}
+    })
+}
+
+fn subscribe_url_autofill(
+    input: &Entity<InputState>,
+    cx: &mut Context<KoyoApp>,
+) -> gpui_kit::Subscription {
+    cx.subscribe(input, |this, _, event: &InputEvent, cx| match event {
+        InputEvent::Change => {
+            if let Some(dialog) = this.workspace.dialog.as_mut() {
+                dialog.test_result = None;
+                dialog.error.clear();
+                dialog.error_field = None;
+            }
+            let window_handle = this.window_handle;
+            let weak = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let weak = weak.clone();
+                let _ = cx.update_window(window_handle, |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let Some(dialog) = this.workspace.dialog.as_mut() else {
+                            return;
+                        };
+                        let text = dialog.url.read(cx).value().trim().to_string();
+                        if text.is_empty() {
+                            return;
+                        }
+                        let Ok(parsed) = parse_connection_url(&text) else {
+                            return;
+                        };
+                        dialog.engine = parsed.engine;
+                        set_input(&dialog.host, &parsed.host, window, cx);
+                        set_input(&dialog.port, &parsed.port.to_string(), window, cx);
+                        set_input(&dialog.database, &parsed.database, window, cx);
+                        set_input(&dialog.username, &parsed.username, window, cx);
+                        set_input(&dialog.password, &parsed.password, window, cx);
+                        dialog.ssl_disable = parsed.ssl_disable;
+                        cx.notify();
+                    });
+                });
+            });
         }
         InputEvent::PressEnter { .. } => this.save_dialog_deferred(cx),
         _ => {}
@@ -149,6 +196,8 @@ fn dialog_connection(
             SslMode::VerifyFull
         },
         sqlite_path,
+        color: dialog.color.clone(),
+        read_only: dialog.read_only,
     };
     let name = input.name.trim();
     if name.is_empty() {
@@ -268,6 +317,8 @@ fn fill_dialog_from_profile(
     set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
     set_input(&dialog.password, password, window, cx);
     dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
+    dialog.color = profile.color.clone();
+    dialog.read_only = profile.read_only;
     dialog.error.clear();
     dialog.error_field = None;
     dialog.test_result = None;
@@ -442,6 +493,8 @@ impl KoyoApp {
         dialog.test_result = None;
         apply_defaults(dialog, engine, window, cx);
         set_input(&dialog.group, "", window, cx);
+        dialog.color.clear();
+        dialog.read_only = false;
         let focus = dialog.name.read(cx).focus_handle(cx);
         focus.focus(window, cx);
         cx.notify();
@@ -481,6 +534,20 @@ impl KoyoApp {
         if let Some(dialog) = self.workspace.dialog.as_mut() {
             dialog.ssl_disable = disabled;
             dialog.test_result = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_dialog_color(&mut self, color: &str, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
+            dialog.color = color.to_string();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_dialog_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.workspace.dialog.as_mut() {
+            dialog.read_only = read_only;
         }
         cx.notify();
     }
@@ -714,6 +781,8 @@ impl KoyoApp {
             username: input.username.trim().to_string(),
             ssl_mode: input.ssl_mode,
             sqlite_path: input.sqlite_path.trim().to_string(),
+            color: input.color.clone(),
+            read_only: input.read_only,
         };
 
         let attempt_id = Uuid::new_v4();
@@ -860,6 +929,8 @@ mod tests {
             username: "postgres".into(),
             ssl_mode: SslMode::VerifyFull,
             sqlite_path: String::new(),
+            color: String::new(),
+            read_only: false,
         }
     }
 

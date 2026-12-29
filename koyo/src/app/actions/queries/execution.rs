@@ -112,12 +112,21 @@ impl KoyoApp {
         if query.running {
             return;
         }
-        if let Some(connection) = self.workspace.tabs[index].connection.as_ref() {
+        if let Some(connection) = self.workspace.tabs[index].connection.clone() {
             let engine = connection.profile.engine;
             let sql = {
                 let editor = query.editor.read(cx);
                 runnable_sql(editor, engine)
             };
+            if connection.profile.read_only
+                && !sql_is_read_only(&sql, engine)
+                && !sql_is_transaction_control(&sql, engine)
+            {
+                self.workspace.tabs[index].notice =
+                    "This connection is read-only. Only read-only SELECT queries can run.".into();
+                cx.notify();
+                return;
+            }
             if let Some(risk) = sql_risk(&sql, engine) {
                 let (title, description) = sql_risk_copy(risk);
                 self.confirm_deferred(
@@ -294,15 +303,146 @@ impl KoyoApp {
             cx.notify();
             return;
         };
+        if connection.profile.read_only
+            && !sql_is_read_only(&sql, connection.profile.engine)
+            && !sql_is_transaction_control(&sql, connection.profile.engine)
+        {
+            self.workspace.tabs[index].notice =
+                "This connection is read-only. Only read-only SELECT queries can run.".into();
+            cx.notify();
+            return;
+        }
+        self.execute_query_statements(tab_id, sql.clone(), sql.clone(), vec![sql], true, cx);
+    }
+
+    pub(crate) fn explain_query(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
+            self.workspace.tabs[index].notice = "Connect a database to explain SQL.".into();
+            cx.notify();
+            return;
+        };
+        let engine = connection.profile.engine;
+        let sql = {
+            let TabBody::Query(query) = &self.workspace.tabs[index].body else {
+                return;
+            };
+            if query.running {
+                return;
+            }
+            let editor = query.editor.read(cx);
+            runnable_sql(editor, engine)
+        };
+        let sql = sql.trim().trim_end_matches(';').trim().to_string();
+        if sql.is_empty() {
+            self.workspace.tabs[index].notice = "Enter SQL to explain.".into();
+            cx.notify();
+            return;
+        }
+        if !find_placeholders(&sql, engine).is_empty() {
+            self.workspace.tabs[index].notice =
+                "Resolve query parameters before explaining a query.".into();
+            cx.notify();
+            return;
+        }
+        if engine == Engine::Oracle {
+            self.workspace.tabs[index].notice =
+                "Explain is not supported for Oracle beta yet.".into();
+            cx.notify();
+            return;
+        }
+        if engine == Engine::SqlServer && !sql_is_read_only(&sql, engine) {
+            self.workspace.tabs[index].notice =
+                "SQL Server Explain only supports read-only statements.".into();
+            cx.notify();
+            return;
+        }
+        let statements = explain_statements(&sql, engine);
+        self.execute_query_statements(tab_id, sql.clone(), sql, statements, false, cx);
+    }
+
+    pub(crate) fn begin_transaction(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.run_transaction_control(tab_id, TransactionControl::Begin, cx);
+    }
+
+    pub(crate) fn commit_transaction(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.run_transaction_control(tab_id, TransactionControl::Commit, cx);
+    }
+
+    pub(crate) fn rollback_transaction(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.run_transaction_control(tab_id, TransactionControl::Rollback, cx);
+    }
+
+    fn run_transaction_control(
+        &mut self,
+        tab_id: u64,
+        action: TransactionControl,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
+            self.workspace.tabs[index].notice = "Connect a database to use transactions.".into();
+            cx.notify();
+            return;
+        };
+        if connection.profile.read_only && matches!(action, TransactionControl::Begin) {
+            self.workspace.tabs[index].notice =
+                "This connection is read-only. New transactions are disabled.".into();
+            cx.notify();
+            return;
+        }
+        let open = self.session_transaction_open(connection.session_id);
+        if matches!(action, TransactionControl::Begin) && open {
+            return;
+        }
+        if matches!(
+            action,
+            TransactionControl::Commit | TransactionControl::Rollback
+        ) && !open
+        {
+            return;
+        }
+        let sql = match (action, connection.profile.engine) {
+            (TransactionControl::Begin, Engine::Oracle | Engine::D1) => return,
+            (TransactionControl::Begin, Engine::SqlServer) => "BEGIN TRANSACTION",
+            (TransactionControl::Begin, _) => "BEGIN",
+            (TransactionControl::Commit, _) => "COMMIT",
+            (TransactionControl::Rollback, _) => "ROLLBACK",
+        };
+        self.execute_query_sql(tab_id, sql.to_string(), cx);
+    }
+
+    pub(crate) fn execute_query_statements(
+        &mut self,
+        tab_id: u64,
+        history_sql: String,
+        executed_sql: String,
+        statements: Vec<String>,
+        record_history: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        let Some(connection) = self.workspace.tabs[index].connection.clone() else {
+            self.workspace.tabs[index].notice = "Connect a database to run SQL.".into();
+            cx.notify();
+            return;
+        };
         let TabBody::Query(query) = &self.workspace.tabs[index].body else {
             return;
         };
-        if query.running || sql.trim().is_empty() {
+        if query.running
+            || statements.is_empty()
+            || statements.iter().any(|sql| sql.trim().is_empty())
+        {
             return;
         }
-        let history_sql = sql.clone();
-        let executed_sql = sql.clone();
-        let transaction_sql = sql.clone();
+        let transaction_sql = statements.join(";\n");
         let transaction_before = self.session_transaction_open(connection.session_id);
         let transaction_after = transaction_state_after(
             transaction_before,
@@ -332,7 +472,7 @@ impl KoyoApp {
         let manager = self.manager.clone();
         let session_id = connection.session_id;
         let engine = connection.profile.engine;
-        let schema_may_change = sql_may_change_schema(&sql, engine);
+        let schema_may_change = sql_may_change_schema(&executed_sql, engine);
         let query_timeout = Duration::from_secs(self.settings.query_timeout_secs);
         self.spawn_task(
             cx,
@@ -341,26 +481,33 @@ impl KoyoApp {
                 let cancel_manager = manager.clone();
                 let transaction_manager = manager.clone();
                 async move {
-                    let result = super::super::connections::run_with_cancel(
-                        query_timeout,
-                        "Query timed out. Cancel was requested.",
-                        &cancel_manager,
-                        session_id,
-                        operation_id,
-                        engine,
-                        async move {
-                            database::run_sql(
-                                &manager,
-                                session_id,
-                                operation_id,
-                                sql,
-                                transaction_before,
-                                transaction_after,
-                            )
-                            .await
-                        },
-                    )
-                    .await;
+                    let mut result = Err("No SQL statement to run.".to_string());
+                    for statement in statements {
+                        let statement_manager = manager.clone();
+                        result = super::super::connections::run_with_cancel(
+                            query_timeout,
+                            "Query timed out. Cancel was requested.",
+                            &cancel_manager,
+                            session_id,
+                            operation_id,
+                            engine,
+                            async move {
+                                database::run_sql(
+                                    &statement_manager,
+                                    session_id,
+                                    operation_id,
+                                    statement,
+                                    transaction_before,
+                                    transaction_after,
+                                )
+                                .await
+                            },
+                        )
+                        .await;
+                        if result.is_err() {
+                            break;
+                        }
+                    }
                     // SQL Server and Oracle blocks cannot be classified from
                     // text alone, so ask the engine after the run.
                     let server_transaction = if matches!(engine, Engine::SqlServer | Engine::Oracle)
@@ -390,13 +537,15 @@ impl KoyoApp {
                         .err()
                         .filter(|error| database::is_connection_lost(error))
                         .cloned();
-                    this.record_query_history(
-                        history_sql,
-                        history_profile,
-                        success,
-                        duration_ms,
-                        cx,
-                    );
+                    if record_history {
+                        this.record_query_history(
+                            history_sql,
+                            history_profile,
+                            success,
+                            duration_ms,
+                            cx,
+                        );
+                    }
                     if let Some(error) = lost {
                         this.mark_connection_lost(
                             session_id,
@@ -498,7 +647,7 @@ impl KoyoApp {
                 if let Some(definition) = pending_definition {
                     this.workspace.tabs[index].pending_starter = Some(definition.into());
                 }
-                if !is_definition {
+                if record_history && !is_definition {
                     this.record_query_history(
                         history_sql,
                         history_profile,
@@ -527,6 +676,51 @@ impl KoyoApp {
                 this.resume_diagram_metadata(session_id, cx);
                 cx.notify();
             },
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransactionControl {
+    Begin,
+    Commit,
+    Rollback,
+}
+
+fn explain_statements(sql: &str, engine: Engine) -> Vec<String> {
+    match engine {
+        Engine::Postgres => vec![format!("EXPLAIN {sql}")],
+        Engine::Mysql | Engine::Mariadb => vec![format!("EXPLAIN {sql}")],
+        Engine::Sqlite | Engine::D1 => vec![format!("EXPLAIN QUERY PLAN {sql}")],
+        Engine::SqlServer => vec![format!(
+            "SET STATISTICS XML ON;\n{sql};\nSET STATISTICS XML OFF;"
+        )],
+        Engine::Oracle => vec![format!("EXPLAIN PLAN FOR {sql}")],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_statements;
+    use koyo_core::models::Engine;
+
+    #[test]
+    fn explain_uses_engine_specific_plan_syntax() {
+        assert_eq!(
+            explain_statements("SELECT 1", Engine::Postgres),
+            vec!["EXPLAIN SELECT 1"]
+        );
+        assert_eq!(
+            explain_statements("SELECT 1", Engine::Mysql),
+            vec!["EXPLAIN SELECT 1"]
+        );
+        assert_eq!(
+            explain_statements("SELECT 1", Engine::Sqlite),
+            vec!["EXPLAIN QUERY PLAN SELECT 1"]
+        );
+        assert_eq!(
+            explain_statements("SELECT 1", Engine::SqlServer),
+            vec!["SET STATISTICS XML ON;\nSELECT 1;\nSET STATISTICS XML OFF;"]
         );
     }
 }

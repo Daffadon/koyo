@@ -59,6 +59,12 @@ impl KoyoApp {
         let Some(connection) = self.workspace.tabs[index].connection.clone() else {
             return;
         };
+        if connection.profile.read_only {
+            self.workspace.tabs[index].notice =
+                "This connection is read-only. Staged changes cannot be applied.".into();
+            cx.notify();
+            return;
+        }
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
@@ -247,10 +253,14 @@ impl KoyoApp {
             return;
         };
         let connected = self.workspace.tabs[index].connection.is_some();
+        let read_only = self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only);
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
-        if !connected || table.loading {
+        if !connected || read_only || table.loading {
             return;
         }
         let Some((row, key_truncated)) =
@@ -290,10 +300,14 @@ impl KoyoApp {
             return;
         };
         let connected = self.workspace.tabs[index].connection.is_some();
+        let read_only = self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only);
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
-        if !connected || table.loading {
+        if !connected || read_only || table.loading {
             return;
         }
         table.selected_keys.clear();
@@ -320,10 +334,14 @@ impl KoyoApp {
             return;
         };
         let connected = self.workspace.tabs[index].connection.is_some();
+        let read_only = self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only);
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
-        if !connected || table.loading || table.selected_keys.is_empty() {
+        if !connected || read_only || table.loading || table.selected_keys.is_empty() {
             return;
         }
         let Some(page) = table.page.as_ref().filter(|page| page.editable) else {
@@ -389,10 +407,14 @@ impl KoyoApp {
             return;
         };
         let connected = self.workspace.tabs[index].connection.is_some();
+        let read_only = self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only);
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {
             return;
         };
-        if !connected || table.loading {
+        if !connected || read_only || table.loading {
             return;
         }
         let Some((row, key_truncated)) =
@@ -446,7 +468,11 @@ impl KoyoApp {
             .table()
             .and_then(|table| table.page.as_ref())
             .is_some_and(|page| page.editable);
-        if !editable || self.workspace.tabs[index].connection.is_none() {
+        let read_only = self.workspace.tabs[index]
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.profile.read_only);
+        if !editable || read_only || self.workspace.tabs[index].connection.is_none() {
             return;
         }
         let TabBody::Table(table) = &mut self.workspace.tabs[index].body else {

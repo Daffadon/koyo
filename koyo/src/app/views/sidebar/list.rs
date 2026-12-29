@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::super::widgets::{control_focus, is_activation_key};
 use super::connections::{ConnectionEntry, connection_host};
-use crate::app::{KoyoApp, Palette};
+use crate::app::{KoyoApp, Palette, profile_color_swatch};
 
 enum ConnectionListEntry<'a> {
     Group { label: String, count: usize },
@@ -41,6 +41,8 @@ fn connection_row(
     };
     let profile_name = entry.profile.name.clone();
     let disconnect_label = format!("Disconnect {profile_name}");
+    let color = profile_color_swatch(&entry.profile.color);
+    let read_only = entry.profile.read_only;
     v_flex()
         .id(SharedString::from(format!("connection-block-{profile_id}")))
         .rounded_md()
@@ -72,6 +74,9 @@ fn connection_row(
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_sidebar_profile(profile_id, window, cx);
                 }))
+                .when_some(color, |this, color| {
+                    this.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                })
                 .child(
                     super::super::connection::engine_icon(entry.profile.engine)
                         .with_size(Size::Small)
@@ -87,6 +92,15 @@ fn connection_row(
                         .text_ellipsis()
                         .child(profile_name),
                 )
+                .when(read_only, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.warning)
+                            .child("RO"),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()
