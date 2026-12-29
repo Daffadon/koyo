@@ -481,6 +481,7 @@ impl KoyoApp {
                         self.profiles.push(saved.clone());
                     }
                 }
+                self.sync_updated_profile(&saved);
                 if target_changed {
                     self.disconnect_profile_for_target_change(saved.id, cx);
                 }
@@ -498,6 +499,34 @@ impl KoyoApp {
                     dialog.error_field = None;
                 }
                 cx.notify();
+            }
+        }
+    }
+
+    /// Keep live tabs, connections, and parked sessions on the saved profile
+    /// snapshot after an edit, so the sidebar does not show a stale name or
+    /// target.
+    fn sync_updated_profile(&mut self, profile: &ConnectionProfile) {
+        for tab in &mut self.workspace.tabs {
+            if tab
+                .profile
+                .as_ref()
+                .is_some_and(|current| current.id == profile.id)
+            {
+                tab.profile = Some(profile.clone());
+            }
+            if let Some(connection) = tab.connection.as_mut()
+                && connection.profile.id == profile.id
+            {
+                connection.profile = profile.clone();
+            }
+        }
+        for parked in &mut self.workspace.parked_connections {
+            if parked.profile.id == profile.id {
+                parked.profile = profile.clone();
+            }
+            if parked.connection.profile.id == profile.id {
+                parked.connection.profile = profile.clone();
             }
         }
     }
