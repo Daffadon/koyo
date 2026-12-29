@@ -222,6 +222,36 @@ pub async fn load_table_page(
     sort: Option<TableSort>,
     count_total: bool,
 ) -> Result<TablePage, String> {
+    load_table_page_with_cursor(
+        manager,
+        session_id,
+        operation_id,
+        schema,
+        table,
+        offset,
+        limit,
+        filters,
+        sort,
+        count_total,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn load_table_page_with_cursor(
+    manager: &SessionManager,
+    session_id: Uuid,
+    operation_id: Uuid,
+    schema: String,
+    table: String,
+    offset: u32,
+    limit: u32,
+    filters: Vec<TableFilter>,
+    sort: Option<TableSort>,
+    count_total: bool,
+    after: Option<Vec<Option<String>>>,
+) -> Result<TablePage, String> {
     let entry = get_session(manager, session_id).await?;
     if entry.postgres.is_some() {
         let schema_pg = schema.clone();
@@ -241,6 +271,7 @@ pub async fn load_table_page(
                         sort_pg,
                         count_total,
                         session_id,
+                        after,
                     )
                     .await
                 })
@@ -259,6 +290,7 @@ pub async fn load_table_page(
                 filters,
                 sort,
                 count_total,
+                after,
             )
             .await;
     }
@@ -271,7 +303,7 @@ pub async fn load_table_page(
         .ok_or_else(|| "Session is no longer connected.".to_string())?;
     match session {
         DbSession::Sqlite(sqlite_session) => {
-            return sqlite::load_page(
+            return sqlite::load_page_with_cursor(
                 sqlite_session,
                 &schema,
                 &table,
@@ -280,11 +312,12 @@ pub async fn load_table_page(
                 &filters,
                 sort.as_ref(),
                 count_total,
+                after,
             )
             .await;
         }
         DbSession::D1(d1_session) => {
-            return d1::load_page(
+            return d1::load_page_with_cursor(
                 d1_session,
                 &schema,
                 &table,
@@ -293,6 +326,7 @@ pub async fn load_table_page(
                 &filters,
                 sort.as_ref(),
                 count_total,
+                after,
             )
             .await;
         }
@@ -310,6 +344,7 @@ async fn load_table_page_postgres(
     sort: Option<TableSort>,
     count_total: bool,
     session_id: Uuid,
+    after: Option<Vec<Option<String>>>,
 ) -> Result<TablePage, String> {
     let meta = postgres::load_table_meta(client, &schema, &table).await?;
     if meta.columns.is_empty() {
@@ -319,7 +354,9 @@ async fn load_table_page_postgres(
 
     let limit = limit.clamp(1, TABLE_PAGE_LIMIT);
     let fetch_limit = limit + 1;
-    let (sql, params) = postgres::build_table_page_query(
+    let order_columns =
+        crate::common::keyset_order_columns(&meta.columns, &meta.primary_indices, sort.as_ref())?;
+    let (sql, params) = postgres::build_table_page_query_with_cursor(
         &schema,
         &table,
         &meta,
@@ -327,6 +364,7 @@ async fn load_table_page_postgres(
         fetch_limit,
         &filters,
         sort.as_ref(),
+        after.as_deref(),
     )?;
 
     let total_rows = if count_total {
@@ -378,6 +416,7 @@ async fn load_table_page_postgres(
 
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
+    let next_cursor = crate::common::page_next_cursor(order_columns.as_deref(), &page_rows);
     let clipped_cells = page_rows
         .iter()
         .map(|row| row.truncated.iter().filter(|truncated| **truncated).count())
@@ -400,6 +439,7 @@ async fn load_table_page_postgres(
         total_rows,
         has_more,
         editable,
+        next_cursor,
     })
 }
 

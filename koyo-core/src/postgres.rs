@@ -441,6 +441,7 @@ pub(crate) fn build_table_count_query(
     Ok((sql, params))
 }
 
+#[cfg(test)]
 pub(crate) fn build_table_page_query(
     schema: &str,
     table: &str,
@@ -450,6 +451,20 @@ pub(crate) fn build_table_page_query(
     filters: &[TableFilter],
     sort: Option<&TableSort>,
 ) -> Result<(String, Vec<Option<String>>), String> {
+    build_table_page_query_with_cursor(schema, table, meta, offset, limit, filters, sort, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_table_page_query_with_cursor(
+    schema: &str,
+    table: &str,
+    meta: &TableMeta,
+    offset: u32,
+    limit: u32,
+    filters: &[TableFilter],
+    sort: Option<&TableSort>,
+    after: Option<&[Option<String>]>,
+) -> Result<(String, Vec<Option<String>>), String> {
     let selected = meta
         .columns
         .iter()
@@ -457,9 +472,32 @@ pub(crate) fn build_table_page_query(
         .collect::<Vec<_>>()
         .join(", ");
     let mut params = Vec::new();
-    let predicate = build_filter_predicate(meta, filters, &mut params)?;
+    let filter_predicate = build_filter_predicate(meta, filters, &mut params)?;
     let is_view = matches!(meta.relation_kind.as_deref(), Some("v" | "m"));
     let order = build_order_by(meta, table, sort, is_view)?;
+    let order_columns = common::keyset_order_columns(&meta.columns, &meta.primary_indices, sort)?;
+    let keyset_predicate = match (order_columns.as_deref(), after) {
+        (Some(order_columns), Some(cursor)) => common::build_keyset_predicate(
+            &meta.columns,
+            order_columns,
+            cursor,
+            &mut params,
+            common::KeysetDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<Option<String>>, value: &str| {
+                    params.push(Some(value.to_string()));
+                    format!("${}", params.len())
+                },
+                wrap: |column: &ColumnInfo, placeholder: &str| {
+                    cast_placeholder_text(placeholder, column)
+                },
+            },
+        )?,
+        _ => None,
+    };
+    let keyset_active = keyset_predicate.is_some();
+    let predicate =
+        common::combine_predicates(filter_predicate.as_deref(), keyset_predicate.as_deref());
     let mut sql = if is_view {
         format!("SELECT {selected} FROM {}", quote_relation(schema, table))
     } else {
@@ -472,7 +510,10 @@ pub(crate) fn build_table_page_query(
         sql.push_str(" WHERE ");
         sql.push_str(&predicate);
     }
-    sql.push_str(&format!(" ORDER BY {order} LIMIT {limit} OFFSET {offset}"));
+    sql.push_str(&format!(" ORDER BY {order} LIMIT {limit}"));
+    if !keyset_active {
+        sql.push_str(&format!(" OFFSET {offset}"));
+    }
     Ok((sql, params))
 }
 

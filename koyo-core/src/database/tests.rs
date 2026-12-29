@@ -5,8 +5,8 @@ use crate::models::{
     TableFilter, TableSort,
 };
 use crate::postgres::{
-    build_delete, build_insert, build_table_page_query, build_update, cast_placeholder,
-    page_column_expression, valid_type_name,
+    build_delete, build_insert, build_table_page_query, build_table_page_query_with_cursor,
+    build_update, cast_placeholder, page_column_expression, valid_type_name,
 };
 use uuid::Uuid;
 
@@ -190,6 +190,45 @@ fn builds_parameterized_filters_and_sorted_order() {
     assert!(sql.contains("ORDER BY \"items\".\"name\" DESC, \"items\".\"id\" ASC"));
     assert!(sql.contains("LIMIT 101 OFFSET 10"));
     assert_eq!(params, vec![Some("a_b%".into()), Some("2".into())]);
+}
+
+#[test]
+fn keyset_page_query_uses_cursor_and_drops_offset() {
+    let mut id = column("id", "integer", FilterKind::Number, true);
+    id.nullable = false;
+    let mut name = column("name", "text", FilterKind::Text, false);
+    name.nullable = false;
+    let meta = table_meta(vec![id, name], "r");
+    let sort = TableSort {
+        column: "name".into(),
+        descending: false,
+    };
+    let cursor = vec![Some("Ada".into()), Some("7".into())];
+    let (sql, params) = build_table_page_query_with_cursor(
+        "public",
+        "items",
+        &meta,
+        100,
+        2,
+        &[],
+        Some(&sort),
+        Some(&cursor),
+    )
+    .expect("build cursor query");
+    assert!(sql.contains("\"name\" > $1::text::text"));
+    assert!(sql.contains("\"name\" = $2::text::text"));
+    assert!(sql.contains("\"id\" > $3::text::integer"));
+    assert!(sql.contains("ORDER BY \"items\".\"name\" ASC, \"items\".\"id\" ASC"));
+    assert!(sql.contains("LIMIT 2"));
+    assert!(!sql.contains("OFFSET"));
+    assert_eq!(
+        params,
+        vec![
+            Some("Ada".to_string()),
+            Some("Ada".to_string()),
+            Some("7".to_string()),
+        ]
+    );
 }
 
 #[test]

@@ -3,6 +3,17 @@ use koyo_core::models::TablePage;
 use super::diagram::fit_table_diagram_state;
 use super::*;
 
+#[derive(Clone)]
+enum PageHistoryUpdate {
+    Reset,
+    Keep,
+    Push {
+        offset: u32,
+        cursor: Option<Vec<Option<String>>>,
+    },
+    Pop,
+}
+
 fn page_step_target(page: &TablePage, total_rows_cache: Option<u64>, delta: i32) -> Option<u32> {
     let limit = page.limit.max(1);
     if delta < 0 {
@@ -22,6 +33,54 @@ impl KoyoApp {
         &mut self,
         tab_id: u64,
         offset: u32,
+        filters: Vec<TableFilter>,
+        sort: Option<TableSort>,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_page_request(
+            tab_id,
+            offset,
+            None,
+            PageHistoryUpdate::Reset,
+            filters,
+            sort,
+            cx,
+        );
+    }
+
+    /// Reload the current page without changing the cursor history.
+    pub(crate) fn refresh_page(
+        &mut self,
+        tab_id: u64,
+        offset: u32,
+        filters: Vec<TableFilter>,
+        sort: Option<TableSort>,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor =
+            self.tab_index(tab_id)
+                .and_then(|index| match &self.workspace.tabs[index].body {
+                    TabBody::Table(table) => table.page_cursor.clone(),
+                    _ => None,
+                });
+        self.load_page_request(
+            tab_id,
+            offset,
+            cursor,
+            PageHistoryUpdate::Keep,
+            filters,
+            sort,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_page_request(
+        &mut self,
+        tab_id: u64,
+        offset: u32,
+        cursor: Option<Vec<Option<String>>>,
+        history_update: PageHistoryUpdate,
         filters: Vec<TableFilter>,
         sort: Option<TableSort>,
         cx: &mut Context<Self>,
@@ -61,6 +120,8 @@ impl KoyoApp {
         let filters_for_task = filters.clone();
         let sort_for_task = sort.clone();
         let count_total = offset == 0 || table.total_rows_cache.is_none();
+        let requested_cursor = cursor.clone();
+        let requested_after = cursor.is_some();
         cx.notify();
 
         let manager = self.manager.clone();
@@ -79,7 +140,7 @@ impl KoyoApp {
                     operation_id,
                     engine,
                     async move {
-                        database::load_table_page(
+                        database::load_table_page_with_cursor(
                             &manager,
                             session_id,
                             operation_id,
@@ -90,6 +151,7 @@ impl KoyoApp {
                             filters_for_task,
                             sort_for_task,
                             count_total,
+                            cursor,
                         )
                         .await
                     },
@@ -115,7 +177,7 @@ impl KoyoApp {
                         if let Some(total) = page.total_rows {
                             table.total_rows_cache = Some(total);
                         }
-                        if page.offset > 0 && page.rows.is_empty() {
+                        if !requested_after && page.offset > 0 && page.rows.is_empty() {
                             let limit = page.limit.max(1);
                             let last_offset = match page.total_rows.or(table.total_rows_cache) {
                                 Some(0) => 0,
@@ -128,6 +190,23 @@ impl KoyoApp {
                             };
                             if last_offset < page.offset {
                                 retry_offset = Some(last_offset);
+                            }
+                        }
+                        match &history_update {
+                            PageHistoryUpdate::Reset => {
+                                table.page_cursor_history.clear();
+                                table.page_cursor = requested_cursor.clone();
+                            }
+                            PageHistoryUpdate::Keep => {
+                                table.page_cursor = requested_cursor.clone();
+                            }
+                            PageHistoryUpdate::Push { offset, cursor } => {
+                                table.page_cursor_history.push((*offset, cursor.clone()));
+                                table.page_cursor = requested_cursor.clone();
+                            }
+                            PageHistoryUpdate::Pop => {
+                                table.page_cursor_history.pop();
+                                table.page_cursor = requested_cursor.clone();
                             }
                         }
                         table.page = Some(page);
@@ -350,27 +429,16 @@ impl KoyoApp {
         let Some(index) = self.focused_index() else {
             return;
         };
-        let tab = &self.workspace.tabs[index];
-        let TabBody::Table(table) = &tab.body else {
-            return;
-        };
-        if table.mode != TableMode::Data || table.loading || tab.connection.is_none() {
-            return;
-        }
-        let Some(page) = table.page.as_ref() else {
-            return;
-        };
-        let Some(offset) = page_step_target(page, table.total_rows_cache, delta) else {
-            return;
-        };
-        let tab_id = tab.id;
-        self.request_page(tab_id, offset, window, cx);
+        let tab_id = self.workspace.tabs[index].id;
+        self.request_page_step(tab_id, delta, window, cx);
     }
 
-    pub(crate) fn request_page(
+    /// Move to the next or previous table page. Next pages use the keyset
+    /// cursor when available; previous pages pop the cursor history stack.
+    pub(crate) fn request_page_step(
         &mut self,
         tab_id: u64,
-        offset: u32,
+        delta: i32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -380,12 +448,45 @@ impl KoyoApp {
         let TabBody::Table(table) = &self.workspace.tabs[index].body else {
             return;
         };
-        if table.loading {
+        if table.mode != TableMode::Data
+            || table.loading
+            || self.workspace.tabs[index].connection.is_none()
+        {
             return;
         }
+        let Some(page) = table.page.as_ref() else {
+            return;
+        };
+        let limit = page.limit.max(1);
+        let (target_offset, target_cursor, history_update) = if delta < 0 {
+            if let Some((offset, cursor)) = table.page_cursor_history.last().cloned() {
+                (offset, cursor, PageHistoryUpdate::Pop)
+            } else if page.offset > 0 {
+                (
+                    page.offset.saturating_sub(limit),
+                    None,
+                    PageHistoryUpdate::Reset,
+                )
+            } else {
+                return;
+            }
+        } else {
+            let Some(target_offset) = page_step_target(page, table.total_rows_cache, 1) else {
+                return;
+            };
+            (
+                target_offset,
+                page.next_cursor.clone(),
+                PageHistoryUpdate::Push {
+                    offset: page.offset,
+                    cursor: table.page_cursor.clone(),
+                },
+            )
+        };
         let filters = table.filters.clone();
         let sort = table.sort.clone();
-        if !table.staged.is_empty() {
+        let has_staged = !table.staged.is_empty();
+        if has_staged {
             self.confirm(
                 window,
                 cx,
@@ -393,11 +494,27 @@ impl KoyoApp {
                 "Changing the page discards staged edits.",
                 move |this, cx| {
                     this.discard_changes(tab_id, cx);
-                    this.load_page(tab_id, offset, filters.clone(), sort.clone(), cx);
+                    this.load_page_request(
+                        tab_id,
+                        target_offset,
+                        target_cursor.clone(),
+                        history_update.clone(),
+                        filters.clone(),
+                        sort.clone(),
+                        cx,
+                    );
                 },
             );
         } else {
-            self.load_page(tab_id, offset, filters, sort, cx);
+            self.load_page_request(
+                tab_id,
+                target_offset,
+                target_cursor,
+                history_update,
+                filters,
+                sort,
+                cx,
+            );
         }
     }
 
@@ -670,13 +787,13 @@ impl KoyoApp {
                     {
                         table.total_rows_cache = None;
                     }
-                    this.load_page(tab_id, offset, filters.clone(), sort.clone(), cx);
+                    this.refresh_page(tab_id, offset, filters.clone(), sort.clone(), cx);
                 },
             );
         } else {
             // Refresh is the user's explicit request for current data.
             table.total_rows_cache = None;
-            self.load_page(tab_id, offset, filters, sort, cx);
+            self.refresh_page(tab_id, offset, filters, sort, cx);
         }
     }
 }
@@ -694,6 +811,7 @@ mod tests {
             total_rows,
             has_more,
             editable: true,
+            next_cursor: None,
         }
     }
 

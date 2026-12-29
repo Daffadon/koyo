@@ -741,6 +741,7 @@ impl EnginePool {
         filters: Vec<TableFilter>,
         sort: Option<TableSort>,
         count_total: bool,
+        after: Option<Vec<Option<String>>>,
     ) -> Result<TablePage, String> {
         engine_dispatch!(
             self,
@@ -753,7 +754,7 @@ impl EnginePool {
                 let filters = filters.clone();
                 let sort = sort.clone();
             },
-            load_page(
+            load_page_with_cursor(
                 &schema,
                 &table,
                 offset,
@@ -761,6 +762,7 @@ impl EnginePool {
                 &filters,
                 sort.as_ref(),
                 count_total,
+                after,
             )
         )
     }

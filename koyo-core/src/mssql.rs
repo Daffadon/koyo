@@ -520,6 +520,7 @@ pub async fn list_database_metadata(
     Ok(groups)
 }
 
+#[cfg(test)]
 pub async fn load_page(
     session: &mut MssqlSession,
     schema: &str,
@@ -530,6 +531,32 @@ pub async fn load_page(
     sort: Option<&TableSort>,
     count_total: bool,
 ) -> Result<TablePage, String> {
+    load_page_with_cursor(
+        session,
+        schema,
+        table,
+        offset,
+        limit,
+        filters,
+        sort,
+        count_total,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn load_page_with_cursor(
+    session: &mut MssqlSession,
+    schema: &str,
+    table: &str,
+    offset: u32,
+    limit: u32,
+    filters: &[TableFilter],
+    sort: Option<&TableSort>,
+    count_total: bool,
+    after: Option<Vec<Option<String>>>,
+) -> Result<TablePage, String> {
     let meta = load_meta(&mut session.client, schema, table).await?;
     let limit = limit.clamp(1, TABLE_PAGE_LIMIT);
     let selected = meta
@@ -539,7 +566,7 @@ pub async fn load_page(
         .collect::<Vec<_>>()
         .join(", ");
     let mut params = Vec::new();
-    let predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
+    let filter_predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
     let order = common::build_keyed_order_by(
         &meta.columns,
         &meta.primary_indices,
@@ -547,13 +574,8 @@ pub async fn load_page(
         table,
         quote_identifier,
     )?;
-    let mut sql = format!("SELECT {selected} FROM {}", quote_relation(schema, table));
-    if let Some(predicate) = &predicate {
-        sql.push_str(" WHERE ");
-        sql.push_str(predicate);
-    }
     let mut count_sql = format!("SELECT COUNT_BIG(*) FROM {}", quote_relation(schema, table));
-    if let Some(predicate) = &predicate {
+    if let Some(predicate) = &filter_predicate {
         count_sql.push_str(" WHERE ");
         count_sql.push_str(predicate);
     }
@@ -579,9 +601,35 @@ pub async fn load_page(
     } else {
         None
     };
-
+    let order_columns = common::keyset_order_columns(&meta.columns, &meta.primary_indices, sort)?;
+    let keyset_predicate = match (order_columns.as_deref(), after.as_deref()) {
+        (Some(order_columns), Some(cursor)) => common::build_keyset_predicate(
+            &meta.columns,
+            order_columns,
+            cursor,
+            &mut params,
+            common::KeysetDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<Option<String>>, value: &str| {
+                    params.push(Some(value.to_string()));
+                    format!("@P{}", params.len())
+                },
+                wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+            },
+        )?,
+        _ => None,
+    };
+    let keyset_active = keyset_predicate.is_some();
+    let predicate =
+        common::combine_predicates(filter_predicate.as_deref(), keyset_predicate.as_deref());
+    let mut sql = format!("SELECT {selected} FROM {}", quote_relation(schema, table));
+    if let Some(predicate) = predicate {
+        sql.push_str(" WHERE ");
+        sql.push_str(&predicate);
+    }
+    let fetch_offset = if keyset_active { 0 } else { offset };
     sql.push_str(&format!(
-        " ORDER BY {order} OFFSET {offset} ROWS FETCH NEXT {} ROWS ONLY",
+        " ORDER BY {order} OFFSET {fetch_offset} ROWS FETCH NEXT {} ROWS ONLY",
         limit + 1
     ));
 
@@ -617,6 +665,7 @@ pub async fn load_page(
     }
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
+    let next_cursor = common::page_next_cursor(order_columns.as_deref(), &page_rows);
     Ok(TablePage {
         editable: meta.editable(),
         columns: meta.columns,
@@ -625,6 +674,7 @@ pub async fn load_page(
         limit,
         total_rows,
         has_more,
+        next_cursor,
     })
 }
 

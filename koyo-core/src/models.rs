@@ -217,6 +217,9 @@ pub struct TablePage {
     pub total_rows: Option<u64>,
     pub has_more: bool,
     pub editable: bool,
+    /// Ordered-column values of the last row when keyset pagination is safe;
+    /// pass them back to fetch the next page without offset drift.
+    pub next_cursor: Option<Vec<Option<String>>>,
 }
 
 #[derive(Clone, Debug)]

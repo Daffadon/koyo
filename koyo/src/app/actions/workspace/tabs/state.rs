@@ -135,6 +135,8 @@ impl KoyoApp {
                 diagram_zoom: f32,
                 diagram_pan: (f32, f32),
                 page: Option<koyo_core::models::TablePage>,
+                page_cursor: Option<Vec<Option<String>>>,
+                page_cursor_history: Vec<(u32, Option<Vec<Option<String>>>)>,
                 total_rows_cache: Option<u64>,
                 filters: Vec<koyo_core::models::TableFilter>,
                 filter_text: String,
@@ -174,6 +176,8 @@ impl KoyoApp {
                 diagram_zoom: table.diagram_zoom,
                 diagram_pan: table.diagram_pan,
                 page: table.page.clone(),
+                page_cursor: table.page_cursor.clone(),
+                page_cursor_history: table.page_cursor_history.clone(),
                 total_rows_cache: table.total_rows_cache,
                 filters: table.filters.clone(),
                 filter_text: table.filter_input.read(cx).value().to_string(),
@@ -214,6 +218,8 @@ impl KoyoApp {
                 diagram_zoom,
                 diagram_pan,
                 page,
+                page_cursor,
+                page_cursor_history,
                 total_rows_cache,
                 filters,
                 filter_text,
@@ -235,6 +241,8 @@ impl KoyoApp {
                     table.diagram_zoom = diagram_zoom;
                     table.diagram_pan = diagram_pan;
                     table.page = page;
+                    table.page_cursor = page_cursor;
+                    table.page_cursor_history = page_cursor_history;
                     table.total_rows_cache = total_rows_cache;
                     table.filters = filters;
                     table.filter_input.update(cx, |input, cx| {

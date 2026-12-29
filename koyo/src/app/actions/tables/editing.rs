@@ -169,7 +169,7 @@ impl KoyoApp {
                             Notification::success(message).title("Changes applied"),
                             cx,
                         );
-                        this.load_page(tab_id, offset, filters, sort, cx);
+                        this.refresh_page(tab_id, offset, filters, sort, cx);
                     }
                     Err(error) => {
                         log::error!("applying staged changes failed on session {session_id}: {error}");
@@ -189,7 +189,7 @@ impl KoyoApp {
                                 .autohide(false),
                                 cx,
                             );
-                            this.load_page(tab_id, offset, filters, sort, cx);
+                            this.refresh_page(tab_id, offset, filters, sort, cx);
                         } else if database::is_connection_lost(&error) {
                             this.mark_connection_lost(
                                 session_id,

@@ -147,6 +147,11 @@ impl KoyoApp {
         let table_name = table.table.clone();
         let filters = table.filters.clone();
         let sort = table.sort.clone();
+        let start_cursor = if first_page == current_page {
+            table.page_cursor.clone()
+        } else {
+            None
+        };
         let export_title = format!("{schema}.{table_name}");
         if path_text.is_empty() {
             if let Some(dialog) = self.workspace.export.as_mut() {
@@ -219,6 +224,7 @@ impl KoyoApp {
                     page_limit,
                     filters,
                     sort,
+                    start_cursor,
                     path_for_task,
                 )
                 .await

@@ -238,6 +238,7 @@ mod tests {
             total_rows: Some(1),
             has_more: false,
             editable: false,
+            next_cursor: None,
         };
 
         assert_eq!(table_page_as_csv(&page, true), "name\n\"'=cmd\"\n");

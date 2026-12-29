@@ -549,6 +549,8 @@ pub(super) fn render(
     };
 
     let footer_mono = cx.theme().mono_font_family.clone();
+    let prev_disabled =
+        loading || !connected || (offset == 0 && table.page_cursor_history.is_empty());
     let next_disabled = loading
         || !connected
         || !has_more
@@ -596,17 +598,10 @@ pub(super) fn render(
                                 .icon(IconName::ChevronLeft)
                                 .accessibility_label("Previous page")
                                 .tooltip("Previous page (Ctrl + Left)")
-                                .disabled(loading || !connected || offset == 0)
-                                .when(loading || !connected || offset == 0, |this| {
-                                    this.text_color(palette.foreground)
-                                })
+                                .disabled(prev_disabled)
+                                .when(prev_disabled, |this| this.text_color(palette.foreground))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.request_page(
-                                        tab_id,
-                                        offset.saturating_sub(limit),
-                                        window,
-                                        cx,
-                                    );
+                                    this.request_page_step(tab_id, -1, window, cx);
                                 })),
                         )
                         .child(
@@ -619,9 +614,7 @@ pub(super) fn render(
                                 .disabled(next_disabled)
                                 .when(next_disabled, |this| this.text_color(palette.foreground))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(next_offset) = next_offset {
-                                        this.request_page(tab_id, next_offset, window, cx);
-                                    }
+                                    this.request_page_step(tab_id, 1, window, cx);
                                 })),
                         ),
                 ),

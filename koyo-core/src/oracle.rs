@@ -477,6 +477,7 @@ pub async fn list_database_metadata(session: &OracleSession) -> Result<Vec<Metad
     .await
 }
 
+#[cfg(test)]
 pub async fn load_page(
     session: &OracleSession,
     schema: &str,
@@ -486,6 +487,32 @@ pub async fn load_page(
     filters: &[TableFilter],
     sort: Option<&TableSort>,
     count_total: bool,
+) -> Result<TablePage, String> {
+    load_page_with_cursor(
+        session,
+        schema,
+        table,
+        offset,
+        limit,
+        filters,
+        sort,
+        count_total,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn load_page_with_cursor(
+    session: &OracleSession,
+    schema: &str,
+    table: &str,
+    offset: u32,
+    limit: u32,
+    filters: &[TableFilter],
+    sort: Option<&TableSort>,
+    count_total: bool,
+    after: Option<Vec<Option<String>>>,
 ) -> Result<TablePage, String> {
     let connection = session.connection.clone();
     let schema = schema.to_string();
@@ -503,6 +530,7 @@ pub async fn load_page(
             &filters,
             sort.as_ref(),
             count_total,
+            after.as_deref(),
         )
     })
     .await
@@ -569,6 +597,7 @@ fn load_page_sync(
     filters: &[TableFilter],
     sort: Option<&TableSort>,
     count_total: bool,
+    after: Option<&[Option<String>]>,
 ) -> Result<TablePage, String> {
     let meta = load_meta(connection, schema, table)?;
     let limit = limit.clamp(1, TABLE_PAGE_LIMIT);
@@ -579,7 +608,7 @@ fn load_page_sync(
         .collect::<Vec<_>>()
         .join(", ");
     let mut params = Vec::new();
-    let predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
+    let filter_predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
     let order = common::build_keyed_order_by(
         &meta.columns,
         &meta.primary_indices,
@@ -588,7 +617,7 @@ fn load_page_sync(
         quote_identifier,
     )?;
     let mut count_sql = format!("SELECT COUNT(*) FROM {}", quote_relation(schema, table));
-    if let Some(predicate) = &predicate {
+    if let Some(predicate) = &filter_predicate {
         count_sql.push_str(" WHERE ");
         count_sql.push_str(predicate);
     }
@@ -613,14 +642,41 @@ fn load_page_sync(
     } else {
         None
     };
+    let order_columns = common::keyset_order_columns_with(
+        &meta.columns,
+        &meta.primary_indices,
+        sort,
+        oracle_keyset_column_supported,
+    )?;
+    let keyset_predicate = match (order_columns.as_deref(), after) {
+        (Some(order_columns), Some(cursor)) => common::build_keyset_predicate(
+            &meta.columns,
+            order_columns,
+            cursor,
+            &mut params,
+            common::KeysetDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<Option<String>>, value: &str| {
+                    params.push(Some(value.to_string()));
+                    format!(":{}", params.len())
+                },
+                wrap: |column: &ColumnInfo, placeholder: &str| bind_expression(column, placeholder),
+            },
+        )?,
+        _ => None,
+    };
+    let keyset_active = keyset_predicate.is_some();
+    let predicate =
+        common::combine_predicates(filter_predicate.as_deref(), keyset_predicate.as_deref());
 
     let mut sql = format!("SELECT {selected} FROM {}", quote_relation(schema, table));
     if let Some(predicate) = predicate {
         sql.push_str(" WHERE ");
         sql.push_str(&predicate);
     }
+    let fetch_offset = if keyset_active { 0 } else { offset };
     sql.push_str(&format!(
-        " ORDER BY {order} OFFSET {offset} ROWS FETCH NEXT {} ROWS ONLY",
+        " ORDER BY {order} OFFSET {fetch_offset} ROWS FETCH NEXT {} ROWS ONLY",
         limit + 1
     ));
     let params = params
@@ -652,6 +708,7 @@ fn load_page_sync(
     }
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
+    let next_cursor = common::page_next_cursor(order_columns.as_deref(), &page_rows);
     Ok(TablePage {
         editable: meta.editable(),
         columns: meta.columns,
@@ -660,6 +717,7 @@ fn load_page_sync(
         limit,
         total_rows,
         has_more,
+        next_cursor,
     })
 }
 
@@ -1104,6 +1162,14 @@ fn build_delete(
         .execute(&sql, params.as_slice())
         .map(|result| result.rows_affected())
         .map_err(|error| error.to_string())
+}
+
+fn oracle_keyset_column_supported(column: &ColumnInfo) -> bool {
+    // oracledb ignores the timezone offset when decoding TIMESTAMP WITH TIME
+    // ZONE, so rendered cursors do not match the database's UTC ordering.
+    let tz_unsafe = column.filter_type.to_ascii_uppercase();
+    let tz_unsafe = tz_unsafe.starts_with("TIMESTAMP") && tz_unsafe.contains("WITH TIME ZONE");
+    common::keyset_column_supported(column) && !tz_unsafe
 }
 
 fn bind_expression(column: &ColumnInfo, placeholder: &str) -> String {
@@ -1621,5 +1687,11 @@ mod truncation_predicate_tests {
         let mut long = column("BODY", false);
         long.filter_type = "LONG".into();
         assert!(!is_comparable(&long));
+
+        let mut tz = column("EVENT_TS", false);
+        tz.filter_type = "TIMESTAMP(6) WITH TIME ZONE".into();
+        assert!(!oracle_keyset_column_supported(&tz));
+        tz.filter_type = "TIMESTAMP(6) WITH LOCAL TIME ZONE".into();
+        assert!(oracle_keyset_column_supported(&tz));
     }
 }

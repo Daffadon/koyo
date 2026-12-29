@@ -126,6 +126,7 @@ async fn export_table_csv(
     page_limit: u32,
     filters: Vec<TableFilter>,
     sort: Option<TableSort>,
+    start_cursor: Option<Vec<Option<String>>>,
     path: PathBuf,
 ) -> Result<(usize, bool), String> {
     let (file, temporary_path) = create_private_temp(&path)?;
@@ -134,6 +135,11 @@ async fn export_table_csv(
     let result = async move {
         let mut file = file;
         let mut page_number = first_page;
+        let mut offset = first_page
+            .saturating_sub(1)
+            .checked_mul(page_limit)
+            .ok_or_else(|| "Page range is too large.".to_string())?;
+        let mut cursor = start_cursor;
         let mut rows = 0usize;
         let mut truncated = false;
         let mut first_chunk = true;
@@ -141,16 +147,13 @@ async fn export_table_csv(
             if last_page.is_some_and(|last| page_number > last) {
                 break;
             }
-            let offset = page_number
-                .saturating_sub(1)
-                .checked_mul(page_limit)
-                .ok_or_else(|| "Page range is too large.".to_string())?;
             let operation_id = Uuid::new_v4();
             let page_manager = manager.clone();
             let page_schema = schema.clone();
             let page_table = table.clone();
             let page_filters = filters.clone();
             let page_sort = sort.clone();
+            let page_cursor = cursor.clone();
             let page = super::connections::run_with_cancel(
                 TABLE_IO_TIMEOUT,
                 "CSV export timed out. Cancel was requested.",
@@ -159,7 +162,7 @@ async fn export_table_csv(
                 operation_id,
                 engine,
                 async move {
-                    database::load_table_page(
+                    database::load_table_page_with_cursor(
                         &page_manager,
                         session_id,
                         operation_id,
@@ -170,6 +173,7 @@ async fn export_table_csv(
                         page_filters,
                         page_sort,
                         false,
+                        page_cursor,
                     )
                     .await
                 },
@@ -192,6 +196,10 @@ async fn export_table_csv(
             page_number = page_number
                 .checked_add(1)
                 .ok_or_else(|| "Page range is too large.".to_string())?;
+            offset = offset
+                .checked_add(page_limit)
+                .ok_or_else(|| "Page range is too large.".to_string())?;
+            cursor = page.next_cursor;
         }
         finish_private_export(file, &temporary_path, &destination)?;
         Ok((rows, truncated))
@@ -299,6 +307,7 @@ mod tests {
             None,
             50,
             Vec::new(),
+            None,
             None,
             csv_path.clone(),
         )

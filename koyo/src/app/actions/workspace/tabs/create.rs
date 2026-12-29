@@ -132,6 +132,8 @@ impl KoyoApp {
                 diagram_pan_last: None,
                 diagram_viewport: std::rc::Rc::new(std::cell::Cell::new(None)),
                 page: None,
+                page_cursor: None,
+                page_cursor_history: Vec::new(),
                 total_rows_cache: None,
                 filters: Vec::new(),
                 sort: None,

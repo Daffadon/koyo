@@ -493,7 +493,8 @@ pub(crate) async fn list_database_metadata(
     }])
 }
 
-pub(crate) async fn load_page(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn load_page_with_cursor(
     session: &D1Session,
     schema: &str,
     table: &str,
@@ -502,6 +503,7 @@ pub(crate) async fn load_page(
     filters: &[TableFilter],
     sort: Option<&TableSort>,
     count_total: bool,
+    after: Option<Vec<Option<String>>>,
 ) -> Result<TablePage, String> {
     if schema != "main" {
         return Err("Cloudflare D1 only supports the main schema.".into());
@@ -509,14 +511,17 @@ pub(crate) async fn load_page(
     let limit = limit.clamp(1, TABLE_PAGE_LIMIT);
     let meta = load_meta(session, table).await?;
     let mut params = Vec::new();
-    let predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
-    let where_sql = predicate
+    let filter_predicate = build_filter_predicate(&meta.columns, filters, &mut params)?;
+    let filter_where = filter_predicate
+        .as_deref()
         .map(|predicate| format!(" WHERE {predicate}"))
         .unwrap_or_default();
     let order = crate::sqlite::build_order_by(&meta, table, sort)?;
+    let order_columns =
+        common::keyset_order_columns_sqlite(&meta.columns, &meta.primary_indices, sort)?;
     let table_sql = quote_identifier(table);
     let total_rows = if count_total {
-        let sql = format!("SELECT count(*) AS total FROM {table_sql}{where_sql}");
+        let sql = format!("SELECT count(*) AS total FROM {table_sql}{filter_where}");
         let count_result = session.query(&sql, &params).await?;
         rows(&count_result)
             .next()
@@ -524,10 +529,38 @@ pub(crate) async fn load_page(
     } else {
         None
     };
+    let keyset_predicate = match (order_columns.as_deref(), after.as_deref()) {
+        (Some(order_columns), Some(cursor)) => common::build_keyset_predicate(
+            &meta.columns,
+            order_columns,
+            cursor,
+            &mut params,
+            common::KeysetDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<Value>, value: &str| {
+                    params.push(Value::String(value.to_string()));
+                    "?".to_string()
+                },
+                wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+            },
+        )?,
+        _ => None,
+    };
+    let keyset_active = keyset_predicate.is_some();
+    let predicate =
+        common::combine_predicates(filter_predicate.as_deref(), keyset_predicate.as_deref());
+    let where_sql = predicate
+        .map(|predicate| format!(" WHERE {predicate}"))
+        .unwrap_or_default();
     // LIMIT/OFFSET are bound as numbers; D1 rejects quoted integers in some
     // positions, so append them after the string params.
+    let offset_sql = if keyset_active {
+        String::new()
+    } else {
+        format!(" OFFSET {offset}")
+    };
     let sql = format!(
-        "SELECT * FROM {table_sql}{where_sql} ORDER BY {order} LIMIT {} OFFSET {offset}",
+        "SELECT * FROM {table_sql}{where_sql} ORDER BY {order} LIMIT {}{offset_sql}",
         limit + 1
     );
     let result = session.query(&sql, &params).await?;
@@ -554,6 +587,7 @@ pub(crate) async fn load_page(
             truncated,
         });
     }
+    let next_cursor = common::page_next_cursor(order_columns.as_deref(), &grid);
     Ok(TablePage {
         columns: meta.columns,
         rows: grid,
@@ -562,6 +596,7 @@ pub(crate) async fn load_page(
         total_rows,
         has_more,
         editable: false,
+        next_cursor,
     })
 }
 

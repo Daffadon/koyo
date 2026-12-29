@@ -337,6 +337,241 @@ pub fn grid_row(
     }
 }
 
+/// One term of the deterministic order used for keyset pagination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageOrderColumn {
+    pub index: usize,
+    pub descending: bool,
+}
+
+pub(crate) fn keyset_column_supported(column: &ColumnInfo) -> bool {
+    if !column.sortable || column.generated || column.filter_kind == FilterKind::Boolean {
+        return false;
+    }
+    const UNSAFE: &[&str] = &[
+        "blob",
+        "bytea",
+        "binary",
+        "image",
+        "raw",
+        "rowversion",
+        "xml",
+        "json",
+        "geometry",
+        "geography",
+        "clob",
+        "bfile",
+        "object",
+        "ntext",
+        "variant",
+        "real",
+        "float",
+        "double",
+        "money",
+    ];
+    let types = [column.data_type.as_str(), column.filter_type.as_str()];
+    !types.iter().any(|value| {
+        value.trim().is_empty()
+            || UNSAFE
+                .iter()
+                .any(|word| contains_ascii_ignore_case(value, word.as_bytes()))
+            || value.eq_ignore_ascii_case("any")
+            || (column.filter_kind == FilterKind::Other
+                && (value.eq_ignore_ascii_case("text") || value.eq_ignore_ascii_case("long")))
+    })
+}
+
+/// Columns ordered for keyset pagination: the explicit sort column (if any)
+/// followed by the primary key columns. Returns `None` for keyless relations
+/// or unsupported/nullable order columns so callers keep offset paging.
+pub fn keyset_order_columns(
+    columns: &[ColumnInfo],
+    primary_indices: &[usize],
+    sort: Option<&TableSort>,
+) -> Result<Option<Vec<PageOrderColumn>>, String> {
+    keyset_order_columns_with(columns, primary_indices, sort, keyset_column_supported)
+}
+
+/// SQLite stores DECIMAL/NUMERIC values as floating point when they do not fit
+/// an integer, so their rendered text can lose precision. Keep those tables on
+/// offset paging.
+pub fn keyset_order_columns_sqlite(
+    columns: &[ColumnInfo],
+    primary_indices: &[usize],
+    sort: Option<&TableSort>,
+) -> Result<Option<Vec<PageOrderColumn>>, String> {
+    keyset_order_columns_with(columns, primary_indices, sort, |column| {
+        keyset_column_supported(column) && !sqlite_inexact_numeric(column)
+    })
+}
+
+fn sqlite_inexact_numeric(column: &ColumnInfo) -> bool {
+    let base = column
+        .filter_type
+        .split(|c: char| c == '(' || c.is_whitespace())
+        .next()
+        .unwrap_or_default();
+    matches!(
+        base.to_ascii_uppercase().as_str(),
+        "NUMERIC" | "DECIMAL" | "DEC"
+    )
+}
+
+pub(crate) fn keyset_order_columns_with(
+    columns: &[ColumnInfo],
+    primary_indices: &[usize],
+    sort: Option<&TableSort>,
+    supported: impl Fn(&ColumnInfo) -> bool,
+) -> Result<Option<Vec<PageOrderColumn>>, String> {
+    let sort_entry = match sort {
+        Some(sort) => {
+            let index = columns
+                .iter()
+                .position(|column| column.name == sort.column)
+                .ok_or_else(|| format!("Column {} does not exist in this table.", sort.column))?;
+            let column = &columns[index];
+            if !column.sortable {
+                return Err(format!("Column {} cannot be sorted.", column.name));
+            }
+            Some((index, column, sort.descending))
+        }
+        None => None,
+    };
+    if primary_indices.is_empty() {
+        return Ok(None);
+    }
+    if let Some((_, column, _)) = sort_entry
+        && (column.nullable || !supported(column))
+    {
+        return Ok(None);
+    }
+    let mut order = Vec::with_capacity(primary_indices.len() + 1);
+    if let Some((index, _, descending)) = sort_entry {
+        order.push(PageOrderColumn { index, descending });
+    }
+    for &index in primary_indices {
+        if sort_entry.is_some_and(|(sort_index, _, _)| sort_index == index) {
+            continue;
+        }
+        let column = columns
+            .get(index)
+            .ok_or_else(|| "Primary key column index is out of range.".to_string())?;
+        if column.nullable || !supported(column) {
+            return Ok(None);
+        }
+        order.push(PageOrderColumn {
+            index,
+            descending: false,
+        });
+    }
+    Ok((!order.is_empty()).then_some(order))
+}
+
+pub struct KeysetDialect<Q, B, W> {
+    pub quote: Q,
+    pub bind: B,
+    pub wrap: W,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn keyset_term<P, Q, B, W>(
+    columns: &[ColumnInfo],
+    order: &[PageOrderColumn],
+    cursor: &[Option<String>],
+    index: usize,
+    params: &mut Vec<P>,
+    quote: &Q,
+    bind: &mut B,
+    wrap: &W,
+) -> Result<String, String>
+where
+    Q: Fn(&str) -> String,
+    B: FnMut(&mut Vec<P>, &str) -> String,
+    W: Fn(&ColumnInfo, &str) -> String,
+{
+    let entry = order[index];
+    let column = columns
+        .get(entry.index)
+        .ok_or_else(|| "Keyset column index is out of range.".to_string())?;
+    let value = cursor[index]
+        .as_deref()
+        .ok_or_else(|| "Keyset cursor contains a NULL value.".to_string())?;
+    let identifier = quote(&column.name);
+    let operator = if entry.descending { "<" } else { ">" };
+    let placeholder = bind(params, value);
+    let comparison = format!("{identifier} {operator} {}", wrap(column, &placeholder));
+    if index + 1 == order.len() {
+        return Ok(comparison);
+    }
+    let equals_placeholder = bind(params, value);
+    let equality = format!("{identifier} = {}", wrap(column, &equals_placeholder));
+    let rest = keyset_term(columns, order, cursor, index + 1, params, quote, bind, wrap)?;
+    Ok(format!("({comparison} OR ({equality} AND {rest}))"))
+}
+
+/// Build the lexicographic keyset comparison for the page after `cursor`.
+/// Returns `None` when the cursor is missing, has the wrong shape, or contains
+/// NULL, so callers can safely fall back to offset paging.
+pub fn build_keyset_predicate<P, Q, B, W>(
+    columns: &[ColumnInfo],
+    order: &[PageOrderColumn],
+    cursor: &[Option<String>],
+    params: &mut Vec<P>,
+    dialect: KeysetDialect<Q, B, W>,
+) -> Result<Option<String>, String>
+where
+    Q: Fn(&str) -> String,
+    B: FnMut(&mut Vec<P>, &str) -> String,
+    W: Fn(&ColumnInfo, &str) -> String,
+{
+    if order.is_empty()
+        || order.len() != cursor.len()
+        || cursor.iter().any(Option::is_none)
+        || order.iter().any(|entry| entry.index >= columns.len())
+    {
+        return Ok(None);
+    }
+    let KeysetDialect {
+        quote,
+        mut bind,
+        wrap,
+    } = dialect;
+    let term = keyset_term(columns, order, cursor, 0, params, &quote, &mut bind, &wrap)?;
+    Ok(Some(term))
+}
+
+pub fn combine_predicates(first: Option<&str>, second: Option<&str>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("({first}) AND ({second})")),
+        (Some(first), None) => Some(first.to_string()),
+        (None, Some(second)) => Some(second.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// Build the opaque cursor for the next page from the last returned row.
+/// Returns `None` when an ordered cell was clipped or transformed in a way
+/// that cannot be compared back safely.
+pub fn page_next_cursor(
+    order: Option<&[PageOrderColumn]>,
+    rows: &[GridRow],
+) -> Option<Vec<Option<String>>> {
+    let order = order?;
+    let last = rows.last()?;
+    let mut cursor = Vec::with_capacity(order.len());
+    for entry in order {
+        if last.truncated.get(entry.index).copied().unwrap_or(true) {
+            return None;
+        }
+        let value = last.values.get(entry.index)?.clone()?;
+        if value.ends_with(" [truncated]") || value.starts_with("\\x") {
+            return None;
+        }
+        cursor.push(Some(value));
+    }
+    Some(cursor)
+}
+
 pub fn ensure_writable(column: &ColumnInfo) -> Result<(), String> {
     if !column.generated && !column.identity {
         return Ok(());
@@ -615,6 +850,240 @@ mod tests {
         assert_eq!(row.truncated, truncated);
         assert_eq!(row.version, "v1");
         assert!(!budget.truncated());
+    }
+
+    fn keyset_column(name: &str, filter_kind: FilterKind, primary_key: bool) -> ColumnInfo {
+        ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            filter_type: "text".into(),
+            filter_kind,
+            sortable: true,
+            nullable: false,
+            primary_key,
+            generated: false,
+            identity: false,
+        }
+    }
+
+    #[test]
+    fn keyset_order_uses_sort_then_primary_key() {
+        let columns = vec![
+            keyset_column("id", FilterKind::Number, true),
+            keyset_column("created", FilterKind::Temporal, false),
+        ];
+        let sort = TableSort {
+            column: "created".into(),
+            descending: true,
+        };
+        let order = keyset_order_columns(&columns, &[0], Some(&sort))
+            .expect("order")
+            .expect("keyset");
+        assert_eq!(
+            order,
+            vec![
+                PageOrderColumn {
+                    index: 1,
+                    descending: true
+                },
+                PageOrderColumn {
+                    index: 0,
+                    descending: false
+                },
+            ]
+        );
+        let sort = TableSort {
+            column: "id".into(),
+            descending: true,
+        };
+        let order = keyset_order_columns(&columns, &[0], Some(&sort))
+            .expect("order")
+            .expect("keyset");
+        assert_eq!(
+            order,
+            vec![PageOrderColumn {
+                index: 0,
+                descending: true
+            }]
+        );
+        assert_eq!(
+            keyset_order_columns(&columns, &[], None).expect("order"),
+            None
+        );
+
+        let mut nullable_sort = columns.clone();
+        nullable_sort[1].nullable = true;
+        assert_eq!(
+            keyset_order_columns(
+                &nullable_sort,
+                &[0],
+                Some(&TableSort {
+                    column: "created".into(),
+                    descending: false,
+                })
+            )
+            .expect("order"),
+            None
+        );
+
+        let uuid = ColumnInfo {
+            name: "id".into(),
+            data_type: "uuid".into(),
+            filter_type: "uuid".into(),
+            filter_kind: FilterKind::Other,
+            sortable: true,
+            nullable: false,
+            primary_key: true,
+            generated: false,
+            identity: false,
+        };
+        assert!(
+            keyset_order_columns(std::slice::from_ref(&uuid), &[0], None)
+                .expect("order")
+                .is_some()
+        );
+        let mut mssql_text = uuid;
+        mssql_text.data_type = "text".into();
+        mssql_text.filter_type = "text".into();
+        assert_eq!(
+            keyset_order_columns(&[mssql_text], &[0], None).expect("order"),
+            None
+        );
+    }
+
+    #[test]
+    fn keyset_skips_lossy_or_unknown_column_types() {
+        let typed = |type_name: &str| {
+            let mut column = keyset_column("id", FilterKind::Number, true);
+            column.data_type = type_name.into();
+            column.filter_type = type_name.into();
+            column
+        };
+        for type_name in [
+            "real",
+            "double precision",
+            "float",
+            "money",
+            "smallmoney",
+            "",
+        ] {
+            let column = typed(type_name);
+            assert_eq!(
+                keyset_order_columns(std::slice::from_ref(&column), &[0], None).expect("order"),
+                None,
+                "type {type_name:?}"
+            );
+        }
+        let numeric = typed("numeric(10,2)");
+        assert!(
+            keyset_order_columns(std::slice::from_ref(&numeric), &[0], None)
+                .expect("order")
+                .is_some()
+        );
+        assert_eq!(
+            keyset_order_columns_sqlite(std::slice::from_ref(&numeric), &[0], None).expect("order"),
+            None
+        );
+    }
+
+    #[test]
+    fn keyset_predicate_is_lexicographic_with_matching_params() {
+        let columns = vec![
+            keyset_column("id", FilterKind::Number, true),
+            keyset_column("created", FilterKind::Temporal, false),
+        ];
+        let order = vec![
+            PageOrderColumn {
+                index: 1,
+                descending: true,
+            },
+            PageOrderColumn {
+                index: 0,
+                descending: false,
+            },
+        ];
+        let cursor = vec![Some("2024-01-01".into()), Some("7".into())];
+        let mut params = Vec::new();
+        let predicate = build_keyset_predicate(
+            &columns,
+            &order,
+            &cursor,
+            &mut params,
+            KeysetDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<String>, value: &str| {
+                    params.push(value.to_string());
+                    "?".to_string()
+                },
+                wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+            },
+        )
+        .expect("predicate")
+        .expect("keyset");
+        assert_eq!(
+            predicate,
+            "(\"created\" < ? OR (\"created\" = ? AND \"id\" > ?))"
+        );
+        assert_eq!(params, vec!["2024-01-01", "2024-01-01", "7"]);
+
+        let mut unchanged = vec!["existing".to_string()];
+        assert_eq!(
+            build_keyset_predicate(
+                &columns,
+                &order,
+                &[Some("2024-01-01".into()), None],
+                &mut unchanged,
+                KeysetDialect {
+                    quote: quote_identifier,
+                    bind: |params: &mut Vec<String>, value: &str| {
+                        params.push(value.to_string());
+                        "?".to_string()
+                    },
+                    wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+                },
+            )
+            .expect("predicate"),
+            None
+        );
+        assert_eq!(unchanged, vec!["existing"]);
+    }
+
+    #[test]
+    fn next_cursor_requires_unclipped_ordered_values() {
+        let order = vec![
+            PageOrderColumn {
+                index: 0,
+                descending: false,
+            },
+            PageOrderColumn {
+                index: 2,
+                descending: false,
+            },
+        ];
+        let row = GridRow {
+            version: String::new(),
+            key: Vec::new(),
+            values: vec![Some("7".into()), Some("Ada".into()), Some("acme".into())],
+            truncated: vec![false, false, false],
+        };
+        assert_eq!(
+            page_next_cursor(Some(&order), std::slice::from_ref(&row)),
+            Some(vec![Some("7".into()), Some("acme".into())])
+        );
+        let mut clipped = row.clone();
+        clipped.truncated[2] = true;
+        assert_eq!(
+            page_next_cursor(Some(&order), std::slice::from_ref(&clipped)),
+            None
+        );
+        let mut marker = row;
+        marker.values[2] = Some("acme [truncated]".into());
+        assert_eq!(
+            page_next_cursor(Some(&order), std::slice::from_ref(&marker)),
+            None
+        );
+        assert_eq!(page_next_cursor(Some(&order), &[]), None);
+        assert_eq!(page_next_cursor(None, std::slice::from_ref(&marker)), None);
     }
 
     #[test]

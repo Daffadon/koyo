@@ -286,6 +286,10 @@ pub(crate) struct TableTab {
     pub(crate) diagram_pan_last: Option<(f32, f32)>,
     pub(crate) diagram_viewport: Rc<Cell<Option<(f32, f32, f32, f32)>>>,
     pub(crate) page: Option<TablePage>,
+    /// Cursor used to fetch the current page (keyset pagination).
+    pub(crate) page_cursor: Option<Vec<Option<String>>>,
+    /// Previous (offset, cursor) entries for going back a page.
+    pub(crate) page_cursor_history: Vec<(u32, Option<Vec<Option<String>>>)>,
     pub(crate) total_rows_cache: Option<u64>,
     pub(crate) filters: Vec<TableFilter>,
     pub(crate) sort: Option<TableSort>,

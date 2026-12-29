@@ -10,7 +10,8 @@ pub use dump::dump_sqlite;
 pub use pool::is_connection_lost;
 pub use query::{
     apply_grid_changes, list_all_foreign_keys, list_column_catalog, list_database_metadata,
-    list_foreign_keys, list_indexes, list_schema_objects, list_tables, load_table_page, run_sql,
+    list_foreign_keys, list_indexes, list_schema_objects, list_tables, load_table_page,
+    load_table_page_with_cursor, run_sql,
 };
 pub use script::{
     ScriptEvent, ScriptFailure, ScriptFile, ScriptFileReport, ScriptFileStatus, ScriptProgress,

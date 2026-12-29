@@ -345,6 +345,7 @@ pub async fn list_database_metadata(session: &SqliteSession) -> Result<Vec<Metad
     .await
 }
 
+#[cfg(test)]
 pub async fn load_page(
     session: &SqliteSession,
     schema: &str,
@@ -354,6 +355,32 @@ pub async fn load_page(
     filters: &[TableFilter],
     sort: Option<&TableSort>,
     count_total: bool,
+) -> Result<TablePage, String> {
+    load_page_with_cursor(
+        session,
+        schema,
+        table,
+        offset,
+        limit,
+        filters,
+        sort,
+        count_total,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn load_page_with_cursor(
+    session: &SqliteSession,
+    schema: &str,
+    table: &str,
+    offset: u32,
+    limit: u32,
+    filters: &[TableFilter],
+    sort: Option<&TableSort>,
+    count_total: bool,
+    after: Option<Vec<Option<String>>>,
 ) -> Result<TablePage, String> {
     if schema != "main" {
         return Err("SQLite only supports the main schema.".into());
@@ -372,6 +399,7 @@ pub async fn load_page(
             &filters,
             sort.as_ref(),
             count_total,
+            after.as_deref(),
         )
     })
     .await
@@ -773,6 +801,7 @@ fn load_page_sync(
     filters: &[TableFilter],
     sort: Option<&TableSort>,
     count_total: bool,
+    after: Option<&[Option<String>]>,
 ) -> Result<TablePage, String> {
     let meta = load_meta(connection, table)?;
     if meta.columns.is_empty() {
@@ -788,10 +817,10 @@ fn load_page_sync(
         .collect::<Vec<_>>()
         .join(", ");
     let mut params = Vec::new();
-    let predicate = build_filter_predicate(&meta, filters, &mut params)?;
+    let filter_predicate = build_filter_predicate(&meta, filters, &mut params)?;
     let order = build_order_by(&meta, table, sort)?;
     let mut count_sql = format!("SELECT count(*) FROM {}", quote_identifier(table));
-    if let Some(predicate) = &predicate {
+    if let Some(predicate) = &filter_predicate {
         count_sql.push_str(" WHERE ");
         count_sql.push_str(predicate);
     }
@@ -807,15 +836,38 @@ fn load_page_sync(
     } else {
         None
     };
+    let order_columns =
+        common::keyset_order_columns_sqlite(&meta.columns, &meta.primary_indices, sort)?;
+    let keyset_predicate = match (order_columns.as_deref(), after) {
+        (Some(order_columns), Some(cursor)) => common::build_keyset_predicate(
+            &meta.columns,
+            order_columns,
+            cursor,
+            &mut params,
+            common::KeysetDialect {
+                quote: quote_identifier,
+                bind: |params: &mut Vec<String>, value: &str| {
+                    params.push(value.to_string());
+                    "?".to_string()
+                },
+                wrap: |_column: &ColumnInfo, placeholder: &str| placeholder.to_string(),
+            },
+        )?,
+        _ => None,
+    };
+    let keyset_active = keyset_predicate.is_some();
+    let predicate =
+        common::combine_predicates(filter_predicate.as_deref(), keyset_predicate.as_deref());
 
     let mut sql = format!("SELECT {selected} FROM {}", quote_identifier(table));
     if let Some(predicate) = predicate {
         sql.push_str(" WHERE ");
         sql.push_str(&predicate);
     }
-    sql.push_str(&format!(
-        " ORDER BY {order} LIMIT {fetch_limit} OFFSET {offset}"
-    ));
+    sql.push_str(&format!(" ORDER BY {order} LIMIT {fetch_limit}"));
+    if !keyset_active {
+        sql.push_str(&format!(" OFFSET {offset}"));
+    }
 
     let mut statement = connection
         .prepare(&sql)
@@ -845,6 +897,7 @@ fn load_page_sync(
 
     let has_more = page_rows.len() > limit as usize;
     page_rows.truncate(limit as usize);
+    let next_cursor = common::page_next_cursor(order_columns.as_deref(), &page_rows);
     let editable = meta.editable();
     Ok(TablePage {
         columns: meta.columns,
@@ -854,6 +907,7 @@ fn load_page_sync(
         total_rows,
         has_more,
         editable,
+        next_cursor,
     })
 }
 
@@ -1297,6 +1351,120 @@ mod tests {
     #[tokio::test]
     async fn pings_an_open_connection() {
         ping(&memory_session()).await.expect("ping sqlite");
+    }
+
+    #[tokio::test]
+    async fn keyset_pagination_stays_stable_when_rows_are_deleted() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        connection
+            .execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+                 INSERT INTO items (id, name) VALUES
+                   (1, 'one'), (2, 'two'), (3, 'three'), (4, 'four'), (5, 'five');",
+            )
+            .expect("create sqlite fixture");
+        let interrupt = Arc::new(connection.get_interrupt_handle());
+        let session = SqliteSession {
+            connection: Arc::new(Mutex::new(connection)),
+            interrupt,
+        };
+
+        let first = load_page_with_cursor(&session, "main", "items", 0, 2, &[], None, true, None)
+            .await
+            .expect("first page");
+        assert_eq!(first.rows.len(), 2);
+        assert_eq!(first.rows[0].values[0].as_deref(), Some("1"));
+        assert_eq!(first.rows[1].values[0].as_deref(), Some("2"));
+        let cursor = first.next_cursor.expect("cursor");
+        assert_eq!(cursor, vec![Some("2".into())]);
+
+        // Deleting a row before the cursor would shift OFFSET paging, but the
+        // keyset predicate continues after the last seen id.
+        session
+            .connection
+            .lock()
+            .expect("lock")
+            .execute("DELETE FROM items WHERE id = 3", [])
+            .expect("delete row");
+
+        let second = load_page_with_cursor(
+            &session,
+            "main",
+            "items",
+            2,
+            2,
+            &[],
+            None,
+            false,
+            Some(cursor),
+        )
+        .await
+        .expect("second page");
+        let ids = second
+            .rows
+            .iter()
+            .map(|row| row.values[0].clone().unwrap_or_default())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["4", "5"]);
+        assert!(!second.has_more);
+    }
+
+    #[tokio::test]
+    async fn keyset_pagination_supports_descending_sort() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        connection
+            .execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+                 INSERT INTO items (id, name) VALUES
+                   (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');",
+            )
+            .expect("create sqlite fixture");
+        let interrupt = Arc::new(connection.get_interrupt_handle());
+        let session = SqliteSession {
+            connection: Arc::new(Mutex::new(connection)),
+            interrupt,
+        };
+        let sort = TableSort {
+            column: "id".into(),
+            descending: true,
+        };
+        let first = load_page_with_cursor(
+            &session,
+            "main",
+            "items",
+            0,
+            2,
+            &[],
+            Some(&sort),
+            true,
+            None,
+        )
+        .await
+        .expect("first page");
+        assert_eq!(first.rows[0].values[0].as_deref(), Some("4"));
+        assert_eq!(first.rows[1].values[0].as_deref(), Some("3"));
+        let cursor = first.next_cursor.expect("cursor");
+        assert_eq!(cursor, vec![Some("3".into())]);
+        let second = load_page_with_cursor(
+            &session,
+            "main",
+            "items",
+            2,
+            2,
+            &[],
+            Some(&sort),
+            false,
+            Some(cursor),
+        )
+        .await
+        .expect("second page");
+        let ids = second
+            .rows
+            .iter()
+            .map(|row| row.values[0].clone().unwrap_or_default())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["2", "1"]);
+        assert!(!second.has_more);
     }
 
     #[tokio::test]
