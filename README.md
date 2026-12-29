@@ -176,7 +176,5 @@ Build each platform on its own host. A Windows release cannot be cross-compiled 
 ## Documentation
 
 - [User guide](user_guide.md): connections, queries, parameters, tables, editing, exports, settings, and shortcuts.
-- [Architecture decisions](docs/adr): engine boundaries, sessions, GPUI, result views, themes.
-- [Glossary](docs/glossary.md): product terms used by the UI and docs.
 
 Found a bug or want a feature? [Open an issue](https://github.com/Daffadon/koyo/issues/new/choose).

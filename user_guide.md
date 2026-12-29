@@ -703,14 +703,8 @@ Settings → About shows the exact log and config paths. Logs rotate at 5 MB. Co
 
 ---
 
-## Appendix: Glossary
-
-See [docs/glossary.md](docs/glossary.md) for connection, staged-change, session, filter, and workspace terms.
-
----
-
 ## Colophon
 
 Koyo is built in Rust with GPUI. This handbook describes Koyo 0.3 and was written for the first edition in December 2026.
 
-For architecture decisions, see [docs/adr](docs/adr). For build and release instructions, see [README.md](README.md).
+For build and release instructions, see [README.md](README.md).
