@@ -88,6 +88,32 @@ pub(super) fn stage_row_delete(
     true
 }
 
+/// Removes the temporary export file if the export future is dropped before
+/// finishing (for example when the user aborts it).
+struct ExportCleanup {
+    temporary_path: Option<PathBuf>,
+}
+
+impl ExportCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            temporary_path: Some(path),
+        }
+    }
+
+    fn defuse(&mut self) {
+        self.temporary_path = None;
+    }
+}
+
+impl Drop for ExportCleanup {
+    fn drop(&mut self) {
+        if let Some(path) = self.temporary_path.take() {
+            discard_private_export(&path);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn export_table_csv(
     manager: Arc<SessionManager>,
@@ -103,7 +129,7 @@ async fn export_table_csv(
     path: PathBuf,
 ) -> Result<(usize, bool), String> {
     let (file, temporary_path) = create_private_temp(&path)?;
-    let cleanup_path = temporary_path.clone();
+    let mut cleanup = ExportCleanup::new(temporary_path.clone());
     let destination = path.clone();
     let result = async move {
         let mut file = file;
@@ -171,8 +197,8 @@ async fn export_table_csv(
         Ok((rows, truncated))
     }
     .await;
-    if result.is_err() {
-        discard_private_export(&cleanup_path);
+    if result.is_ok() {
+        cleanup.defuse();
     }
     result
 }

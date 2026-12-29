@@ -9,7 +9,7 @@ rust-version = "1.100"
 gpui-kit = { version = "~1.0", features = ["syntect"] }
 koyo-core = { path = "../koyo-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 rfd = "0.18"
 lsp-types = "0.97"
 anyhow = "1"

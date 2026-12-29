@@ -380,6 +380,37 @@ impl KoyoApp {
             },
             move |this, cx, (result, server_transaction)| {
                 let Some(index) = this.tab_index(tab_id) else {
+                    // The tab may close while its query runs; session-level
+                    // state, history, and connection-lost handling still have
+                    // to follow the result.
+                    let duration_ms = started.elapsed().as_millis();
+                    let success = result.is_ok();
+                    let lost = result
+                        .as_ref()
+                        .err()
+                        .filter(|error| database::is_connection_lost(error))
+                        .cloned();
+                    this.record_query_history(
+                        history_sql,
+                        history_profile,
+                        success,
+                        duration_ms,
+                        cx,
+                    );
+                    if let Some(error) = lost {
+                        this.mark_connection_lost(
+                            session_id,
+                            &format!("Connection lost: {error}"),
+                            cx,
+                        );
+                    } else if success || server_transaction.is_some() {
+                        let open = this.session_transaction_open(session_id);
+                        let next = server_transaction.unwrap_or_else(|| {
+                            transaction_state_after(open, &transaction_sql, engine)
+                        });
+                        this.set_session_transaction(session_id, next, cx);
+                    }
+                    this.resume_diagram_metadata(session_id, cx);
                     return;
                 };
                 let engine = this.workspace.tabs[index].engine().unwrap_or(engine);
@@ -493,6 +524,7 @@ impl KoyoApp {
                 if success && schema_may_change {
                     this.refresh_tables(tab_id, cx);
                 }
+                this.resume_diagram_metadata(session_id, cx);
                 cx.notify();
             },
         );

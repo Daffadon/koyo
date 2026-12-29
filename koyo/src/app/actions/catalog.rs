@@ -154,6 +154,7 @@ impl KoyoApp {
                     this.ensure_table_page(tab_id, cx);
                     this.ensure_erd_metadata(tab_id, cx);
                 }
+                this.resume_diagram_metadata(session_id, cx);
                 cx.notify();
             },
         );

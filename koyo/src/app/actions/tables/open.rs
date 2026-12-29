@@ -323,34 +323,33 @@ impl KoyoApp {
                         if let Some(error) = catalog_error {
                             this.workspace.tabs[index].notice = error;
                         }
+                        let mut page_error = None;
                         if let TabBody::Table(table_tab) = &mut this.workspace.tabs[index].body {
                             table_tab.operation_id = None;
                             table_tab.loading = false;
+                            table_tab.cancelling = false;
                             match page {
                                 Ok(page) => {
                                     table_tab.total_rows_cache = page.total_rows;
                                     table_tab.page = Some(page);
                                 }
-                                Err(error) => this.workspace.tabs[index].notice = error,
+                                Err(error) => page_error = Some(error),
                             }
                         }
-                        let attached = this.attach_profile_session(info.profile.id, tab_id, cx);
-                        let message = if attached == 0 {
-                            format!("Connected to {}.", info.profile.name)
-                        } else {
-                            format!(
-                                "Connected to {}. Reconnected {} other {}.",
-                                info.profile.name,
-                                attached,
-                                if attached == 1 { "tab" } else { "tabs" }
-                            )
-                        };
-                        this.push_toast(
-                            ToastCategory::Connections,
-                            info.profile.id.to_string(),
-                            Notification::success(message).title("Connected"),
-                            cx,
-                        );
+                        this.note_profile_used(info.profile.id, cx);
+                        if let Some(error) = page_error {
+                            if database::is_connection_lost(&error) {
+                                this.mark_connection_lost(
+                                    info.session_id,
+                                    "Connection lost while loading rows. Reconnect to continue.",
+                                    cx,
+                                );
+                                cx.notify();
+                                return;
+                            }
+                            this.workspace.tabs[index].notice = error;
+                        }
+                        this.announce_connection(info.profile.id, &info.profile.name, tab_id, cx);
                     }
                     Err(error) => {
                         let operation_matches = this.workspace.tabs[index]

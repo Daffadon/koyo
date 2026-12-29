@@ -9,10 +9,12 @@ use gpui_kit::*;
 use gpui_kit::{InteractiveElement, StatefulInteractiveElement};
 use koyo_core::models::Engine;
 
-use super::widgets::{button_tooltip, input_box, search_input};
-use crate::app::{
-    ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label, sort_profiles_by_recency,
+use super::sidebar::connections::contains_ignore_ascii_case;
+use super::widgets::{
+    SETTINGS_FOCUS_SCOPE, button_tooltip, input_box, keyboard_row, modal_header, render_modal,
+    search_input,
 };
+use crate::app::{ConnectionDialog, ConnectionField, KoyoApp, Palette, engine_label, recency_rank};
 
 const ENGINES: [Engine; 7] = [
     Engine::Postgres,
@@ -77,6 +79,8 @@ pub(super) fn render_dialog(
     cx: &mut Context<KoyoApp>,
 ) -> AnyElement {
     let busy = dialog.busy;
+    let testing = busy && dialog.test_abort.is_some();
+    let saving = busy && dialog.test_abort.is_none();
     let search = app
         .workspace
         .profile_filter
@@ -84,6 +88,13 @@ pub(super) fn render_dialog(
         .value()
         .trim()
         .to_lowercase();
+    let matches_search = |value: &str| {
+        if value.is_ascii() {
+            contains_ignore_ascii_case(value, &search)
+        } else {
+            value.to_lowercase().contains(&search)
+        }
+    };
     let mut visible = app
         .profiles
         .iter()
@@ -91,16 +102,15 @@ pub(super) fn render_dialog(
             if search.is_empty() {
                 profile.engine == dialog.engine
             } else {
-                profile.name.to_lowercase().contains(&search)
-                    || profile.host.to_lowercase().contains(&search)
-                    || profile.database.to_lowercase().contains(&search)
-                    || profile.username.to_lowercase().contains(&search)
-                    || profile.sqlite_path.to_lowercase().contains(&search)
+                matches_search(&profile.name)
+                    || matches_search(&profile.host)
+                    || matches_search(&profile.database)
+                    || matches_search(&profile.username)
+                    || matches_search(&profile.sqlite_path)
             }
         })
-        .cloned()
         .collect::<Vec<_>>();
-    sort_profiles_by_recency(&mut visible, &app.settings.recent_profiles);
+    visible.sort_by_cached_key(|profile| recency_rank(&app.settings.recent_profiles, profile.id));
     let editing_name = dialog
         .editing
         .and_then(|id| app.profiles.iter().find(|profile| profile.id == id))
@@ -189,13 +199,13 @@ pub(super) fn render_dialog(
                     ))
                 })
                 .children(visible.iter().enumerate().map(|(index, profile)| {
-                    let profile = profile.clone();
+                    let profile = *profile;
                     let connect_id = profile.id;
                     let edit_id = profile.id;
                     let duplicate_id = profile.id;
                     let delete_id = profile.id;
-                    let connected = app.profile_is_connected(&profile);
-                    let connecting = app.profile_is_connecting(&profile);
+                    let connected = app.profile_is_connected(profile);
+                    let connecting = app.profile_is_connecting(profile);
                     let endpoint = if profile.engine.is_sqlite() {
                         profile.sqlite_path.clone()
                     } else if profile.engine.is_d1() {
@@ -213,7 +223,7 @@ pub(super) fn render_dialog(
                     // The list is filtered by the selected engine tab; the
                     // label only helps when search pulls in other engines.
                     let show_engine = !search.is_empty() && profile.engine != dialog.engine;
-                    v_flex()
+                    let row = v_flex()
                         .id(("saved-profile", index))
                         .gap_1()
                         .px_3()
@@ -340,7 +350,19 @@ pub(super) fn render_dialog(
                                         this.connect_from_dialog(connect_id, window, cx);
                                     })),
                             ),
-                        )
+                        );
+                    keyboard_row(
+                        row,
+                        SETTINGS_FOCUS_SCOPE,
+                        SharedString::from(format!("saved-profile-{index}")),
+                        palette,
+                        cx,
+                        move |this, window, cx| {
+                            if !busy {
+                                this.edit_profile_in_dialog(edit_id, window, cx);
+                            }
+                        },
+                    )
                 })),
         )
         .child(
@@ -611,26 +633,26 @@ pub(super) fn render_dialog(
                     .child(
                         Button::new("dialog-test")
                             .outline()
-                            .label(if dialog.busy && dialog.test_abort.is_some() {
+                            .label(if testing {
                                 "Testing..."
                             } else {
                                 "Test connection"
                             })
-                            .loading(dialog.busy && dialog.test_abort.is_some())
+                            .loading(testing)
                             .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.test_dialog_connection(cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.test_dialog_connection(window, cx);
                             })),
                     )
                     .child(
                         Button::new("dialog-save")
                             .primary()
-                            .label(if busy {
+                            .label(if saving {
                                 "Connecting..."
                             } else {
                                 "Save and connect"
                             })
-                            .loading(busy)
+                            .loading(saving)
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save_dialog(window, cx);
@@ -638,89 +660,45 @@ pub(super) fn render_dialog(
                     ),
             );
 
-    div()
-        .id("connection-overlay")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
+    let header = modal_header(
+        "Connections",
+        "Choose a saved profile or add a database.",
+        false,
+        palette,
+        Button::new("dialog-close")
+            .ghost()
+            .compact()
+            .icon(IconName::Close)
+            .accessibility_label("Close connection dialog")
+            .tooltip("Close")
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.close_connection_dialog(window, cx);
-            }
-        }))
-        .child(
-            div()
-                .id("connection-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_connection_dialog(window, cx);
-                })),
-        )
-        .child(
-            v_flex()
-                .relative()
-                .occlude()
-                .w(px(980.0))
+            }))
+            .into_any_element(),
+    );
+    let engine_row = div()
+        .px_5()
+        .py_3()
+        .border_b_1()
+        .border_color(palette.border)
+        .child(engine_picker);
+
+    render_modal(
+        "connection-overlay",
+        "connection-backdrop",
+        palette,
+        cx,
+        |this: &mut KoyoApp, window: &mut Window, cx: &mut Context<KoyoApp>| {
+            this.close_connection_dialog(window, cx)
+        },
+        |overlay| overlay,
+        |card| {
+            card.w(px(980.0))
                 .h(px(660.0))
-                .max_w(relative(0.94))
                 .max_h(relative(0.92))
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.background)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .px_5()
-                        .py_4()
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .child(
-                            v_flex()
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Connections"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.muted)
-                                        .child("Choose a saved profile or add a database."),
-                                ),
-                        )
-                        .child(
-                            Button::new("dialog-close")
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .accessibility_label("Close connection dialog")
-                                .tooltip("Close")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_connection_dialog(window, cx);
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .child(engine_picker),
-                )
-                .child(h_flex().flex_1().min_h(px(0.0)).child(saved).child(form)),
-        )
-        .into_any_element()
+                .child(header)
+                .child(engine_row)
+                .child(h_flex().flex_1().min_h(px(0.0)).child(saved).child(form))
+        },
+    )
 }

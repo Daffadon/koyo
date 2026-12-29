@@ -48,6 +48,7 @@ impl ConnectionDialog {
             attempt_abort: None,
             test_result: None,
             test_abort: None,
+            test_attempt: None,
             _field_subscriptions: Vec::new(),
             error: String::new(),
             error_field: None,
@@ -71,18 +72,19 @@ fn clear_test_on_change(
     input: &Entity<InputState>,
     cx: &mut Context<KoyoApp>,
 ) -> gpui_kit::Subscription {
-    cx.subscribe(input, |this, _, event: &InputEvent, cx| {
-        if !matches!(event, InputEvent::Change) {
-            return;
-        }
-        if let Some(dialog) = this.workspace.dialog.as_mut() {
-            let had_state = dialog.test_result.take().is_some() || !dialog.error.is_empty();
-            dialog.error.clear();
-            dialog.error_field = None;
-            if had_state {
-                cx.notify();
+    cx.subscribe(input, |this, _, event: &InputEvent, cx| match event {
+        InputEvent::Change => {
+            if let Some(dialog) = this.workspace.dialog.as_mut() {
+                let had_state = dialog.test_result.take().is_some() || !dialog.error.is_empty();
+                dialog.error.clear();
+                dialog.error_field = None;
+                if had_state {
+                    cx.notify();
+                }
             }
         }
+        InputEvent::PressEnter { .. } => this.save_dialog_deferred(cx),
+        _ => {}
     })
 }
 
@@ -192,6 +194,20 @@ impl ConnectionDialog {
             .then_some(self.error.as_str())
             .filter(|error| !error.is_empty())
     }
+
+    fn focus_field(&self, field: ConnectionField, window: &mut Window, cx: &mut Context<KoyoApp>) {
+        let input = match field {
+            ConnectionField::Name => &self.name,
+            ConnectionField::Url => &self.url,
+            ConnectionField::Host => &self.host,
+            ConnectionField::Port => &self.port,
+            ConnectionField::Database => &self.database,
+            ConnectionField::Username => &self.username,
+            ConnectionField::Password => &self.password,
+            ConnectionField::SqlitePath => &self.sqlite_path,
+        };
+        input.read(cx).focus_handle(cx).focus(window, cx);
+    }
 }
 
 fn duplicate_profile_name(base: &str, profiles: &[ConnectionProfile]) -> String {
@@ -226,6 +242,29 @@ fn target_changed(previous: &ConnectionProfile, input: &ProfileInput) -> bool {
         || (input.engine.is_sqlite() && previous.sqlite_path != input.sqlite_path)
 }
 
+fn fill_dialog_from_profile(
+    dialog: &mut ConnectionDialog,
+    profile: &ConnectionProfile,
+    name: &str,
+    password: &str,
+    window: &mut Window,
+    cx: &mut Context<KoyoApp>,
+) {
+    dialog.engine = profile.engine;
+    apply_defaults(dialog, profile.engine, window, cx);
+    set_input(&dialog.name, name, window, cx);
+    set_input(&dialog.host, &profile.host, window, cx);
+    set_input(&dialog.port, &profile.port.to_string(), window, cx);
+    set_input(&dialog.database, &profile.database, window, cx);
+    set_input(&dialog.username, &profile.username, window, cx);
+    set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
+    set_input(&dialog.password, password, window, cx);
+    dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
+    dialog.error.clear();
+    dialog.error_field = None;
+    dialog.test_result = None;
+}
+
 impl KoyoApp {
     pub(crate) fn open_connection_dialog(
         &mut self,
@@ -233,6 +272,9 @@ impl KoyoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.dialog.is_some() {
+            self.close_connection_dialog(window, cx);
+        }
         let engine = target_tab
             .and_then(|id| self.tab_index(id))
             .and_then(|index| self.workspace.tabs[index].profile.as_ref())
@@ -262,15 +304,37 @@ impl KoyoApp {
             if let Some(abort) = dialog.attempt_abort {
                 abort.abort();
             }
-            if let Some(tab_id) = dialog.attempt_tab.or(dialog.target_tab)
-                && let Some(index) = self.tab_index(tab_id)
-            {
-                self.workspace.tabs[index].connecting = false;
-                self.workspace.tabs[index].connection_attempt = None;
-                self.workspace.tabs[index].notice = "Connection cancelled.".into();
-                if let TabBody::Query(query) = &mut self.workspace.tabs[index].body {
-                    query.pending_run = false;
-                    query.definition_kind = None;
+            if let Some(tab_id) = dialog.attempt_tab.or(dialog.target_tab) {
+                if let Some(index) = self.tab_index(tab_id) {
+                    self.workspace.tabs[index].fail_connection_attempt("Connection cancelled.");
+                }
+                // A dialog connect with no target owns a background tab; remove
+                // it on cancel instead of leaving a dead hidden session behind.
+                let attached_to_pane = self.workspace.primary_tabs.contains(&tab_id)
+                    || self.workspace.secondary_tabs.contains(&tab_id);
+                if dialog.target_tab.is_none()
+                    && !attached_to_pane
+                    && let Some(index) = self.tab_index(tab_id)
+                    && self.workspace.tabs[index].connection.is_none()
+                {
+                    self.workspace.tabs.remove(index);
+                    if self.workspace.sidebar_tab == Some(tab_id) {
+                        self.workspace.sidebar_tab = self
+                            .pane_active_id(self.workspace.focus)
+                            .filter(|active| {
+                                self.tab_index(*active).is_some_and(|index| {
+                                    self.workspace.tabs[index].connection.is_some()
+                                })
+                            })
+                            .or_else(|| {
+                                self.workspace
+                                    .tabs
+                                    .iter()
+                                    .find(|tab| tab.connection.is_some())
+                                    .map(|tab| tab.id)
+                            })
+                            .or_else(|| self.workspace.tabs.first().map(|tab| tab.id));
+                    }
                 }
             }
             self.workspace.status = "Connection cancelled.".into();
@@ -318,20 +382,8 @@ impl KoyoApp {
         let Some(dialog) = self.workspace.dialog.as_mut() else {
             return;
         };
-        dialog.engine = profile.engine;
         dialog.editing = Some(profile.id);
-        dialog.error.clear();
-        dialog.error_field = None;
-        dialog.test_result = None;
-        set_input(&dialog.name, &profile.name, window, cx);
-        set_input(&dialog.url, "", window, cx);
-        set_input(&dialog.host, &profile.host, window, cx);
-        set_input(&dialog.port, &profile.port.to_string(), window, cx);
-        set_input(&dialog.database, &profile.database, window, cx);
-        set_input(&dialog.username, &profile.username, window, cx);
-        set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
-        set_input(&dialog.password, "", window, cx);
-        dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
+        fill_dialog_from_profile(dialog, &profile, &profile.name, "", window, cx);
         cx.notify();
     }
 
@@ -361,20 +413,8 @@ impl KoyoApp {
         let Some(dialog) = self.workspace.dialog.as_mut() else {
             return;
         };
-        dialog.engine = profile.engine;
         dialog.editing = None;
-        dialog.error.clear();
-        dialog.error_field = None;
-        dialog.test_result = None;
-        apply_defaults(dialog, profile.engine, window, cx);
-        set_input(&dialog.name, &name, window, cx);
-        set_input(&dialog.host, &profile.host, window, cx);
-        set_input(&dialog.port, &profile.port.to_string(), window, cx);
-        set_input(&dialog.database, &profile.database, window, cx);
-        set_input(&dialog.username, &profile.username, window, cx);
-        set_input(&dialog.sqlite_path, &profile.sqlite_path, window, cx);
-        set_input(&dialog.password, &password, window, cx);
-        dialog.ssl_disable = profile.ssl_mode == SslMode::Disable;
+        fill_dialog_from_profile(dialog, &profile, &name, &password, window, cx);
         let focus = dialog.name.read(cx).focus_handle(cx);
         focus.focus(window, cx);
         cx.notify();
@@ -426,6 +466,42 @@ impl KoyoApp {
         cx.notify();
     }
 
+    /// Reuse the saved secret when the password field is blank, and refuse a
+    /// target change that leaves the connection without any password.
+    /// Returns the resolved password and whether the connection target moved.
+    fn dialog_credentials(
+        &self,
+        input: &ProfileInput,
+        mut password: String,
+        reuse_unchanged: bool,
+    ) -> Result<(String, bool), String> {
+        let target_changed = input
+            .id
+            .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
+            .is_some_and(|previous| target_changed(previous, input));
+        if input.engine.needs_password()
+            && password.is_empty()
+            && (target_changed || reuse_unchanged)
+            && let Some(id) = input.id
+        {
+            password = self.store.load_password(id).unwrap_or_default();
+        }
+        if input.engine.needs_password() && password.is_empty() && target_changed {
+            return Err("Re-enter the password when changing the connection target.".into());
+        }
+        Ok((password, target_changed))
+    }
+
+    fn save_dialog_deferred(&mut self, cx: &mut Context<Self>) {
+        let weak = cx.entity().downgrade();
+        let window_handle = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.save_dialog(window, cx));
+            });
+        });
+    }
+
     pub(crate) fn save_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.workspace.dialog.as_ref() else {
             return;
@@ -433,37 +509,31 @@ impl KoyoApp {
         if dialog.busy {
             return;
         }
-        let (input, mut password) = match dialog_connection(dialog, cx) {
+        let (input, password) = match dialog_connection(dialog, cx) {
             Ok(values) => values,
             Err((field, error)) => {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = error;
                     dialog.error_field = Some(field);
+                    dialog.focus_field(field, window, cx);
                 }
                 cx.notify();
                 return;
             }
         };
         let engine = input.engine;
-        let editing = input.id;
-        let target_changed = editing
-            .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
-            .is_some_and(|previous| target_changed(previous, &input));
-        if target_changed
-            && engine.needs_password()
-            && password.is_empty()
-            && let Some(id) = editing
-        {
-            password = self.store.load_password(id).unwrap_or_default();
-        }
-        if engine.needs_password() && password.is_empty() && target_changed {
-            if let Some(dialog) = self.workspace.dialog.as_mut() {
-                dialog.error = "Re-enter the password when changing the connection target.".into();
-                dialog.error_field = Some(ConnectionField::Password);
+        let (password, target_changed) = match self.dialog_credentials(&input, password, false) {
+            Ok(values) => values,
+            Err(error) => {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = error;
+                    dialog.error_field = Some(ConnectionField::Password);
+                    dialog.focus_field(ConnectionField::Password, window, cx);
+                }
+                cx.notify();
+                return;
             }
-            cx.notify();
-            return;
-        }
+        };
         let password = if engine.needs_password() && !password.is_empty() {
             Some(password)
         } else {
@@ -486,6 +556,7 @@ impl KoyoApp {
                     self.disconnect_profile_for_target_change(saved.id, cx);
                 }
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.engine = saved.engine;
                     dialog.editing = Some(saved.id);
                     dialog.error.clear();
                     dialog.error_field = None;
@@ -520,6 +591,7 @@ impl KoyoApp {
             {
                 connection.profile = profile.clone();
             }
+            tab.refresh_title();
         }
         for parked in &mut self.workspace.parked_connections {
             if parked.profile.id == profile.id {
@@ -533,43 +605,39 @@ impl KoyoApp {
 
     /// Connect once, then close the session. Never saves the profile, never
     /// opens a tab.
-    pub(crate) fn test_dialog_connection(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn test_dialog_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.workspace.dialog.as_ref() else {
             return;
         };
         if dialog.busy {
             return;
         }
-        let (input, mut password) = match dialog_connection(dialog, cx) {
+        let (input, password) = match dialog_connection(dialog, cx) {
             Ok(values) => values,
             Err((field, error)) => {
                 if let Some(dialog) = self.workspace.dialog.as_mut() {
                     dialog.error = error;
                     dialog.error_field = Some(field);
                     dialog.test_result = None;
+                    dialog.focus_field(field, window, cx);
                 }
                 cx.notify();
                 return;
             }
         };
-        if password.is_empty()
-            && input.engine.needs_password()
-            && let Some(id) = input.id
-        {
-            password = self.store.load_password(id).unwrap_or_default();
-        }
-        let changed = input
-            .id
-            .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
-            .is_some_and(|previous| target_changed(previous, &input));
-        if input.engine.needs_password() && password.is_empty() && changed {
-            if let Some(dialog) = self.workspace.dialog.as_mut() {
-                dialog.error = "Re-enter the password when changing the connection target.".into();
-                dialog.error_field = Some(ConnectionField::Password);
+        let (password, _) = match self.dialog_credentials(&input, password, true) {
+            Ok(values) => values,
+            Err(error) => {
+                if let Some(dialog) = self.workspace.dialog.as_mut() {
+                    dialog.error = error;
+                    dialog.error_field = Some(ConnectionField::Password);
+                    dialog.test_result = None;
+                    dialog.focus_field(ConnectionField::Password, window, cx);
+                }
+                cx.notify();
+                return;
             }
-            cx.notify();
-            return;
-        }
+        };
         let profile = ConnectionProfile {
             id: Uuid::new_v4(),
             name: input.name.trim().to_string(),
@@ -582,11 +650,16 @@ impl KoyoApp {
             sqlite_path: input.sqlite_path.trim().to_string(),
         };
 
+        let attempt_id = Uuid::new_v4();
         if let Some(dialog) = self.workspace.dialog.as_mut() {
+            if let Some(abort) = dialog.test_abort.take() {
+                abort.abort();
+            }
             dialog.busy = true;
             dialog.error.clear();
             dialog.error_field = None;
             dialog.test_result = None;
+            dialog.test_attempt = Some(attempt_id);
         }
         cx.notify();
 
@@ -595,7 +668,9 @@ impl KoyoApp {
             .runtime
             .spawn(async move { connect_with_timeout(&manager, &profile, &password).await });
         let abort = handle.abort_handle();
-        if let Some(dialog) = self.workspace.dialog.as_mut() {
+        if let Some(dialog) = self.workspace.dialog.as_mut()
+            && dialog.test_attempt == Some(attempt_id)
+        {
             dialog.test_abort = Some(abort);
         }
         cx.spawn(async move |this, cx| {
@@ -604,13 +679,16 @@ impl KoyoApp {
                 Err(error) if error.is_cancelled() => return,
                 Err(error) => Err(format!("Test connection task failed: {error}")),
             };
-            let _ = this.update(cx, |this, cx| this.finish_dialog_test(result, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.finish_dialog_test(attempt_id, result, cx)
+            });
         })
         .detach();
     }
 
     fn finish_dialog_test(
         &mut self,
+        attempt_id: Uuid,
         result: Result<ConnectionInfo, String>,
         cx: &mut Context<Self>,
     ) {
@@ -627,9 +705,12 @@ impl KoyoApp {
             }
             Err(error) => (false, error),
         };
-        if let Some(dialog) = self.workspace.dialog.as_mut() {
+        if let Some(dialog) = self.workspace.dialog.as_mut()
+            && dialog.test_attempt == Some(attempt_id)
+        {
             dialog.busy = false;
             dialog.test_abort = None;
+            dialog.test_attempt = None;
             dialog.test_result = Some((success, message));
         }
         cx.notify();

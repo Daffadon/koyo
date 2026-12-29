@@ -271,6 +271,12 @@ impl KoyoApp {
                 .profile_session_ids(profile_id)
                 .into_iter()
                 .any(|session_id| self.session_transaction_open(session_id))
+            || self.workspace.sql_runner.as_ref().is_some_and(|dialog| {
+                dialog.running
+                    && self
+                        .profile_session_ids(profile_id)
+                        .contains(&dialog.session_id)
+            })
     }
 
     pub(crate) fn disconnect_profile_for_target_change(
@@ -349,6 +355,7 @@ impl KoyoApp {
             self.workspace.tabs[index].connection = None;
             self.workspace.tabs[index].connecting = false;
             self.workspace.tabs[index].connection_attempt = None;
+            self.workspace.tabs[index].joined_connect_previous = None;
             self.workspace.tabs[index].catalog_loading = false;
             // The catalog belongs to the session that just closed. Keeping it
             // would leave the explorer showing another server's objects.
@@ -495,6 +502,7 @@ impl KoyoApp {
         self.workspace.tabs[index].connection = Some(connection);
         self.workspace.tabs[index].connecting = false;
         self.workspace.tabs[index].connection_attempt = None;
+        self.workspace.tabs[index].joined_connect_previous = None;
         self.workspace.tabs[index].profile = Some(profile);
         self.workspace.tabs[index].notice.clear();
         self.workspace.tabs[index].set_catalog(Arc::clone(&catalog));

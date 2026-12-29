@@ -1,5 +1,6 @@
 use super::super::widgets;
 use super::super::widgets::{control_focus, is_activation_key};
+use super::connections::contains_ignore_ascii_case;
 use super::*;
 use crate::app::{QueryHistoryEntry, unix_seconds};
 use gpui_kit::InteractiveElement;
@@ -25,12 +26,20 @@ fn history_age(at: u64) -> String {
     }
 }
 
+fn history_text_matches(haystack: &str, search: &str) -> bool {
+    if haystack.is_ascii() {
+        contains_ignore_ascii_case(haystack, search)
+    } else {
+        haystack.to_lowercase().contains(search)
+    }
+}
+
 pub(super) fn history_matches(entry: &QueryHistoryEntry, search: &str) -> bool {
     if search.is_empty() {
         return true;
     }
-    entry.sql.to_lowercase().contains(search)
-        || entry.profile_name.to_lowercase().contains(search)
+    history_text_matches(&entry.sql, search)
+        || history_text_matches(&entry.profile_name, search)
         || if entry.success {
             "succeeded".contains(search)
         } else {

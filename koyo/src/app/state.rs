@@ -400,6 +400,9 @@ pub(crate) struct Tab {
     /// Identifies the in-flight connection attempt so a cancelled attempt
     /// cannot overwrite a newer one when its task eventually returns.
     pub(crate) connection_attempt: Option<Uuid>,
+    /// Original profile when this tab joined another tab's in-flight connect.
+    /// `Some(None)` means the tab had no profile before joining.
+    pub(crate) joined_connect_previous: Option<Option<ConnectionProfile>>,
     pub(crate) catalog_loading: bool,
     pub(crate) pending_starter: Option<SharedString>,
     pub(crate) body: TabBody,
@@ -417,6 +420,31 @@ impl Tab {
             query.completion.set(Arc::clone(&catalog.completion));
         }
         self.catalog = catalog;
+    }
+
+    /// Recompute the visible tab title from the current profile name and
+    /// table target, so profile edits do not leave stale tab labels.
+    pub(crate) fn refresh_title(&mut self) {
+        self.title = match &self.body {
+            TabBody::Query(_) => super::query_tab_title(self.profile.as_ref()),
+            TabBody::Table(table) => match self.profile.as_ref() {
+                Some(profile) => super::table_tab_title(profile, &table.schema, &table.table),
+                None => self.title.clone(),
+            },
+            TabBody::Erd(_) => super::erd_tab_title(self.profile.as_ref()),
+        };
+    }
+
+    /// Mark this tab's in-flight connection attempt as finished without a
+    /// session, clearing any queued run that depended on it.
+    pub(crate) fn fail_connection_attempt(&mut self, notice: impl Into<String>) {
+        self.connecting = false;
+        self.connection_attempt = None;
+        self.notice = notice.into();
+        if let TabBody::Query(query) = &mut self.body {
+            query.pending_run = false;
+            query.definition_kind = None;
+        }
     }
 }
 
@@ -453,6 +481,9 @@ pub(crate) struct ConnectionDialog {
     /// Result of the last Test connection attempt: `true` for success.
     pub(crate) test_result: Option<(bool, String)>,
     pub(crate) test_abort: Option<tokio::task::AbortHandle>,
+    /// Identifies the in-flight Test connection attempt so a stale result
+    /// cannot mutate a newer dialog or connection state.
+    pub(crate) test_attempt: Option<Uuid>,
     pub(crate) _field_subscriptions: Vec<gpui_kit::Subscription>,
     pub(crate) error: String,
     pub(crate) error_field: Option<ConnectionField>,
@@ -680,7 +711,7 @@ pub(crate) struct SettingsState {
     pub(crate) query_timeout_secs: u64,
     pub(crate) history_limit: usize,
     pub(crate) history: Vec<QueryHistoryEntry>,
-    pub(crate) recent_profiles: Vec<String>,
+    pub(crate) recent_profiles: Vec<Uuid>,
     pub(crate) history_filter: Entity<InputState>,
     pub(crate) history_collapsed: bool,
     pub(crate) history_scroll: ScrollHandle,

@@ -151,6 +151,7 @@ impl KoyoApp {
                 }
                 table.operation_id = None;
                 table.loading = false;
+                table.cancelling = false;
                 match result {
                     Ok(summary) => {
                         table.staged.clear();
@@ -210,6 +211,7 @@ impl KoyoApp {
                         }
                     }
                 }
+                this.resume_diagram_metadata(session_id, cx);
                 cx.notify();
             },
         );

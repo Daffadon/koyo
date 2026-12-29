@@ -54,6 +54,7 @@ impl KoyoApp {
             notice: String::new(),
             connecting: false,
             connection_attempt: None,
+            joined_connect_previous: None,
             catalog_loading: false,
             pending_starter: None,
             body: TabBody::Query(QueryTab {
@@ -111,6 +112,7 @@ impl KoyoApp {
             notice: String::new(),
             connecting: true,
             connection_attempt: None,
+            joined_connect_previous: None,
             catalog_loading: false,
             pending_starter: None,
             body: TabBody::Table(TableTab {

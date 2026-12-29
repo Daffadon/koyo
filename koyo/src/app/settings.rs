@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -113,8 +113,8 @@ pub(crate) struct PersistedState {
     #[serde(default = "default_history_limit")]
     pub(crate) history_limit: usize,
     /// Saved connection IDs in most-recently-used order.
-    #[serde(default)]
-    pub(crate) recent_profiles: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_recent_profiles")]
+    pub(crate) recent_profiles: Vec<Uuid>,
     #[serde(default)]
     pub(crate) shortcuts: BTreeMap<String, String>,
     #[serde(default)]
@@ -123,6 +123,19 @@ pub(crate) struct PersistedState {
     pub(crate) agent_bridge_token: String,
     #[serde(default)]
     pub(crate) agent_bridge_tools: AgentBridgeTools,
+}
+
+/// Older state files may contain malformed recency entries; ignore anything
+/// that is not a valid UUID instead of failing the whole load.
+fn deserialize_recent_profiles<'de, D>(deserializer: D) -> Result<Vec<Uuid>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let ids = Vec::<String>::deserialize(deserializer)?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| Uuid::parse_str(&id).ok())
+        .collect())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -520,36 +533,38 @@ fn default_next_ai_thread_id() -> u64 {
 
 /// Sort profiles most-recently-used first. Profiles without a recorded use keep
 /// their existing store order.
-pub(crate) fn sort_profiles_by_recency(
-    profiles: &mut [ConnectionProfile],
-    recent_profiles: &[String],
-) {
-    profiles.sort_by_cached_key(|profile| {
-        let id = profile.id.to_string();
-        recent_profiles
-            .iter()
-            .position(|recent| recent == &id)
-            .unwrap_or(usize::MAX)
-    });
+/// Position of a profile in the recency list, or `usize::MAX` if never used.
+pub(crate) fn recency_rank(recent_profiles: &[Uuid], id: Uuid) -> usize {
+    recent_profiles
+        .iter()
+        .position(|recent| *recent == id)
+        .unwrap_or(usize::MAX)
 }
 
 /// Saved profile IDs ordered for display: recently used first, then the stored
 /// order for profiles that have not been used yet.
 pub(crate) fn profile_order_by_recency(
     profiles: &[ConnectionProfile],
-    recent_profiles: &[String],
+    recent_profiles: &[Uuid],
 ) -> Vec<Uuid> {
-    let mut ordered = profiles.to_vec();
-    sort_profiles_by_recency(&mut ordered, recent_profiles);
-    ordered.into_iter().map(|profile| profile.id).collect()
+    let mut ordered = profiles
+        .iter()
+        .map(|profile| profile.id)
+        .collect::<Vec<_>>();
+    ordered.sort_by_cached_key(|id| recency_rank(recent_profiles, *id));
+    ordered
 }
 
 /// Drop recency entries for profiles that no longer exist.
 pub(crate) fn retain_known_recent_profiles(
-    recent_profiles: &mut Vec<String>,
+    recent_profiles: &mut Vec<Uuid>,
     profiles: &[ConnectionProfile],
 ) {
-    recent_profiles.retain(|id| profiles.iter().any(|profile| profile.id.to_string() == *id));
+    let known = profiles
+        .iter()
+        .map(|profile| profile.id)
+        .collect::<HashSet<_>>();
+    recent_profiles.retain(|id| known.contains(id));
 }
 
 #[cfg(test)]
@@ -565,7 +580,7 @@ mod tests {
 
     #[test]
     fn profiles_sort_most_recently_used_first() {
-        use super::sort_profiles_by_recency;
+        use super::profile_order_by_recency;
         use koyo_core::models::{ConnectionProfile, Engine, SslMode};
         use uuid::Uuid;
 
@@ -583,18 +598,44 @@ mod tests {
         let alpha = profile("alpha");
         let beta = profile("beta");
         let gamma = profile("gamma");
-        let recent = vec![gamma.id.to_string(), beta.id.to_string()];
-        let mut profiles = vec![alpha, beta, gamma];
+        let recent = vec![gamma.id, beta.id];
+        let profiles = vec![alpha.clone(), beta.clone(), gamma.clone()];
 
-        sort_profiles_by_recency(&mut profiles, &recent);
+        let ordered = profile_order_by_recency(&profiles, &recent);
 
-        assert_eq!(
-            profiles
-                .iter()
-                .map(|profile| profile.name.as_str())
-                .collect::<Vec<_>>(),
-            ["gamma", "beta", "alpha"]
-        );
+        assert_eq!(ordered, vec![gamma.id, beta.id, alpha.id]);
+    }
+
+    #[test]
+    fn recent_profiles_drop_missing_ids() {
+        use super::retain_known_recent_profiles;
+        use koyo_core::models::{ConnectionProfile, Engine, SslMode};
+        use uuid::Uuid;
+
+        let profile = ConnectionProfile {
+            id: Uuid::new_v4(),
+            name: "alpha".into(),
+            engine: Engine::Postgres,
+            host: "localhost".into(),
+            port: 5432,
+            database: "postgres".into(),
+            username: "postgres".into(),
+            ssl_mode: SslMode::VerifyFull,
+            sqlite_path: String::new(),
+        };
+        let mut recent = vec![Uuid::new_v4(), profile.id];
+        retain_known_recent_profiles(&mut recent, std::slice::from_ref(&profile));
+        assert_eq!(recent, vec![profile.id]);
+    }
+
+    #[test]
+    fn persisted_recent_profiles_ignore_malformed_ids() {
+        use super::PersistedState;
+
+        let kept = uuid::Uuid::new_v4();
+        let encoded = format!(r#"{{"recent_profiles":["not-a-uuid","{}"]}}"#, kept);
+        let decoded: PersistedState = serde_json::from_str(&encoded).expect("decode state");
+        assert_eq!(decoded.recent_profiles, vec![kept]);
     }
 
     #[test]
@@ -633,7 +674,7 @@ mod tests {
             page_limit: 50,
             query_timeout_secs: 60,
             history_limit: 250,
-            recent_profiles: vec!["profile".into(), "other".into()],
+            recent_profiles: vec![uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)],
             shortcuts: BTreeMap::from([("run_query".into(), "ctrl-alt-r".into())]),
             agent_bridge_enabled: true,
             agent_bridge_token: "bridge-token".into(),
@@ -694,7 +735,10 @@ mod tests {
         assert_eq!(decoded.page_limit, 50);
         assert_eq!(decoded.query_timeout_secs, 60);
         assert_eq!(decoded.history_limit, 250);
-        assert_eq!(decoded.recent_profiles, ["profile", "other"]);
+        assert_eq!(
+            decoded.recent_profiles,
+            [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)]
+        );
         assert_eq!(decoded.shortcuts["run_query"], "ctrl-alt-r");
         assert!(decoded.agent_bridge_enabled);
         assert_eq!(decoded.agent_bridge_token, "bridge-token");

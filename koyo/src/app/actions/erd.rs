@@ -89,6 +89,7 @@ impl KoyoApp {
             notice: String::new(),
             connecting: false,
             connection_attempt: None,
+            joined_connect_previous: None,
             catalog_loading: false,
             pending_starter: None,
             body: TabBody::Erd(ErdTab::new(search)),

@@ -108,6 +108,7 @@ impl KoyoApp {
                 }
                 table.operation_id = None;
                 table.loading = false;
+                table.cancelling = false;
                 let mut retry_offset = None;
                 let error = match result {
                     Ok(page) => {
@@ -153,6 +154,7 @@ impl KoyoApp {
                         this.workspace.tabs[index].notice = error;
                     }
                 }
+                this.resume_diagram_metadata(session_id, cx);
                 cx.notify();
             },
         );
@@ -217,6 +219,34 @@ impl KoyoApp {
             self.load_diagram_metadata(tab_id, cx);
         }
         cx.notify();
+    }
+
+    /// Retry diagram metadata loads that were deferred because the session
+    /// was busy with another operation.
+    pub(crate) fn resume_diagram_metadata(&mut self, session_id: Uuid, cx: &mut Context<Self>) {
+        let tab_ids = self
+            .workspace
+            .tabs
+            .iter()
+            .filter(|tab| {
+                tab.connection
+                    .as_ref()
+                    .is_some_and(|connection| connection.session_id == session_id)
+            })
+            .filter_map(|tab| match &tab.body {
+                TabBody::Table(table)
+                    if table.mode == TableMode::Diagram
+                        && !table.diagram_metadata_loaded
+                        && !table.foreign_keys_loading =>
+                {
+                    Some(tab.id)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for tab_id in tab_ids {
+            self.load_diagram_metadata(tab_id, cx);
+        }
     }
 
     fn load_diagram_metadata(&mut self, tab_id: u64, cx: &mut Context<Self>) {

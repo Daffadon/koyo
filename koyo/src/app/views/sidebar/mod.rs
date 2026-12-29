@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use crate::app::{KoyoApp, NAME, Palette, TabBody, profile_order_by_recency};
 
-mod connections;
+pub(crate) mod connections;
 mod history;
 mod list;
 mod status;

@@ -289,6 +289,7 @@ impl KoyoApp {
                         }
                     }
                 }
+                this.resume_diagram_metadata(session_id, cx);
                 cx.notify();
             },
         );

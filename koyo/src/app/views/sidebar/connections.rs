@@ -51,7 +51,7 @@ fn entry_rank(entry: &ConnectionEntry<'_>) -> u8 {
 
 /// Case-insensitive ASCII substring search. `needle_lower` must already be
 /// lowercased; `haystack` is folded on the fly so no allocation is needed.
-pub(super) fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> bool {
+pub(crate) fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> bool {
     let needle = needle_lower.as_bytes();
     if needle.is_empty() {
         return true;

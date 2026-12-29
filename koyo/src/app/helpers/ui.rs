@@ -65,6 +65,7 @@ pub(crate) fn apply_defaults(
     set_input(&dialog.url, "", window, cx);
     set_input(&dialog.host, host, window, cx);
     set_input(&dialog.port, &port.to_string(), window, cx);
+    set_placeholder(&dialog.port, &port.to_string(), window, cx);
     set_input(&dialog.database, database, window, cx);
     set_placeholder(&dialog.database, database_placeholder, window, cx);
     set_input(&dialog.username, username, window, cx);
